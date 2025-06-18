@@ -502,6 +502,14 @@ namespace Nom.Data.Migrations
                     b.Property<long?>("NutrientId")
                         .HasColumnType("bigint");
 
+                    b.Property<string>("NextStepOnTrue")
+                        .HasMaxLength(255)
+                        .HasColumnType("character varying(255)");
+
+                    b.Property<string>("NextStepOnFalse")
+                        .HasMaxLength(255)
+                        .HasColumnType("character varying(255)");
+
                     b.Property<long?>("TimeframeTypeId")
                         .HasColumnType("bigint");
 
@@ -774,6 +782,12 @@ namespace Nom.Data.Migrations
                     b.Property<string>("ValidationRegex")
                         .HasMaxLength(500)
                         .HasColumnType("character varying(500)");
+
+                    b.Property<long?>("NextQuestionOnTrue")
+                        .HasColumnType("bigint");
+
+                    b.Property<long?>("NextQuestionOnFalse")
+                        .HasColumnType("bigint");
 
                     b.HasKey("Id");
 
