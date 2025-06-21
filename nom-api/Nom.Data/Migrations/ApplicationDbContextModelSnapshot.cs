@@ -266,6 +266,9 @@ namespace Nom.Data.Migrations
                         .HasMaxLength(4000)
                         .HasColumnType("character varying(4000)");
 
+                    b.Property<long?>("PersonEntityId")
+                        .HasColumnType("bigint");
+
                     b.Property<string>("PropertyName")
                         .HasMaxLength(256)
                         .HasColumnType("character varying(256)");
@@ -276,6 +279,8 @@ namespace Nom.Data.Migrations
                     b.HasKey("Id");
 
                     b.HasIndex("ChangedByPersonId");
+
+                    b.HasIndex("PersonEntityId");
 
                     b.ToTable("AuditLogEntry", "audit");
                 });
@@ -684,93 +689,6 @@ namespace Nom.Data.Migrations
                         });
                 });
 
-            modelBuilder.Entity("Nom.Data.Question.AnswerEntity", b =>
-                {
-                    b.Property<long>("Id")
-                        .ValueGeneratedOnAdd()
-                        .HasColumnType("bigint");
-
-                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<long>("Id"));
-
-                    b.Property<string>("AnswerText")
-                        .IsRequired()
-                        .HasMaxLength(4000)
-                        .HasColumnType("character varying(4000)");
-
-                    b.Property<long>("CreatedByPersonId")
-                        .HasColumnType("bigint");
-
-                    b.Property<DateTime>("CreatedDate")
-                        .HasColumnType("timestamp with time zone");
-
-                    b.Property<long>("QuestionId")
-                        .HasColumnType("bigint");
-
-                    b.HasKey("Id");
-
-                    b.HasIndex("CreatedByPersonId");
-
-                    b.HasIndex("QuestionId");
-
-                    b.ToTable("Answer", "question");
-                });
-
-            modelBuilder.Entity("Nom.Data.Question.QuestionEntity", b =>
-                {
-                    b.Property<long>("Id")
-                        .ValueGeneratedOnAdd()
-                        .HasColumnType("bigint");
-
-                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<long>("Id"));
-
-                    b.Property<long>("AnswerTypeRefId")
-                        .HasColumnType("bigint");
-
-                    b.Property<string>("DefaultAnswer")
-                        .HasMaxLength(2047)
-                        .HasColumnType("character varying(2047)");
-
-                    b.Property<int>("DisplayOrder")
-                        .HasColumnType("integer");
-
-                    b.Property<string>("Hint")
-                        .HasMaxLength(1000)
-                        .HasColumnType("character varying(1000)");
-
-                    b.Property<bool>("IsActive")
-                        .HasColumnType("boolean");
-
-                    b.Property<long?>("NextQuestionOnFalse")
-                        .HasColumnType("bigint");
-
-                    b.Property<long?>("NextQuestionOnTrue")
-                        .HasColumnType("bigint");
-
-                    b.Property<string>("Options")
-                        .HasMaxLength(2047)
-                        .HasColumnType("character varying(2047)");
-
-                    b.Property<long>("QuestionCategoryId")
-                        .HasColumnType("bigint");
-
-                    b.Property<string>("Text")
-                        .IsRequired()
-                        .HasMaxLength(500)
-                        .HasColumnType("character varying(500)");
-
-                    b.Property<string>("ValidationRegex")
-                        .HasMaxLength(500)
-                        .HasColumnType("character varying(500)");
-
-                    b.HasKey("Id");
-
-                    b.HasIndex("AnswerTypeRefId");
-
-                    b.HasIndex("QuestionCategoryId");
-
-                    b.ToTable("Question", "question");
-                });
-
             modelBuilder.Entity("Nom.Data.Recipe.IngredientEntity", b =>
                 {
                     b.Property<long>("Id")
@@ -1170,13 +1088,6 @@ namespace Nom.Data.Migrations
                     b.ToTable("shopping_trip_meal_index", "shopping");
                 });
 
-            modelBuilder.Entity("Nom.Data.Reference.AnswerTypeViewEntity", b =>
-                {
-                    b.HasBaseType("Nom.Data.Reference.GroupedReferenceViewEntity");
-
-                    b.HasDiscriminator().HasValue(1001L);
-                });
-
             modelBuilder.Entity("Nom.Data.Reference.CuisineTypeViewEntity", b =>
                 {
                     b.HasBaseType("Nom.Data.Reference.GroupedReferenceViewEntity");
@@ -1224,13 +1135,6 @@ namespace Nom.Data.Migrations
                     b.HasBaseType("Nom.Data.Reference.GroupedReferenceViewEntity");
 
                     b.HasDiscriminator().HasValue(4000L);
-                });
-
-            modelBuilder.Entity("Nom.Data.Reference.QuestionCategoryViewEntity", b =>
-                {
-                    b.HasBaseType("Nom.Data.Reference.GroupedReferenceViewEntity");
-
-                    b.HasDiscriminator().HasValue(1000L);
                 });
 
             modelBuilder.Entity("Nom.Data.Reference.RecipeTypeViewEntity", b =>
@@ -1323,10 +1227,14 @@ namespace Nom.Data.Migrations
             modelBuilder.Entity("Nom.Data.Audit.AuditLogEntryEntity", b =>
                 {
                     b.HasOne("Nom.Data.Person.PersonEntity", "ChangedByPerson")
-                        .WithMany("AuditLogEntriesCreated")
+                        .WithMany()
                         .HasForeignKey("ChangedByPersonId")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
+
+                    b.HasOne("Nom.Data.Person.PersonEntity", null)
+                        .WithMany("AuditLogEntriesCreated")
+                        .HasForeignKey("PersonEntityId");
 
                     b.Navigation("ChangedByPerson");
                 });
@@ -1553,44 +1461,6 @@ namespace Nom.Data.Migrations
                     b.Navigation("Plan");
 
                     b.Navigation("RestrictionType");
-                });
-
-            modelBuilder.Entity("Nom.Data.Question.AnswerEntity", b =>
-                {
-                    b.HasOne("Nom.Data.Person.PersonEntity", "CreatedByPerson")
-                        .WithMany("AnswersCreated")
-                        .HasForeignKey("CreatedByPersonId")
-                        .OnDelete(DeleteBehavior.Restrict)
-                        .IsRequired();
-
-                    b.HasOne("Nom.Data.Question.QuestionEntity", "Question")
-                        .WithMany()
-                        .HasForeignKey("QuestionId")
-                        .OnDelete(DeleteBehavior.Cascade)
-                        .IsRequired();
-
-                    b.Navigation("CreatedByPerson");
-
-                    b.Navigation("Question");
-                });
-
-            modelBuilder.Entity("Nom.Data.Question.QuestionEntity", b =>
-                {
-                    b.HasOne("Nom.Data.Reference.ReferenceEntity", "AnswerType")
-                        .WithMany()
-                        .HasForeignKey("AnswerTypeRefId")
-                        .OnDelete(DeleteBehavior.Restrict)
-                        .IsRequired();
-
-                    b.HasOne("Nom.Data.Reference.GroupEntity", "QuestionCategory")
-                        .WithMany()
-                        .HasForeignKey("QuestionCategoryId")
-                        .OnDelete(DeleteBehavior.Restrict)
-                        .IsRequired();
-
-                    b.Navigation("AnswerType");
-
-                    b.Navigation("QuestionCategory");
                 });
 
             modelBuilder.Entity("Nom.Data.Recipe.IngredientNutrientEntity", b =>
@@ -1820,8 +1690,6 @@ namespace Nom.Data.Migrations
 
             modelBuilder.Entity("Nom.Data.Person.PersonEntity", b =>
                 {
-                    b.Navigation("AnswersCreated");
-
                     b.Navigation("Attributes");
 
                     b.Navigation("AuditLogEntriesCreated");
