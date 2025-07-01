@@ -133,8 +133,9 @@ namespace Nom.Data.Migrations
                 {
                     Id = table.Column<long>(type: "bigint", nullable: false)
                         .Annotation("Npgsql:ValueGenerationStrategy", NpgsqlValueGenerationStrategy.IdentityByDefaultColumn),
-                    Name = table.Column<string>(type: "character varying(255)", maxLength: 255, nullable: false),
+                    Name = table.Column<string>(type: "character varying(1023)", maxLength: 1023, nullable: false),
                     Description = table.Column<string>(type: "character varying(2047)", maxLength: 2047, nullable: true),
+                    FdcId = table.Column<string>(type: "character varying(50)", maxLength: 50, nullable: true),
                     CreatedDate = table.Column<DateTime>(type: "timestamp with time zone", nullable: false),
                     CreatedByPersonId = table.Column<long>(type: "bigint", nullable: true),
                     LastModifiedDate = table.Column<DateTime>(type: "timestamp with time zone", nullable: true),
@@ -324,6 +325,40 @@ namespace Nom.Data.Migrations
                 });
 
             migrationBuilder.CreateTable(
+                name: "IngredientAlias",
+                schema: "recipe",
+                columns: table => new
+                {
+                    IngredientId = table.Column<long>(type: "bigint", nullable: false),
+                    AliasName = table.Column<string>(type: "character varying(511)", maxLength: 511, nullable: false),
+                    SourceContext = table.Column<string>(type: "character varying(2047)", maxLength: 2047, nullable: true),
+                    IngredientEntityId = table.Column<long>(type: "bigint", nullable: true),
+                    Id = table.Column<long>(type: "bigint", nullable: false)
+                        .Annotation("Npgsql:ValueGenerationStrategy", NpgsqlValueGenerationStrategy.IdentityByDefaultColumn),
+                    CreatedDate = table.Column<DateTime>(type: "timestamp with time zone", nullable: false),
+                    CreatedByPersonId = table.Column<long>(type: "bigint", nullable: true),
+                    LastModifiedDate = table.Column<DateTime>(type: "timestamp with time zone", nullable: true),
+                    LastModifiedByPersonId = table.Column<long>(type: "bigint", nullable: true)
+                },
+                constraints: table =>
+                {
+                    table.PrimaryKey("PK_IngredientAlias", x => new { x.IngredientId, x.AliasName });
+                    table.ForeignKey(
+                        name: "FK_IngredientAlias_Ingredient_IngredientEntityId",
+                        column: x => x.IngredientEntityId,
+                        principalSchema: "recipe",
+                        principalTable: "Ingredient",
+                        principalColumn: "Id");
+                    table.ForeignKey(
+                        name: "FK_IngredientAlias_Ingredient_IngredientId",
+                        column: x => x.IngredientId,
+                        principalSchema: "recipe",
+                        principalTable: "Ingredient",
+                        principalColumn: "Id",
+                        onDelete: ReferentialAction.Cascade);
+                });
+
+            migrationBuilder.CreateTable(
                 name: "AuditLogEntry",
                 schema: "audit",
                 columns: table => new
@@ -455,10 +490,11 @@ namespace Nom.Data.Migrations
                 {
                     Id = table.Column<long>(type: "bigint", nullable: false)
                         .Annotation("Npgsql:ValueGenerationStrategy", NpgsqlValueGenerationStrategy.IdentityByDefaultColumn),
-                    Name = table.Column<string>(type: "text", nullable: false),
-                    Description = table.Column<string>(type: "text", nullable: true),
+                    Name = table.Column<string>(type: "character varying(255)", maxLength: 255, nullable: false),
+                    Description = table.Column<string>(type: "character varying(1023)", maxLength: 1023, nullable: true),
                     DefaultMeasurementTypeId = table.Column<long>(type: "bigint", nullable: false),
                     ParentNutrientId = table.Column<long>(type: "bigint", nullable: true),
+                    FdcId = table.Column<string>(type: "character varying(50)", maxLength: 50, nullable: true),
                     CreatedDate = table.Column<DateTime>(type: "timestamp with time zone", nullable: false),
                     CreatedByPersonId = table.Column<long>(type: "bigint", nullable: true),
                     LastModifiedDate = table.Column<DateTime>(type: "timestamp with time zone", nullable: true),
@@ -723,15 +759,16 @@ namespace Nom.Data.Migrations
 
             migrationBuilder.CreateTable(
                 name: "IngredientNutrient",
-                schema: "recipe",
+                schema: "nutrient",
                 columns: table => new
                 {
                     Id = table.Column<long>(type: "bigint", nullable: false)
                         .Annotation("Npgsql:ValueGenerationStrategy", NpgsqlValueGenerationStrategy.IdentityByDefaultColumn),
                     IngredientId = table.Column<long>(type: "bigint", nullable: false),
                     NutrientId = table.Column<long>(type: "bigint", nullable: false),
+                    Amount = table.Column<decimal>(type: "numeric(18,4)", nullable: false),
                     MeasurementTypeId = table.Column<long>(type: "bigint", nullable: false),
-                    Measurement = table.Column<decimal>(type: "numeric(18,2)", nullable: false),
+                    FdcId = table.Column<string>(type: "character varying(50)", maxLength: 50, nullable: true),
                     CreatedDate = table.Column<DateTime>(type: "timestamp with time zone", nullable: false),
                     CreatedByPersonId = table.Column<long>(type: "bigint", nullable: true),
                     LastModifiedDate = table.Column<DateTime>(type: "timestamp with time zone", nullable: true),
@@ -1190,20 +1227,41 @@ namespace Nom.Data.Migrations
                 unique: true);
 
             migrationBuilder.CreateIndex(
-                name: "IX_IngredientNutrient_IngredientId",
+                name: "IX_Ingredient_FdcId",
                 schema: "recipe",
+                table: "Ingredient",
+                column: "FdcId",
+                unique: true);
+
+            migrationBuilder.CreateIndex(
+                name: "IX_Ingredient_Name",
+                schema: "recipe",
+                table: "Ingredient",
+                column: "Name",
+                unique: true);
+
+            migrationBuilder.CreateIndex(
+                name: "IX_IngredientAlias_IngredientEntityId",
+                schema: "recipe",
+                table: "IngredientAlias",
+                column: "IngredientEntityId");
+
+            migrationBuilder.CreateIndex(
+                name: "IX_IngredientNutrient_IngredientId_NutrientId",
+                schema: "nutrient",
                 table: "IngredientNutrient",
-                column: "IngredientId");
+                columns: new[] { "IngredientId", "NutrientId" },
+                unique: true);
 
             migrationBuilder.CreateIndex(
                 name: "IX_IngredientNutrient_MeasurementTypeId",
-                schema: "recipe",
+                schema: "nutrient",
                 table: "IngredientNutrient",
                 column: "MeasurementTypeId");
 
             migrationBuilder.CreateIndex(
                 name: "IX_IngredientNutrient_NutrientId",
-                schema: "recipe",
+                schema: "nutrient",
                 table: "IngredientNutrient",
                 column: "NutrientId");
 
@@ -1230,6 +1288,20 @@ namespace Nom.Data.Migrations
                 schema: "nutrient",
                 table: "Nutrient",
                 column: "DefaultMeasurementTypeId");
+
+            migrationBuilder.CreateIndex(
+                name: "IX_Nutrient_FdcId",
+                schema: "nutrient",
+                table: "Nutrient",
+                column: "FdcId",
+                unique: true);
+
+            migrationBuilder.CreateIndex(
+                name: "IX_Nutrient_Name",
+                schema: "nutrient",
+                table: "Nutrient",
+                column: "Name",
+                unique: true);
 
             migrationBuilder.CreateIndex(
                 name: "IX_Nutrient_ParentNutrientId",
@@ -1472,8 +1544,12 @@ namespace Nom.Data.Migrations
                 schema: "audit");
 
             migrationBuilder.DropTable(
-                name: "IngredientNutrient",
+                name: "IngredientAlias",
                 schema: "recipe");
+
+            migrationBuilder.DropTable(
+                name: "IngredientNutrient",
+                schema: "nutrient");
 
             migrationBuilder.DropTable(
                 name: "MealEntityRecipeEntity",
