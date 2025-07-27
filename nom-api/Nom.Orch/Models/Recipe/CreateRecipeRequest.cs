@@ -7,6 +7,7 @@ namespace Nom.Orch.Models.Recipe
         [Required]
         public required string Name { get; set; }
         public string? Description { get; set; }
-        // Additional fields from RecipeEntity as needed for creation
+        public List<RecipeIngredientModel> Ingredients { get; set; }
+        public List<RecipeStepModel> Steps { get; set; }
     }
 }
