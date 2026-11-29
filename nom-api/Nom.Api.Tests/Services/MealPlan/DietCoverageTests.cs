@@ -170,7 +170,7 @@ namespace Nom.Api.Tests.Services.MealPlan
 
         private static async Task<PreparedContentsVerdict> JudgeAsync(ApplicationDbContext db, string statement)
         {
-            var food = new IngredientEntity { Name = "Meal " + Guid.NewGuid().ToString("N")[..6], CurationStatusId = (long)CurationStatusEnum.Curated, FdcCategoryId = 22 };
+            var food = new IngredientEntity { Name = TestFoodNames.Next("Meal"), CurationStatusId = (long)CurationStatusEnum.Curated, FdcCategoryId = 22 };
             db.Ingredients.Add(food);
             await db.SaveChangesAsync();
             await new PreparedContentsService(db).RecordAsync(new[] { new ContentsStatement(food.Id, PreparedContentsService.FdcSource(food.Id.ToString()), statement) }, "fdc-contents-test", apply: true);

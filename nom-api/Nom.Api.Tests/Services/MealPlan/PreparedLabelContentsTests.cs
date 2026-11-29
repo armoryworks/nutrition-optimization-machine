@@ -49,7 +49,7 @@ namespace Nom.Api.Tests.Services.MealPlan
 
         private static async Task<long> MealAsync(ApplicationDbContext db, string statement)
         {
-            var food = new IngredientEntity { Name = "Bowl " + Guid.NewGuid().ToString("N")[..6], CurationStatusId = (long)CurationStatusEnum.Curated, FdcCategoryId = 22 };
+            var food = new IngredientEntity { Name = TestFoodNames.Next("Bowl"), CurationStatusId = (long)CurationStatusEnum.Curated, FdcCategoryId = 22 };
             db.Ingredients.Add(food);
             await db.SaveChangesAsync();
             await new PreparedContentsService(db).RecordAsync(new[] { new ContentsStatement(food.Id, PreparedContentsService.FdcSource(food.Id.ToString()), statement) }, "fdc-contents-test", apply: true);
@@ -198,7 +198,7 @@ namespace Nom.Api.Tests.Services.MealPlan
 
         private static async Task<RecipeEntity> LineAsync(ApplicationDbContext db, string line, long? foodId = null)
         {
-            var wording = new IngredientEntity { Name = "wording " + Guid.NewGuid().ToString("N")[..6], CurationStatusId = (long)CurationStatusEnum.NonCurated };
+            var wording = new IngredientEntity { Name = TestFoodNames.Next("wording"), CurationStatusId = (long)CurationStatusEnum.NonCurated };
             db.Ingredients.Add(wording);
             await db.SaveChangesAsync();
             var recipe = new RecipeEntity
@@ -296,6 +296,15 @@ namespace Nom.Api.Tests.Services.MealPlan
             await new PreparedContentsService(other).RecordAsync(new[] { new ContentsStatement(crackers.Id, PreparedContentsService.FdcSource("999001"), "Enriched wheat flour, cheddar cheese, salt") }, "fdc-contents-test", apply: true);
             (await new HouseholdRestrictionResolver(other).ResolveAsync(HouseholdId)).IngredientIds.Should().NotContain(crackers.Id);
             recipe.Id.Should().BePositive();
+        }
+
+        [Fact]
+        public void The_foods_these_tests_make_are_named_by_digits_so_no_restriction_word_is_read_in_a_name()
+        {
+            Enumerable.Range(0, 200).Select(_ => TestFoodNames.Next("Bowl")).Should()
+                .OnlyContain(n => n.StartsWith("Bowl ", StringComparison.Ordinal) && n.Length > 5 && n.Substring(5).All(char.IsAsciiDigit),
+                    "the v0.3.136 main run held a Vegetarian meal as a restricted food because its random hex name spelt beef")
+                .And.OnlyHaveUniqueItems();
         }
 
         [Theory]
