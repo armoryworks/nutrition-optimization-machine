@@ -17,7 +17,9 @@ namespace Nom.Orch.Services.Support
     /// expression. Amounts of ingredients, counts and bracketed conversions are left out (the
     /// ingredient list states them), and so is how long the dish keeps (a time in a storing sentence) and the most heat a
     /// pan, paper or dish is safe up to ("baking paper ... safe up to 450 F"); a temperature never takes the verb of work on a
-    /// pan ("line", "grease"), and a time of thawing is named so, never by a freezing word of its sentence ("After
+    /// pan ("line", "grease"), a time takes the verb of its own clause, neither an action set beside it ("cook, stirring
+    /// now and then, until soft, about 8 minutes" is "cook 8 min") nor a lid's "covered" after a heat ("fry covered for 3
+    /// minutes" is "fry 3 min"; staging checkpoint 10, V17), and a time of thawing is named so, never by a freezing word of its sentence ("After
     /// freezing it ..., let it thaw for about 10-15 minutes" is "thaw 10 to 15 min"; staging checkpoint 9, U16). Text only: no database
     /// and no model.
     /// </summary>
@@ -99,7 +101,7 @@ namespace Nom.Orch.Services.Support
                 if (q.Family == ProseQuantities.Temperature && Limit(q, words, sentenceStart)) continue;
                 var inOven = q.Family == ProseQuantities.Temperature
                     && words.Any(w => w.Start >= sentenceStart && w.Start < sentenceEnd && w.Text == "oven");
-                var verb = inOven ? "oven" : VerbFor(words, texts, q, sentenceStart, sentenceEnd, verbs, q.Family == ProseQuantities.Temperature ? PanWork : null);
+                var verb = inOven ? "oven" : VerbFor(prepared, words, texts, q, sentenceStart, sentenceEnd, verbs, q.Family == ProseQuantities.Temperature ? PanWork : null);
                 var amount = q.Family == ProseQuantities.Time ? Time(q) : Temperature(q);
                 yield return verb == null ? amount : $"{verb} {amount}";
             }
@@ -125,14 +127,24 @@ namespace Nom.Orch.Services.Support
         private static bool IsDecimalPoint(string text, int index) =>
             text[index] == '.' && index > 0 && index + 1 < text.Length && char.IsDigit(text[index - 1]) && char.IsDigit(text[index + 1]);
 
-        private static string? VerbFor(IReadOnlyList<Word> words, IReadOnlyList<string> texts, ProseQuantity q, int sentenceStart, int sentenceEnd, ProseVerbLexicon verbs, IReadOnlySet<string>? never = null)
+        private static string? VerbFor(string text, IReadOnlyList<Word> words, IReadOnlyList<string> texts, ProseQuantity q, int sentenceStart, int sentenceEnd, ProseVerbLexicon verbs, IReadOnlySet<string>? never = null)
         {
+            string? aside = null;
             for (var i = words.Count - 1; i >= 0; i--)
             {
                 if (words[i].Start >= q.Start || words[i].Start < sentenceStart || never?.Contains(words[i].Text) == true) continue;
                 if (q.Family == ProseQuantities.Time && ThawWords.Contains(words[i].Text)) return Thaw;
-                if (verbs.GroupsAt(texts, i) is { } groups) return GroupName(groups, words[i].Text);
+                if (verbs.GroupsAt(texts, i) is not { } groups) continue;
+                if (LidStates.Contains(words[i].Text) || Accompanying(text, words[i], sentenceStart))
+                {
+                    aside ??= GroupName(groups, words[i].Text);
+                    continue;
+                }
+
+                return GroupName(groups, words[i].Text);
             }
+
+            if (aside != null) return aside;
 
             for (var i = 0; i < words.Count; i++)
             {
@@ -141,6 +153,22 @@ namespace Nom.Orch.Services.Support
             }
 
             return null;
+        }
+
+        /// <summary>A pan's lid on or off ("fry covered for 3 minutes", "simmer uncovered"): the verb of a time only when no other verb of its sentence comes before it (staging checkpoint 10, V17).</summary>
+        private static readonly HashSet<string> LidStates = new(StringComparer.Ordinal) { "covered", "uncovered" };
+
+        /// <summary>
+        /// Whether a word is an "-ing" form set off by a comma ("cook, stirring now and then, until soft"): an action beside
+        /// the clause's own verb, which a time after it belongs to only when no other verb of its sentence comes before it
+        /// (staging checkpoint 10, V17: "mix 6 min" for a cooking time).
+        /// </summary>
+        private static bool Accompanying(string text, Word word, int sentenceStart)
+        {
+            if (!word.Text.EndsWith("ing", StringComparison.Ordinal)) return false;
+            var j = word.Start - 1;
+            while (j >= sentenceStart && char.IsWhiteSpace(text[j])) j--;
+            return j >= sentenceStart && text[j] == ',';
         }
 
         /// <summary>Work on a pan or a dish, never what a temperature is for: "line 450°" read a pan lining as an oven (staging checkpoint 8).</summary>

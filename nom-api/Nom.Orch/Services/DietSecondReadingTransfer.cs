@@ -9,6 +9,7 @@ using Microsoft.EntityFrameworkCore;
 using Nom.Data;
 using Nom.Data.Audit;
 using Nom.Data.Plan;
+using Nom.Data.Recipe;
 using Nom.Orch.Services.Support;
 
 namespace Nom.Orch.Services
@@ -27,6 +28,9 @@ namespace Nom.Orch.Services
         public List<string> Lines { get; set; } = new();
         public List<string> Method { get; set; } = new();
     }
+
+    /// <summary>A live recipe's text exactly as the second reader is shown it (<see cref="Support.DietSecondGate.ReaderText"/>), with its signature: what the offline scorer's sets are made of.</summary>
+    public sealed record DietReaderTextExport(long RecipeId, string Title, IReadOnlyList<string> Lines, IReadOnlyList<string> Method, string TextSignature);
 
     /// <summary>One reading to import: an exported reading, or a line of the offline scorer's answers file with its model, prompt signature and either its text signature or its text.</summary>
     public sealed class DietReadingImportItem
@@ -146,10 +150,38 @@ namespace Nom.Orch.Services
         }
 
         /// <summary>
+        /// The texts the reader is shown for the given recipes, by id (at most <see cref="MaxImport"/>): the offline scorer's sets
+        /// made from them read what the lane reads, so their answers import by signature (staging checkpoint 10, V6). Only recipes
+        /// of the lane's scope (<see cref="InScope"/>) whose wording may be served (<see cref="Served"/>) are given; the others
+        /// are read on the server only.
+        /// </summary>
+        public async Task<List<DietReaderTextExport>> ReaderTextsAsync(IReadOnlyCollection<long> recipeIds, CancellationToken cancellationToken = default)
+        {
+            var result = new List<DietReaderTextExport>();
+            foreach (var chunk in recipeIds.Distinct().Take(MaxImport).Chunk(Chunk))
+            {
+                var live = (await Served(InScope(_db.Recipes.IgnoreQueryFilters().AsNoTracking())).Where(r => chunk.Contains(r.Id)).Select(r => r.Id).ToListAsync(cancellationToken)).ToHashSet();
+                foreach (var (id, text) in await TextsAsync(chunk.Where(live.Contains).ToList(), cancellationToken))
+                    result.Add(new DietReaderTextExport(id, text.Recipe.Title, text.Recipe.Lines, text.Recipe.Method, text.Signature));
+            }
+            return result.OrderBy(t => t.RecipeId).ToList();
+        }
+
+        /// <summary>
+        /// The recipes whose stored wording a response may carry word for word: no prose withheld or copied from the source
+        /// (<see cref="ProseWithholding"/>), and not of a facts-only source, whose line wording is never served.
+        /// </summary>
+        public static IQueryable<RecipeEntity> Served(IQueryable<RecipeEntity> recipes) =>
+            recipes.Where(r => !r.ProseWithheld && !r.ContainsSourceProse && (r.SourceRights == null || r.SourceRights != SourceRightsRule.FactsOnly));
+
+        /// <summary>
         /// Takes readings made elsewhere (an export of another copy of the same recipes, or the offline scorer's answers) where
         /// they match exactly: a model of the pair, the reader's current prompt signature, a live recipe of the lane's scope
         /// whose text signature now is the reading's, a readable answer for each type, and no current readable reading of that
-        /// recipe and model here. Every other reading is left, counted by its reason. A dry run unless <paramref name="apply"/>;
+        /// recipe and model here. Where the reading's text is sent, nom-api signs it (<see cref="DietSecondGate.TextSignature"/>)
+        /// and that decides; a reading that carries only a signature of the first version is taken where the recipe's text,
+        /// in the reader's order, signs alike under that version (<see cref="DietSecondGate.LegacyTextSignature"/>), and is
+        /// stored under the current one. Every other reading is left, counted by its reason. A dry run unless <paramref name="apply"/>;
         /// every reading taken is journaled (DietReadingImport, with the row before and after) under the returned stamp.
         /// </summary>
         public async Task<DietReadingImportReport> ImportAsync(IReadOnlyList<DietReadingImportItem> items, bool apply, long personId, CancellationToken cancellationToken = default)
@@ -165,11 +197,16 @@ namespace Nom.Orch.Services
             var ids = items.Select(i => i.RecipeId).Distinct().ToList();
             var live = new HashSet<long>();
             var texts = new Dictionary<long, string>();
+            var legacy = new Dictionary<long, string>();
             var rows = new Dictionary<long, List<Row>>();
             foreach (var chunk in ids.Chunk(Chunk))
             {
                 live.UnionWith(await InScope(_db.Recipes.IgnoreQueryFilters().AsNoTracking()).Where(r => chunk.Contains(r.Id)).Select(r => r.Id).ToListAsync(cancellationToken));
-                foreach (var (id, text) in await TextsAsync(chunk, cancellationToken)) texts[id] = text.Signature;
+                foreach (var (id, text) in await TextsAsync(chunk, cancellationToken))
+                {
+                    texts[id] = text.Signature;
+                    legacy[id] = DietSecondGate.LegacyTextSignature(text.Recipe.Title, text.Recipe.Lines, text.Recipe.Method);
+                }
                 foreach (var (id, list) in await RowsAsync(chunk, cancellationToken)) rows[id] = list;
             }
 
@@ -182,10 +219,10 @@ namespace Nom.Orch.Services
                 if (!seen.Add((item.RecipeId, model))) { Skip(item, SkipTwice); continue; }
                 if (item.PromptSignature != OllamaDietSecondReader.Signature) { Skip(item, SkipPrompt); continue; }
                 if (!live.Contains(item.RecipeId) || !texts.TryGetValue(item.RecipeId, out var current)) { Skip(item, SkipRecipe); continue; }
-                var signature = !string.IsNullOrEmpty(item.TextSignature) ? item.TextSignature
-                    : item.Text is { } t ? DietSecondGate.TextSignature(t.Title, t.Lines, t.Method) : null;
+                var signature = item.Text is { } t ? DietSecondGate.TextSignature(t.Title, t.Lines, t.Method)
+                    : !string.IsNullOrEmpty(item.TextSignature) ? item.TextSignature : null;
                 if (signature == null) { Skip(item, SkipNoText); continue; }
-                if (signature != current) { Skip(item, SkipText); continue; }
+                if (signature != current && (item.Text != null || signature != legacy.GetValueOrDefault(item.RecipeId))) { Skip(item, SkipText); continue; }
                 if (item.Readable == false || item.Answers == null) { Skip(item, SkipUnreadable); continue; }
                 if (ReadOf(item) is not { } read) { Skip(item, SkipAnswers); continue; }
                 var row = rows.GetValueOrDefault(item.RecipeId)?.FirstOrDefault(r => r.Model == model);

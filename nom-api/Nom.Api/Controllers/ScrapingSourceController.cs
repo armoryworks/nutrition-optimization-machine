@@ -243,14 +243,14 @@ namespace Nom.Api.Controllers
             return Ok(await _rights.TakenAsync(cancellationToken));
         }
 
-        /// <summary>Per forbidden or permission-needed source the recipes taken, retired and purged, the removal runs and an unfinished run.</summary>
+        /// <summary>Per forbidden or permission-needed source and per class the recipes taken, retired and purged, the removal runs and an unfinished run.</summary>
         [HttpGet("rights/removal")]
         public async Task<ActionResult<RecipeRemovalStatusModel>> Removal(CancellationToken cancellationToken)
         {
             return Ok(await _removal.StatusAsync(cancellationToken));
         }
 
-        /// <summary>Retires the recipes taken from one forbidden source (sourceId) or from every forbidden source: they leave every surface, journaled and undone by the run's stamp; a dry run unless apply=true. An apply resumes a run an API restart cut off.</summary>
+        /// <summary>Retires the recipes taken from one forbidden or permission-needed source with no permission recorded (sourceId) or from every such source: they leave every surface, journaled and undone by the run's stamp; a dry run unless apply=true. An apply resumes a run an API restart cut off.</summary>
         [HttpPost("rights/removal/retire")]
         public async Task<ActionResult<RecipeRemovalReportModel>> Retire([FromBody] SourceReasonRequestModel? request, [FromQuery] long? sourceId = null, [FromQuery] bool apply = false, CancellationToken cancellationToken = default)
         {
@@ -265,7 +265,7 @@ namespace Nom.Api.Controllers
             return Removed(await _removal.UndoRetireAsync(utc, apply, _currentUser.RequiredPersonId, cancellationToken));
         }
 
-        /// <summary>Deletes for good the stored source wording and copies of retired recipes (one source's or all); it cannot be undone, so the apply needs backupTaken=true after a database backup; a dry run unless apply=true.</summary>
+        /// <summary>Deletes for good the stored source wording and copies of retired recipes (one source's or all) whose source still qualifies; it cannot be undone, so the apply needs backupTaken=true after a database backup; a dry run unless apply=true.</summary>
         [HttpPost("rights/removal/purge")]
         public async Task<ActionResult<RecipeRemovalReportModel>> Purge([FromQuery] long? sourceId = null, [FromQuery] bool apply = false, [FromQuery] bool backupTaken = false, CancellationToken cancellationToken = default)
         {

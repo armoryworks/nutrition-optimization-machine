@@ -133,6 +133,32 @@ class ReadingsTests(unittest.TestCase):
         self.assertEqual(sent[1]["recipeId"], 6)
         self.assertEqual([c[2]["apply"] for c in recorder.calls], ["false", "true"])
 
+    def test_sets_are_made_from_the_text_the_lane_reads_and_a_signed_line_with_a_set_sends_its_text_too(self):
+        texts = [
+            {"recipeId": 17062, "title": "Pilaf", "lines": ["1 cup rice", "2 cups  water"], "method": ["Boil.", "Serve."], "textSignature": "abc"},
+            {"recipeId": 17063, "title": "Odd", "lines": ["a ¦ b"], "method": [], "textSignature": "def"},
+        ]
+        with tempfile.TemporaryDirectory() as folder:
+            picks = write(folder, "picks.tsv", "17062\tMilk Allergy\n17063\n17064\n17062\n")
+            lanes = write(folder, "model-lanes.json", "{}")
+            recorder = Recorder([texts])
+            with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+                code = readings.main(["sets", picks, "--out", os.path.join(folder, "sets"), "--lanes", lanes], call=recorder.call)
+            self.assertEqual(code, 2, "a recipe that is not live and one whose text holds the separator are not written")
+            self.assertEqual(recorder.calls[0][1], readings.TEXTS_PATH)
+            self.assertEqual(recorder.calls[0][2]["recipes"], "17062,17063,17064")
+            sets = readings.read_sets([os.path.join(folder, "sets")])
+            self.assertEqual(list(sets), [17062])
+            self.assertEqual(sets[17062]["lines"], ["1 cup rice", "2 cups water"])
+            self.assertTrue(os.path.exists(os.path.join(folder, "sets", "c00", "model-lanes.json")))
+            with open(os.path.join(folder, "sets", "texts.jsonl"), encoding="utf-8") as handle:
+                self.assertEqual(json.loads(handle.readline()), {"recipe": 17062, "text": "abc"})
+            answers = write(folder, "ans.jsonl", json.dumps({"recipe": 17062, "complete": True, "answers": {}, "model": "phi4:latest", "prompt": "p", "text": "old"}) + "\n")
+            items, problems = readings.items_of(answers, None, None, sets)
+        self.assertEqual(problems, [])
+        self.assertEqual(items[0]["textSignature"], "old")
+        self.assertEqual(items[0]["text"]["title"], "Pilaf", "staging checkpoint 10, V6: the text decides where a set holds the recipe")
+
     def test_export_pages_until_the_last(self):
         recorder = Recorder([
             {"recipes": 1, "items": [{"recipeId": 1, "model": "phi4:latest"}], "next": 1},

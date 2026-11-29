@@ -269,6 +269,12 @@ namespace Nom.Orch.Models.Recipe
         public Dictionary<string, int> RestoredByKind { get; set; } = new();
         public List<long> SkippedRecipeIds { get; set; } = new();
 
+        /// <summary>Open rebuild holds the undo resolves as undone, on the recipes whose rebuild it takes back and, for an undo by time, on the recipes a rebuild since left unchanged.</summary>
+        public int HoldsUndone { get; set; }
+
+        /// <summary>Holds a rebuild taken back had resolved (a start-up fill hold resolved as rebuilt, an earlier rebuild's hold it released), opened again (staging checkpoint 10, V10).</summary>
+        public int HoldsReopened { get; set; }
+
         /// <summary>The apply run this call belongs to: its progress is read by its id, and a stopped run goes on under it.</summary>
         public string? RunId { get; set; }
 

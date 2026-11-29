@@ -103,5 +103,47 @@ namespace Nom.Api.Tests.Services.MealPlan
             peanut.Should().Contain(blancmange.Id, "no curated fish is flagged for Peanut Allergy and fish is a single commodity");
             peanut.Should().NotContain(stray.Id);
         }
+
+        [Fact]
+        public async Task The_cycle_after_a_category_wording_write_reads_only_the_recipes_on_the_foods_named_like_its_wordings()
+        {
+            using var db = NewContext();
+            await PersonAsync(db, 7, 70, "Fish Allergy", FishRef);
+            var cod = Curated("Cod", 15, "Fish, cod, Atlantic, raw");
+            var milk = Curated("Milk", 1, "Milk, whole, 3.25% milkfat");
+            var rice = Curated("Rice", 20, "Rice, white, long-grain, regular, raw");
+            var isinglass = new IngredientEntity { Name = "isinglass", CurationStatusId = (long)CurationStatusEnum.NonCurated };
+            db.Ingredients.AddRange(cod, milk, rice, isinglass);
+            await db.SaveChangesAsync();
+            var blancmange = Recipe("Blancmange", (milk.Id, "1 quart of milk"), (isinglass.Id, "1 ounce of isinglass"));
+            var pudding = Recipe("Rice Pudding", (milk.Id, "1 pint of milk"), (rice.Id, "1 cup rice"));
+            var chowder = Recipe("Cod Chowder", (cod.Id, "1 pound cod"), (milk.Id, "1 pint of milk"));
+            db.Recipes.AddRange(blancmange, pudding, chowder);
+            await db.SaveChangesAsync();
+            await DefaultRestrictionCriteria.EnsureAsync(db);
+            var builder = new DietGateStoreBuilder();
+            await builder.RunAsync(db);
+
+            db.IngredientWordings.Add(new IngredientWordingEntity
+            {
+                Wording = "isinglass", Verdict = IngredientWordingVerdict.Category, FdcCategoryId = 15, CategoryHead = "Fish", Batch = "w02", Source = "verified:w02",
+            });
+            await db.SaveChangesAsync();
+            var cycle = await builder.RunChangesAsync(db);
+            cycle.RecipesDecided.Should().Be(1, "staging checkpoint 10, V1: a wording write held 5.5 % of the recipes and the cycle after it read all of them");
+            cycle.Recipes.Should().Be(3);
+            var fishSets = (await new HouseholdRestrictionResolver(db).ResolveSevereForPersonAsync(70)).Stored!.SetIds;
+            (await db.DietRecipeFlags.Where(f => f.RecipeId == blancmange.Id && fishSets.Contains(f.SetId)).ToListAsync())
+                .Should().Contain(f => f.Verdict == DietVerdict.Contains && f.Reason == DietFlagReason.FoodWord && f.IngredientId == isinglass.Id);
+            (await OfferedAsync(db, 70)).Should().Contain(pudding.Id).And.NotContain(new[] { blancmange.Id, chowder.Id });
+
+            db.IngredientWordings.RemoveRange(await db.IngredientWordings.ToListAsync());
+            await db.SaveChangesAsync();
+            (await builder.RunChangesAsync(db)).RecipesDecided.Should().Be(1, "an unload reads the same recipes back");
+            (await OfferedAsync(db, 70)).Should().NotContain(blancmange.Id, "isinglass is not understood again (S3)");
+
+            var restarted = new DietGateStoreBuilder();
+            (await restarted.RunAsync(db)).RecipesDecided.Should().Be(0, "a fingerprint holds only what the rows give its own lines, so a full cycle finds nothing moved");
+        }
     }
 }

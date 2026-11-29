@@ -1221,10 +1221,91 @@ def page_layout(words: list[Word], height: float) -> Layout:
     return Layout("two", gutter, heading, [w for w in body if w.left + w.width <= gutter], [w for w in body if w.left >= gutter])
 
 
+INDEX_NUMBER = re.compile(r"\d{1,4}\.?")
+NUMBER_OFF_ROW = 0.3
+NUMBER_OFF_COLUMN = 2.0
+
+
+def placed_numbers(words: list[Word], height: float) -> list[Word]:
+    """A column's words with each index number it cannot place marked unread (staging checkpoint 10, V19: p. 127 kept
+    "Mutton Chops.. 20" unmarked where the book prints 26). In a column of at least COLUMN_ROWS rows that end in a page
+    number, the numbers stand in one column of their own, on the line of their names: a number whose right edge is more
+    than NUMBER_OFF_COLUMN letters from the others' (their median) or whose middle is more than NUMBER_OFF_ROW of a
+    letter above or below its name's is not that name's for sure, and becomes the unread mark."""
+    rows = _rows(words, height)
+    entries = [row for row in rows if len(row) >= 2 and INDEX_NUMBER.fullmatch(row[-1].text) and re.search(r"[^\W\d_]", row[0].text)]
+    if len(entries) < COLUMN_ROWS:
+        return words
+    edges = sorted(row[-1].left + row[-1].width for row in entries)
+    edge = edges[len(edges) // 2]
+    off = set()
+    for row in entries:
+        number = row[-1]
+        names = sorted(w.top + w.height / 2 for w in row[:-1] if re.search(r"[^\W\d_]", w.text))
+        middle = names[len(names) // 2] if names else number.top + number.height / 2
+        if abs(number.left + number.width - edge) > NUMBER_OFF_COLUMN * height or abs(number.top + number.height / 2 - middle) > NUMBER_OFF_ROW * height:
+            off.add(id(number))
+    return [Word(w.left, w.top, w.width, w.height, 0.0, cookbook.UNREAD) if id(w) in off else w for w in words]
+
+
+def _centred(row: list[Word], left: float, right: float, height: float) -> bool:
+    start, end = row[0].left, row[-1].left + row[-1].width
+    return start - left > 2 * height and right - end > 2 * height and abs((start - left) - (right - end)) < 2 * height
+
+
+def page_sections(words: list[Word], height: float) -> list[tuple[list[Word], list[Word]]]:
+    """A page's sections, each with the words of its heading (a short centred line: "JELLIES.") and of its body, top to
+    bottom; a page with no centred heading between its rows is one section."""
+    rows = _rows(words, height)
+    left, right = min(w.left for w in words), max(w.left + w.width for w in words)
+    sections: list[tuple[list[Word], list[Word]]] = [([], [])]
+    for row in rows:
+        if len(row) <= 4 and not INDEX_NUMBER.fullmatch(row[-1].text) and _centred(row, left, right, height):
+            if sections[-1][1]:
+                sections.append(([], []))
+            sections[-1][0].extend(row)
+        else:
+            sections[-1][1].extend(row)
+    return sections
+
+
+def _two_entries(row: list[Word]) -> bool:
+    numbers = [i for i, w in enumerate(row) if INDEX_NUMBER.fullmatch(w.text)]
+    return len(numbers) >= 2 and any(re.search(r"[^\W\d_]", w.text) for w in row[numbers[0] + 1:numbers[-1]])
+
+
+def _sectioned(words: list[Word], height: float, bar: float, dictionary, reread) -> str | None:
+    """A page whose sections are set in columns of their own (staging checkpoint 10, V19: p. 130, three sections of two
+    columns each, was read across its columns, "Crab Apple Jelly ... 104" kept for 91), read section by section: each
+    section's heading, then the section by its own layout (page_layout), a section in two columns column by column. The
+    page is refused (COLUMNS_REFUSED) when a section's rows cannot be assigned to one column, or a section read as one
+    column holds rows of two index entries side by side. None when no section is set in two columns."""
+    sections = page_sections(words, height)
+    if len([body for _, body in sections if body]) < 2:
+        return None
+    layouts = [page_layout(body, height) if len(_rows(body, height)) >= COLUMN_ROWS else Layout("one") for _, body in sections]
+    if not any(layout.kind == "two" for layout in layouts):
+        return None
+    if any(layout.kind == "mixed" for layout in layouts) or any(
+            layout.kind == "one" and any(_two_entries(row) for row in _rows(body, height)) for (_, body), layout in zip(sections, layouts) if body):
+        return COLUMNS_REFUSED + "\n"
+    parts: list[str] = []
+    for (head, body), layout in zip(sections, layouts):
+        if head:
+            parts.append(table_text(head, bar, dictionary, reread, columns=False))
+        if layout.kind == "two":
+            parts += [table_text(placed_numbers(part, height), bar, dictionary, reread, columns=False) for part in (layout.heading, layout.left, layout.right) if part]
+        elif body:
+            parts.append(table_text(body, bar, dictionary, reread, columns=False))
+    return "\n".join(part.strip("\n") for part in parts if part.strip()) + "\n"
+
+
 def table_text(words: list[Word], bar: float = OCR_BAR, dictionary: frozenset[str] | set[str] | None = None,
                reread: Callable[[list[Word]], str | None] | None = None, columns: bool = True) -> str:
     """A page's words set back into lines, top to bottom; a page set in two columns (page_layout) is read column by
-    column, its heading first, then the left column and then the right one, each as a page of its own, and a page whose
+    column, its heading first, then the left column and then the right one, each as a page of its own, each index number
+    a column cannot place marked (placed_numbers), a page of sections set in columns of their own read section by
+    section (_sectioned), and a page whose
     rows cannot be assigned to one column is refused (COLUMNS_REFUSED). A row of an ingredient table is one line (table_row), any
     other line as its words, a word read with confidence below the bar replaced by the unread mark where it may be or
     cut an amount: one that holds a figure or a sign that is no letter or punctuation (a fraction read as "%" or "Y%"),
@@ -1244,10 +1325,13 @@ def table_text(words: list[Word], bar: float = OCR_BAR, dictionary: frozenset[st
     height = sorted(lettered)[len(lettered) // 2]
     if columns:
         layout = page_layout(words, height)
+        if layout.kind != "two" and (sectioned := _sectioned(words, height, bar, dictionary, reread)) is not None:
+            return sectioned
         if layout.kind == "mixed":
             return COLUMNS_REFUSED + "\n"
         if layout.kind == "two":
-            parts = [table_text(part, bar, dictionary, reread, columns=False) for part in (layout.heading, layout.left, layout.right) if part]
+            parts = [table_text(placed_numbers(part, height) if part is not layout.heading else part, bar, dictionary, reread, columns=False)
+                     for part in (layout.heading, layout.left, layout.right) if part]
             return "\n".join(part.strip("\n") for part in parts if part.strip()) + "\n"
     left, right = min(w.left for w in words), max(w.left + w.width for w in words)
     middle = left + (right - left) / 2
@@ -1716,6 +1800,35 @@ def name_problem(name: str, page: str) -> str | None:
 
 LIST_HEADING = re.compile(r"(?:FOR\s+(?:THE\s+)?)?[A-Z][A-Z'&\- ]{2,40}:?")
 SIDEBAR_TIP = re.compile(r"[B-HJ-Z]\s+[A-Z][a-z]")
+TIP_MARK = re.compile(r"(?m)^[ \t]*[B-HJ-Z][ \t]+[A-Z][a-z]")
+TIP_WORDS = 3
+
+
+def tip_boxes(page: str) -> list[set[str]]:
+    """The words of each tip box on a page: the block of lines (up to a blank line on either side) that holds a line
+    opening with the box's icon letter ("Z To canned", with "reduce sodium, try low-sodium" above it and "tomatoes."
+    below: the box's words set around its icon)."""
+    lines = page.split("\n")
+    boxes = []
+    for i, line in enumerate(lines):
+        if not TIP_MARK.match(line):
+            continue
+        start, end = i, i
+        while start > 0 and lines[start - 1].strip():
+            start -= 1
+        while end + 1 < len(lines) and lines[end + 1].strip():
+            end += 1
+        text = " ".join(lines[start:end + 1])
+        boxes.append(set(re.findall(r"[a-z]+", re.sub(r"^\s*[B-HJ-Z]\s+", " ", lines[i]).lower() + " " + text.lower())))
+    return boxes
+
+
+def tip_step(step: str, boxes: list[set[str]]) -> bool:
+    """Whether a step is a page's tip box by its layout mark, though the answer left the icon letter out (staging
+    checkpoint 10, V18: "To reduce sodium, try low-sodium canned tomatoes." came back as CATFISH STEW's fifth step): every
+    word of a step of at least TIP_WORDS words stands in one tip box."""
+    words = re.findall(r"[a-z]+", step.lower())
+    return len(words) >= TIP_WORDS and any(set(words) <= box for box in boxes)
 BROKEN_WORD = re.compile(r"\b([^\W\d_]+)[\u00ad\u2013\u2010]([^\W\d_]+)\b")
 
 
@@ -1744,11 +1857,14 @@ def paged_record(recipe: dict, page: str, words: frozenset[str] | set[str] | Non
     the title the page prints, read by rule (page_heading), when it can be read, else the model's with each word on the
     page; the yield is the page's "Makes ..." line, and a step that is only that sentence is no step; with a word list,
     every line and step must be readable (staging checkpoint 7, S23). A list heading in capitals ("DRESSING", "FOR THE
-    TOPPING:") is no ingredient line, a sidebar tip set after its icon letter ("Z To reduce sodium, ...") is no step, and
+    TOPPING:") is no ingredient line, a sidebar tip set after its icon letter ("Z To reduce sodium, ...") is no step, nor
+    is a step whose words are a tip box's that the page marks with its icon letter, the letter left out (tip_step), and
     a word the page breaks with a soft hyphen is joined again ("min-utes" is "minutes") (staging checkpoint 8, T19)."""
     name = recipe.get("name") if isinstance(recipe.get("name"), str) else None
     ingredients = [joined(i, words) for i in recipe.get("ingredients") or [] if isinstance(i, str) and i.strip() and not LIST_HEADING.fullmatch(i.strip())]
-    steps = [joined(s, words) for s in recipe.get("steps") or [] if isinstance(s, str) and s.strip() and not SIDEBAR_TIP.match(s.strip())]
+    boxes = tip_boxes(page)
+    steps = [joined(s, words) for s in recipe.get("steps") or [] if isinstance(s, str) and s.strip() and not SIDEBAR_TIP.match(s.strip())
+             and not tip_step(s, boxes)]
     if not name or not ingredients:
         return None, "no name or no ingredient line"
     title, title_lines = page_heading(page, words)

@@ -1665,6 +1665,31 @@ batches it wrote unchanged and writes the rest.
 wording batch write"). Staging checkpoint 9, U11: the w01 unload with lines, one save of 232 rows, failed on the 30 s
 command timeout where its dry run succeeded.
 
+**A reload restores what its unload took.** A row of the batch that an unload of that batch took out (deleted, and the
+last journal entry on its verdict and food is the unload's, with no new value), loaded again into the same batch with the
+same verdict and food or group, is written back even where a new row would now be refused: a food made a prepared food
+since (`food is a prepared food`), a prepared food category, or a curated food of the wording's name. Only those checks
+are let through: a food that is now branded, has no nutrient rows, or is neither curated nor promotable (an admin
+rejected it after the unload demoted it) is refused as a new row would be, so a reload never curates a food the catalog
+has since turned away. The answer lists
+each such row in `restoredAsUnloaded` with the check it was let through; the same row loaded into another batch, and any
+row the unload did not take, is refused as before. Staging checkpoint 10, V12: the w01 reload refused
+`franco-american spaghetti` (onto #279327, admitted as a prepared food after the rollout's load), so the round trip ended
+one row short.
+
+**Never restart the API between an unload (or a retract) and its reload.** An unload with lines gives each batch's lines
+back to their own foods and takes the relink's journal entries with them, which is what held those recipes from the
+background writers (`RecipeLineHold`). While an unload has stopped part-way (rows of its batch taken out, rows it has
+not reached still in, and the batch not loaded since), every recipe with a line on a food it gave lines back to is held from the start-up repair, the repair lane and the
+line-classify lane (`RecipeLineHold.UnfinishedUnloadAsync`), so a restart then fills nothing the reload could carry off.
+A load of the batch after the unload ends that hold, so a row a reload refused or left out holds nothing.
+Once the unload has finished, nothing holds those recipes: the start-up fill of a restart before the reload fills their
+lines, the reload's relink then carries some of the filled lines onto the verified foods, and the start-up fill undo can
+no longer give those back (staging checkpoint 10, V11: 389 fills, 99 no longer undoable). So: if the API stops during
+an unload, run the same unload call again as soon as it answers, before anything else; do not restart between the
+finished unload or retract and the reload; and if a restart has happened in between, run
+`POST api/FoodCatalog/startup-fills/undo?sinceUtc=<that start>` (dry run first) before the reload.
+
 **Retract one wording.** `POST api/FoodCatalog/wordings/{id}/retract?reason=<why>&apply=false&evidenceKey=`
 takes one live row back with everything it did, found by the journal rather than by time
 (`LineRelinkService.UndoForSourcesAsync`): its sources (uncurated ingredients named with the

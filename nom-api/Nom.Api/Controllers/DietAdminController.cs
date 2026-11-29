@@ -43,6 +43,18 @@ namespace Nom.Api.Controllers
             [FromQuery] long after = 0, [FromQuery] int recipes = 1000, [FromQuery] bool currentOnly = true, CancellationToken cancellationToken = default)
             => Ok(await lane.ExportAsync(after, recipes, currentOnly, cancellationToken));
 
+        /// <summary>The texts the second reader is shown for the given recipes of its scope whose wording may be served (comma-separated ids, at most 5,000), with their signatures: ops/diet-readings.py sets makes the offline scorer's sets of them.</summary>
+        [HttpGet("second-reader/texts")]
+        public async Task<ActionResult<List<Nom.Orch.Services.DietReaderTextExport>>> GetReaderTexts([FromServices] Nom.Orch.Services.DietSecondReaderLaneService lane,
+            [FromQuery, System.ComponentModel.DataAnnotations.Required] string recipes, CancellationToken cancellationToken = default)
+        {
+            var ids = (recipes ?? string.Empty).Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+                .Select(s => long.TryParse(s, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var id) ? id : -1).ToList();
+            if (ids.Count == 0 || ids.Count > Nom.Orch.Services.DietSecondReaderLaneService.MaxImport || ids.Any(id => id <= 0))
+                return BadRequest($"Give between 1 and {Nom.Orch.Services.DietSecondReaderLaneService.MaxImport} recipe ids, comma-separated.");
+            return Ok(await lane.ReaderTextsAsync(ids, cancellationToken));
+        }
+
         /// <summary>Takes readings made elsewhere where the model, the prompt signature and the recipe's text signature match exactly; a dry run unless apply=true, and every reading taken is written to the audit log under the returned stamp.</summary>
         [HttpPost("second-reader/readings/import")]
         public async Task<ActionResult<Nom.Orch.Services.DietReadingImportReport>> ImportReadings([FromServices] Nom.Orch.Services.DietSecondReaderLaneService lane,
@@ -78,6 +90,38 @@ namespace Nom.Api.Controllers
         public async Task<ActionResult<DietJudgedHoldUndoReport>> UndoJudgedHolds([FromServices] IDietJudgedHoldService holds,
             [FromQuery, System.ComponentModel.DataAnnotations.Required] DateTime stamp, [FromQuery] bool apply = false, CancellationToken cancellationToken = default)
             => Ok(await holds.UndoAsync(Utc(stamp), apply, GetCurrentPersonIdRequired(), cancellationToken));
+
+        /// <summary>The allergy tier's figures: both settings, the types of each tier, per allergy type what the approved pool shows and holds by reason, the third readings stored and current, and the work list's size.</summary>
+        [HttpGet("allergy-tier")]
+        public async Task<ActionResult<DietAllergyTierReport>> GetAllergyTier([FromServices] IDietThirdReadingService third, CancellationToken cancellationToken)
+            => Ok(await third.ReportAsync(cancellationToken));
+
+        /// <summary>One file of the third reader's work list (200 recipes, Approved first) with each recipe's reader text and fingerprint; empty while the setting diet-allergy-tier is off.</summary>
+        [HttpGet("third-reader/work")]
+        public async Task<ActionResult<DietThirdWorkPage>> GetThirdReaderWork([FromServices] IDietThirdReadingService third, [FromQuery] int page = 0, CancellationToken cancellationToken = default)
+            => Ok(await third.WorkAsync(page, cancellationToken));
+
+        /// <summary>A page of the stored third readings, by recipe id after <paramref name="after"/>.</summary>
+        [HttpGet("third-reader/readings")]
+        public async Task<ActionResult<DietThirdReadingPage>> ExportThirdReadings([FromServices] IDietThirdReadingService third, [FromQuery] long after = 0, [FromQuery] int recipes = 1000,
+            CancellationToken cancellationToken = default)
+            => Ok(await third.ExportAsync(after, recipes, cancellationToken));
+
+        /// <summary>Takes the third reader's readings where the recipe's text is still the one read; a dry run unless apply=true, and every reading taken is written to the audit log under the returned stamp.</summary>
+        [HttpPost("third-reader/readings/import")]
+        public async Task<ActionResult<DietThirdImportReport>> ImportThirdReadings([FromServices] IDietThirdReadingService third, [FromBody] List<DietThirdReadingInput> rows,
+            [FromQuery] bool apply = false, CancellationToken cancellationToken = default)
+        {
+            if (rows == null || rows.Count == 0 || rows.Count > Nom.Orch.Services.DietThirdReadingService.MaxImport)
+                return BadRequest($"Send between 1 and {Nom.Orch.Services.DietThirdReadingService.MaxImport} readings.");
+            return Ok(await third.ImportAsync(rows, apply, GetCurrentPersonIdRequired(), cancellationToken));
+        }
+
+        /// <summary>Takes back the third readings the import with the given stamp wrote; a reading changed since is skipped. A dry run unless apply=true.</summary>
+        [HttpPost("third-reader/readings/import/undo")]
+        public async Task<ActionResult<DietThirdUndoReport>> UndoThirdReadings([FromServices] IDietThirdReadingService third,
+            [FromQuery, System.ComponentModel.DataAnnotations.Required] DateTime stamp, [FromQuery] bool apply = false, CancellationToken cancellationToken = default)
+            => Ok(await third.UndoAsync(Utc(stamp), apply, GetCurrentPersonIdRequired(), cancellationToken));
 
         private static DateTime Utc(DateTime stamp) => DateTime.SpecifyKind(stamp.Kind == DateTimeKind.Local ? stamp.ToUniversalTime() : stamp, DateTimeKind.Utc);
 

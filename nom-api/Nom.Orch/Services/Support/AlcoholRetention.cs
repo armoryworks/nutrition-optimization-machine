@@ -67,7 +67,7 @@ namespace Nom.Orch.Services.Support
     /// </summary>
     public static class AlcoholRetention
     {
-        public const string Version = "alcohol-retention/11";
+        public const string Version = "alcohol-retention/12";
         public const string ResourceName = "Nom.Orch.Nutrition.usda-retention-r6-alcohol.tsv";
 
         /// <summary>Kilocalories per gram of alcohol, the FDC calorie factor; energy falls by this much for each gram of alcohol that does not stay.</summary>
@@ -315,7 +315,17 @@ namespace Nom.Orch.Services.Support
 
         private static readonly Regex SplitUse = new(@"\b(?:serve|serving|pass|top|drizzle|spoon)\w*\b[^.;]*\b(?:extra|remaining|reserved|rest\s+of\s+the|leftover|more|additional)\s+(?:\p{L}+\s+)?(?<n>sauce|glaze|syrup|dressing|marinade|icing|frosting|gravy|custard)\b|\b(?:reserve|save)\w*\s+(?:about\s+|some\s+|half\s+|a\s+(?:little|quarter|third|cup)\s+)?(?:of\s+)?(?:the\s+)?(?:\p{L}+\s+)?(?<n>sauce|glaze|syrup|dressing|marinade|mixture|gravy)\b", Options);
 
-        private static readonly Regex Portion = new(@"\b(?:\d[\d/\s.]*\s*(?:cups?|tablespoons?|teaspoons?|tbsps?|tsps?)|half|some|part|a\s+little|a\s+portion|a\s+third|a\s+quarter)\s+(?:a\s+)?(?:cups?\s+)?(?:of\s+)?(?:the\s+)?(?:\p{L}+\s+)?(?<n>sauce|glaze|syrup|dressing|marinade|mixture|gravy|icing|frosting|custard)\b", Options);
+        private static readonly Regex Portion = new(@"\b(?:\d[\d/\s.]*\s*(?:cups?|tablespoons?|teaspoons?|tbsps?|tsps?)|half|some|part|a\s+little|a\s+portion|a\s+third|a\s+quarter|a\s+(?:cup|cupful|ladle|ladleful|spoonful))\s+(?:a\s+)?(?:cups?\s+)?(?:of\s+)?(?:the\s+)?(?:\p{L}+\s+)?(?<n>sauce|glaze|syrup|dressing|marinade|mixture|gravy|icing|frosting|custard)\b", Options);
+
+        private static readonly Regex VinegarAfter = new(@"^\s*vinegars?\b", Options);
+
+        private static readonly Regex Broiled = new(@"\b(?:broil\w*|grill\w*|salamander|torch\w*)\b", Options);
+
+        private static readonly Regex TakenObject = new(@"^\W*(?:then\s+)?\p{L}+\s+(?:the|your)\s+(?:\p{L}+\s+)??(?<n>\p{L}{3,})(?=\s+(?:in|with|into|on|and|together|until)\b|\s*,)", Options);
+
+        private static readonly Regex NotTaken = new(@"^(?:mixture|mixtures|ingredients|liquid|liquids|contents|rest|whole|remaining|batter|dough|bowl|pan|pot|dish)$", Options);
+
+        private static readonly Regex RemainingOf = new(@"\b(?:the\s+)?(?:remaining|rest\s+of\s+the|remainder\s+of\s+the)\s+(?<n>\p{L}{3,})\b", Options);
 
         private static readonly Regex AddedTo = new(@"^\W*(?:then\s+)?(?:add|stir|fold|pour|mix|whisk|beat)\w*\s+(?:(?:it|them|this|these|the\s+\p{L}+(?:\s+\p{L}+)?)\s+)?(?:in)?to\s+the\s+(?:\p{L}+\s+)?(?:mixture|batter|dough)\b", Options);
 
@@ -901,12 +911,17 @@ namespace Nom.Orch.Services.Support
             var stoveSide = side != null && (Scan(new[] { sentence }).Stove || PanVessel.IsMatch(sentence) || (index > 0 && Scan(new[] { sentences[index - 1] }).Stove && !NewComponent.IsMatch(sentence)));
             var choice = false;
             var returns = 0;
+            var from = index + 1;
             if (Ends(clause, segment, out var pauseFirst))
             {
-                if (pauseFirst) stop = ReasonPause;
-                return segment;
+                if (!pauseFirst || Soaks(sentence) || TakenUp(sentences, index + 1, clause) is not { } taken)
+                {
+                    if (pauseFirst) stop = ReasonPause;
+                    return segment;
+                }
+                (from, returns) = (taken, returns + 1);
             }
-            for (var i = index + 1; i < sentences.Count; i++)
+            for (var i = from; i < sentences.Count; i++)
             {
                 var s = sentences[i];
                 var mass = segment.Prepend(sentence).Concat(sentences.Skip(Math.Max(0, index - 3)).Take(Math.Min(3, index))).ToList();
@@ -964,6 +979,11 @@ namespace Nom.Orch.Services.Support
                         (stop, returns, i) = (null, returns + 1, back - 1);
                         continue;
                     }
+                    if (stop != null && returns < 2 && Remaining(sentences, i, text) is { } rest)
+                    {
+                        (stop, returns, i) = (null, returns + 1, rest - 1);
+                        continue;
+                    }
                     break;
                 }
                 if (NewComponent.IsMatch(s) || Heading.IsMatch(s))
@@ -983,7 +1003,7 @@ namespace Nom.Orch.Services.Support
                         && !Regex.IsMatch(text, @"\b" + WordForms(noun) + @"\b", Options)
                         && !(side == null && Oven.IsMatch(s) && InPan(string.Join(" ", segment)));
                     var ofSide = side == null || side.IsMatch(s) || ThisPart.IsMatch(s) || (stoveSide && !Oven.IsMatch(NotHeating.Replace(s, " ")) && !HeatObject.IsMatch(s))
-                        || (Oven.IsMatch(NotHeating.Replace(s, " ")) && (InPan(string.Join(" ", segment)) || segment.Any(x => OverCrust.IsMatch(x))));
+                        || (Oven.IsMatch(NotHeating.Replace(s, " ")) && (InPan(string.Join(" ", segment)) || segment.Any(x => OverCrust.IsMatch(x)) || (side != null && side.IsMatch(segment[^1]) && !Broiled.IsMatch(s))));
                     if (foreign || !ofSide)
                     {
                         stop = heated ? null : ReasonParts;
@@ -1002,6 +1022,11 @@ namespace Nom.Orch.Services.Support
                 {
                     if (paused && !Heats(segment)) stop = ReasonPause;
                     if (applied) stop = ReasonParts;
+                    if (stop == ReasonPause && returns < 2 && !Soaks(sentence) && TakenUp(sentences, i + 1, clause) is { } up)
+                    {
+                        (stop, returns, i) = (null, returns + 1, up - 1);
+                        continue;
+                    }
                     if (stop != null && (side == null || InPan(string.Join(" ", segment))) && returns < 2 && Return(sentences, i + 1, segment, sentence, false, side != null) is { } back)
                     {
                         (stop, returns, i) = (null, returns + 1, back - 1);
@@ -1048,6 +1073,51 @@ namespace Nom.Orch.Services.Support
                 if (Strewn.IsMatch(s) || OntoDish.IsMatch(s)) crossed = false;
                 if (inPan && !crossed && Oven.IsMatch(NotHeating.Replace(s, " ")) && !NotHeatingSentence.IsMatch(s) && !Choice.IsMatch(s)) return j;
                 if (inPan && !crossed && !heated && Heats(s) && !Oven.IsMatch(NotHeating.Replace(s, " ")) && (ThisPart.IsMatch(s) || VesselHeated.IsMatch(s)) && !NotHeatingSentence.IsMatch(s) && !Choice.IsMatch(s)) return j;
+            }
+            return null;
+        }
+
+        /// <summary>
+        /// Where the food the drink's clause puts the drink with, set aside, is taken up again (staging checkpoint 10, V13:
+        /// shrimp tossed in wine and set aside, then laid on the sheet pan and baked, read 100 % "pause"): the first later
+        /// sentence that names that food ("Toss the prawns ... with the wine, then set them aside" ... "Lay the prawns on a
+        /// baking tray") as the thing worked, not as the first word of another ("the cream cheese mixture" is no cream), and
+        /// starts no separate preparation, when the dish is heated from there on. Null when the clause names no such food (a
+        /// mixture, a batter or a vessel is read by <see cref="Return"/>), the drink soaks or marinates it (a soak stays an
+        /// upper bound from the heat that certainly reaches it), or a sentence serves the dish or offers another method first.
+        /// </summary>
+        private static int? TakenUp(List<string> sentences, int from, string clause)
+        {
+            if (TakenObject.Match(clause) is not { Success: true } o || NotTaken.IsMatch(o.Groups["n"].Value) || AlcoholLineContext.Trigger.IsMatch(o.Groups["n"].Value)) return null;
+            var noun = o.Groups["n"].Value.ToLowerInvariant();
+            if (noun.Length > 3 && noun.EndsWith('s') && !noun.EndsWith("ss", StringComparison.Ordinal)) noun = noun[..^1];
+            var named = new Regex(@"\b(?:the|each|all\s+the|your)\s+(?:\p{L}+\s+)?" + WordForms(noun) + @"\b(?=\s*(?:[,.;:!?)]|$|(?:on|onto|in|into|over|under|with|and|to|from|at|for|until|evenly|out|back|together)\b))", Options);
+            for (var j = from; j < sentences.Count; j++)
+            {
+                var s = sentences[j];
+                if ((Served.IsMatch(s) && !Heats(s) && !NotServed.IsMatch(s)) || AltMethod.IsMatch(s)) return null;
+                if (named.IsMatch(s) && !NewComponent.IsMatch(s) && !Heading.IsMatch(s) && !SeparateStep.IsMatch(s))
+                    return sentences.Skip(j).Any(Heats) ? j : null;
+            }
+            return null;
+        }
+
+        private static bool Soaks(string sentence) => Soak.IsMatch(sentence) || Marinade.IsMatch(sentence);
+
+        /// <summary>
+        /// Where all that is left of the drink's part goes into the dish after a separate preparation (staging checkpoint 10,
+        /// V13: wine stirred into a sauce, a cup of it tossed with the noodles, then half the sauce and the rest of it
+        /// layered in the pan and baked, read 85 % "parts"): the first later sentence that names "the remaining", "the rest
+        /// of the" or "the remainder of the" thing the run's mass names ("remaining sauce"). Null when a sentence serves the
+        /// dish or offers another method first, or none names it.
+        /// </summary>
+        private static int? Remaining(List<string> sentences, int from, string mass)
+        {
+            for (var j = from; j < sentences.Count; j++)
+            {
+                var s = sentences[j];
+                if ((Served.IsMatch(s) && !Heats(s) && !NotServed.IsMatch(s)) || AltMethod.IsMatch(s)) return null;
+                if (RemainingOf.Matches(s).Any(m => !NotTaken.IsMatch(m.Groups["n"].Value) && Regex.IsMatch(mass, @"\b" + WordForms(m.Groups["n"].Value.ToLowerInvariant()) + @"\b", Options))) return j;
             }
             return null;
         }
@@ -1400,6 +1470,7 @@ namespace Nom.Orch.Services.Support
             foreach (Match m in AlcoholLineContext.Trigger.Matches(text))
             {
                 var word = m.Value.ToLowerInvariant();
+                if (VinegarAfter.IsMatch(text[(m.Index + m.Length)..])) continue;
                 if (DrinkGeneric.IsMatch(word))
                 {
                     bare |= word.StartsWith("extract", StringComparison.Ordinal);
@@ -1412,7 +1483,7 @@ namespace Nom.Orch.Services.Support
             }
             if (words.Count == 0 && lineWords.FirstOrDefault(w => w.Length > 2 && !NotMention.IsMatch(w)) is { } head) words.Add(head.ToLowerInvariant());
             if (words.Count == 0) return null;
-            return new Regex(@"\b(?:" + string.Join('|', words.Distinct().Select(Regex.Escape)) + @")(?:s|es)?\b(?!\s+(?:beans?(?!\s+paste)|pods?|batters?|frostings?|icings?|glaze|ice\s+cream|cakes?|wafers?|puddings?|sugar|layers?|yogh?urt|cookies?|custard|sauce|buttercream|whipped|cupcakes?|glass|glasses|glassful|glassfuls)\b)" + (bare ? "|" + BareExtract : string.Empty), Options);
+            return new Regex(@"\b(?:" + string.Join('|', words.Distinct().Select(Regex.Escape)) + @")(?:s|es)?\b(?!\s+(?:beans?(?!\s+paste)|pods?|batters?|frostings?|icings?|glaze|ice\s+cream|cakes?|wafers?|puddings?|sugar|layers?|yogh?urt|cookies?|custard|sauce|buttercream|whipped|cupcakes?|glass|glasses|glassful|glassfuls|vinegars?)\b)" + (bare ? "|" + BareExtract : string.Empty), Options);
         }
 
         private static string Normalize(string text)

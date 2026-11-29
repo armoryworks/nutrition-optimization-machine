@@ -275,6 +275,16 @@ namespace Nom.Api.Tests.Services.Recipe
             ServesNoWithheldProse(Json(items));
         }
 
+        [Fact]
+        public async Task The_second_readers_text_export_serves_no_withheld_prose()
+        {
+            await using var db = await SeedAsync();
+            var lane = new DietSecondReaderLaneService(db, new HttpClient(), new Microsoft.Extensions.Configuration.ConfigurationBuilder().Build());
+            var texts = await lane.ReaderTextsAsync(new[] { Withheld, Shown, PendingWithheld, PendingShown });
+            texts.Select(t => t.RecipeId).Should().BeEquivalentTo(new[] { Shown, PendingShown }, "review CK24-R1: a withheld recipe's text is read on the server only");
+            ServesNoWithheldProse(Json(texts));
+        }
+
         [Theory]
         [InlineData(ExportTypes.Json)]
         [InlineData(ExportTypes.Csv)]

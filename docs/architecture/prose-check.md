@@ -345,7 +345,10 @@ meal plans.
   gave a bare `450°`), when only joining words ("up to", "for temperatures of") or units stand between the
   word of being safe and the temperature; a heat the sentence names after an oven-safe pan stays a fact ("In an
   oven-safe skillet, bake at 400°F"), and a time of thawing is named "thaw", never by a freezing word of its sentence ("After freezing
-  it ..., let it thaw for about 10-15 minutes" gave `freeze 10 to 15 min`). The
+  it ..., let it thaw for about 10-15 minutes" gave `freeze 10 to 15 min`). Since staging checkpoint 10 (V17: 2 of 10
+  walked recipes) a time takes the verb of its own clause: not an "-ing" action set beside it by a comma (a cooking time
+  with "stirring occasionally" before it was `mix 6 min`), nor a lid's "covered" or "uncovered" after a heat (a fry time
+  "covered" was `cover 2 min`); either is the verb only when its sentence names no other. The
   ingredient lines are served with their HTML entities read (`ProseWithholding.Shown`: "&frac14;" is ¼), and so are
   the drink lines of the alcohol note and the diet match (U15: the note served "1 &frac12; ounces clear rum"). The recipe page shows them with "Full method
   at example.com" and the note "We're writing this method in our own words."

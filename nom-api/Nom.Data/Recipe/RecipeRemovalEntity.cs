@@ -3,7 +3,8 @@ using System;
 namespace Nom.Data.Recipe
 {
     /// <summary>
-    /// The journal row of a recipe removed because it was taken from a source whose effective rights class is forbidden.
+    /// The journal row of a recipe removed because it was taken from a source whose effective rights class is forbidden, or
+    /// permission-needed with no permission recorded.
     /// Stage 1 (retire) takes the recipe, its lines, steps and stored documents off every surface by a soft delete stamped
     /// <see cref="RetiredAtUtc"/>, which its run's undo puts back. Stage 2 (purge) deletes the source's wording and copies for
     /// good; what stays is this row: the recipe id, the source, the address and the title, so the address is never taken again.
@@ -29,7 +30,7 @@ namespace Nom.Data.Recipe
         /// <summary>The recipe's title when it was retired.</summary>
         public string Title { get; set; } = string.Empty;
 
-        /// <summary>The source's effective rights class when the recipe was retired (<c>forbidden</c>).</summary>
+        /// <summary>The source's effective rights class when the recipe was retired (<c>forbidden</c> or <c>permission-needed</c>); the refusal of its address and the figures per class read it.</summary>
         public string RightsClass { get; set; } = string.Empty;
 
         /// <summary>The recipe was already soft-deleted before it was retired; the undo leaves it deleted.</summary>

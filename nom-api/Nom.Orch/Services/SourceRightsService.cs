@@ -388,8 +388,9 @@ namespace Nom.Orch.Services
         /// and a withhold also as one source journal entry with the count of recipes and approved recipes (<see cref="SourceJournal.FactsOnlyProseField"/>).
         /// A facts-only recipe is withheld whenever its shown method is not the clean-room lane's own, a quarantined import and a recipe with a step a
         /// person edited included, so no reader (author, household or curator) is served the publisher's description or untouched steps.
+        /// With <paramref name="keepModified"/> the recipes keep their LastModifiedDate and LastModifiedByPersonId, as the undo of a retire leaves them.
         /// </summary>
-        public static async Task<(int Restamped, int Withheld, int Released)> SyncRecipesAsync(ApplicationDbContext db, ScrapingSourceEntity source, DateTime now, long by, CancellationToken cancellationToken = default)
+        public static async Task<(int Restamped, int Withheld, int Released)> SyncRecipesAsync(ApplicationDbContext db, ScrapingSourceEntity source, DateTime now, long by, CancellationToken cancellationToken = default, bool keepModified = false)
         {
             var effective = EffectiveClass(source);
             var recipes = await SourceAdmissionService.RecipesFrom(db.Recipes, source.Domain).ToListAsync(cancellationToken);
@@ -435,7 +436,8 @@ namespace Nom.Orch.Services
                 }
             }
 
-            await db.SaveChangesAsync(cancellationToken);
+            if (keepModified) await db.SaveKeepingModifiedAsync(cancellationToken);
+            else await db.SaveChangesAsync(cancellationToken);
             return (restamped, withheld, released);
         }
 
@@ -1402,7 +1404,7 @@ namespace Nom.Orch.Services
 
                 if (await _db.RecipeRemovals.AsNoTracking().AnyAsync(x => x.RecipeId == recipe.Id && x.UndoneAtUtc == null, cancellationToken))
                 {
-                    Skip(result, "recipe removed (taken from a forbidden source)");
+                    Skip(result, "recipe removed (taken from a forbidden or permission-needed source)");
                     continue;
                 }
 
@@ -1541,7 +1543,7 @@ namespace Nom.Orch.Services
                     Recipes = await recipes.CountAsync(cancellationToken),
                     RecipesShown = await recipes.CountAsync(r => r.SourceWithheldById == null, cancellationToken),
                     RecipesWithheld = source.RecipesWithheldAt != null,
-                    Removable = web.Where(s => (SourceAdmissionPolicy.NormalizeDomain(s.Domain) ?? s.Domain) == host).All(s => EffectiveClass(s) == SourceRightsRule.Forbidden),
+                    Removable = RecipeRemovalService.RemovalClass(web.Where(s => (SourceAdmissionPolicy.NormalizeDomain(s.Domain) ?? s.Domain) == host)) != null,
                 });
                 var (retired, purged) = await RecipeRemovalService.FiguresAsync(_db, source.Domain, cancellationToken);
                 list[^1].Retired = retired;
@@ -1585,6 +1587,7 @@ namespace Nom.Orch.Services
             status.RecipesRetired = removal.Retired;
             status.RecipesPurged = removal.Purged;
             status.RemovalBySource = removal.BySource;
+            status.RemovalByClass = removal.ByClass;
             var changes = await _db.AuditLogEntries.AsNoTracking()
                 .Where(a => a.EntityType == SourceJournal.EntityType && (a.PropertyName == SourceJournal.RightsField || a.PropertyName == SourceJournal.AiReservedField))
                 .Select(a => a.Timestamp).ToListAsync(cancellationToken);

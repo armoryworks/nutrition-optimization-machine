@@ -33,3 +33,33 @@ export interface SaveRestrictionCriterionRequest {
   severity: number;
   notes?: string;
 }
+
+export interface DietAllergyTierTypeCount {
+  typeId: number;
+  name: string;
+  approved: number;
+  shown: number;
+  heldByRules: number;
+  heldByWords: number;
+  heldIncomplete: number;
+  heldNotSecondRead: number;
+  heldSecondUnread: number;
+  heldBySecondReader: number;
+  heldThirdUnread: number;
+  heldByThirdReader: number;
+  thirdReadings: number;
+  thirdCurrent: number;
+}
+
+export interface DietAllergyTierReport {
+  tierOn: boolean;
+  secondGateOn: boolean;
+  allergyTypes: string[];
+  severeTypes: string[];
+  unclassed: string[];
+  thirdReadings: number;
+  thirdReadingsCurrent: number;
+  workList: number;
+  workListApproved: number;
+  types: DietAllergyTierTypeCount[];
+}

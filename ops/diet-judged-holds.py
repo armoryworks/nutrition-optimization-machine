@@ -20,9 +20,12 @@ RULES
    (X-Api-Key or Bearer). Without NOM_API the script only prints what it would send.
 4. A dry run unless --apply; nom-api refuses a type that is no restriction type and a recipe that is
    not live, leaves a (recipe, type) already held as it is, and journals every hold it adds
-   (DietJudgedHoldLoad) under the stamp it returns. A Wheat Allergy hold is also held for the gluten
-   types (a wheat food holds gluten); a gluten food made of wheat is given for Wheat Allergy here. --undo STAMP takes that load back (a dry run
-   unless --apply).
+   (DietJudgedHoldLoad) under the stamp it returns. A hold is added for every restriction type of
+   the given name and every type whose criteria cover it (two types share the name Egg Allergy; a
+   Wheat Allergy hold also holds the gluten types, a Milk Allergy hold Dairy-Free and the vegan
+   diets); the answer's heldFor lists them. Nothing holds Wheat Allergy for a gluten food, so a
+   gluten food made of wheat is given for Wheat Allergy here. --undo STAMP takes that load back (a
+   dry run unless --apply); a hold an earlier undo took back is counted as alreadyUndone.
 
 USAGE
 -----

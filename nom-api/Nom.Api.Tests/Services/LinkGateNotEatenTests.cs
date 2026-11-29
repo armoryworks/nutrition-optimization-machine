@@ -63,7 +63,7 @@ namespace Nom.Api.Tests.Services
         [Fact]
         public void The_version_and_signature_name_the_new_rules()
         {
-            LinkGate.Version.Should().Be("link-gate/15");
+            LinkGate.Version.Should().Be("link-gate/16");
             LinkGate.SignatureSource().Should().Contain("not-eaten:").And.Contain("shape=pastry");
         }
     }

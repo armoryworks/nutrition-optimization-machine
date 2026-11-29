@@ -915,12 +915,15 @@ namespace Nom.Orch.Services
             Nom.Data.Plan.DietFlagReason.SecondUnread => "Not yet read by the second reader",
             Nom.Data.Plan.DietFlagReason.SecondReader => "Not clearly free to the second reader",
             Nom.Data.Plan.DietFlagReason.Judged => "Judged to contain",
+            Nom.Data.Plan.DietFlagReason.AllergyWords or Nom.Data.Plan.DietFlagReason.AllergyIncomplete or Nom.Data.Plan.DietFlagReason.AllergyNotSecondRead
+                or Nom.Data.Plan.DietFlagReason.ThirdUnread or Nom.Data.Plan.DietFlagReason.ThirdReader => Support.DietAllergyTier.NameOf(reason),
             _ => "Named in the method",
         };
 
         /// <summary>The note a recipe page gives a severe restriction that holds the recipe because its title or method names a food its ingredient lines do not list, or a line names a word not understood or such a food.</summary>
         public static string DietTextNote(Nom.Data.Plan.DietFlagReason reason, string? named) =>
-            reason == Nom.Data.Plan.DietFlagReason.UnknownWord ? "An ingredient line names a food the diet check does not know yet, so the recipe is kept out for this restriction until that food is linked to a checked one."
+            Support.DietAllergyTier.Reasons.Contains(reason) ? Support.DietAllergyTier.NoteOf(reason)
+            : reason == Nom.Data.Plan.DietFlagReason.UnknownWord ? "An ingredient line names a food the diet check does not know yet, so the recipe is kept out for this restriction until that food is linked to a checked one."
             : reason == Nom.Data.Plan.DietFlagReason.FoodWord ? "An ingredient line names a food that the checked foods know only as holding what this restriction keeps out, so the recipe is kept out for this restriction."
             : reason == Nom.Data.Plan.DietFlagReason.Referral ? "An ingredient line sends the cook to another recipe or page of the book, whose ingredients are not listed here, so the recipe is kept out for this restriction."
             : reason == Nom.Data.Plan.DietFlagReason.SecondUnread ? "The diet check finds the recipe clear, but the second reader has not read it yet, so the recipe is kept out for this restriction until it has."

@@ -268,7 +268,16 @@ export interface RecipeRemovalFigures {
   sourceId: number;
   domain: string;
   rightsClass?: string | null;
+  removalClass?: string | null;
   removable: boolean;
+  taken: number;
+  retired: number;
+  purged: number;
+}
+
+export interface RecipeRemovalClassFigures {
+  rightsClass: string;
+  sources: number;
   taken: number;
   retired: number;
   purged: number;
@@ -278,6 +287,7 @@ export interface RecipeRemovalStatus {
   retired: number;
   purged: number;
   bySource: RecipeRemovalFigures[];
+  byClass?: RecipeRemovalClassFigures[];
   runs: RecipeRemovalRun[];
   unfinished?: RecipeRemovalRun | null;
 }
@@ -304,6 +314,7 @@ export interface SourceRightsStatus {
   recipesRetired?: number;
   recipesPurged?: number;
   removalBySource?: RecipeRemovalFigures[];
+  removalByClass?: RecipeRemovalClassFigures[];
   lastChangeUtc?: string | null;
   changesLast7d: number;
   proseBySource?: SourceProseFigures[];

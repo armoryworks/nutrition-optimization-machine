@@ -59,6 +59,14 @@ namespace Nom.Api.Tests.Golden
                 p[1] == GoldenTsv.NoAnswer ? null : p[1],
                 decimal.TryParse(p[2], NumberStyles.Number, CultureInfo.InvariantCulture, out var g) ? g : null)).ToList();
 
+        private static (bool OldBook, IReadOnlyList<GateWordSense>? Senses) Senses(string? cell)
+        {
+            if (string.IsNullOrEmpty(cell)) return (false, null);
+            var parts = cell.Split(';');
+            return (parts[0] == "book", parts.Skip(1).Select(p => p.Split('|')).Select(p => new GateWordSense(
+                p[0], p[1] != GoldenTsv.NoAnswer, p[1] == GoldenTsv.NoAnswer ? null : int.Parse(p[1], CultureInfo.InvariantCulture), int.Parse(p[2], CultureInfo.InvariantCulture))).ToList());
+        }
+
         private static GateCatalog CatalogFor(GoldenRow row, GateFood food)
         {
             var bounded = row["bound"] != GoldenTsv.NoAnswer && food.CategoryId != null;
@@ -79,7 +87,9 @@ namespace Nom.Api.Tests.Golden
             var report = GoldenSet.Run("link-gate.tsv", "status", row =>
             {
                 var food = Food(row);
-                var pair = new GatePair(row["wording"], 0, food, NameMatch: row["nameMatch"] == "yes", ModelPick: row["modelPick"] == "yes", ReadersAgreed: row["readers"] == "yes", Lines: Lines(row["lines"]));
+                var (oldBook, senses) = Senses(row.Value("senses"));
+                var pair = new GatePair(row["wording"], 0, food, NameMatch: row["nameMatch"] == "yes", ModelPick: row["modelPick"] == "yes", ReadersAgreed: row["readers"] == "yes", Lines: Lines(row["lines"]),
+                    OldBook: oldBook, Senses: senses);
                 var holds = LinkGate.Check(pair, CatalogFor(row, food));
                 var expect = row["expect"];
                 var pass = expect == "pass" ? holds.Count == 0 : holds.Any(h => h.Code == expect);

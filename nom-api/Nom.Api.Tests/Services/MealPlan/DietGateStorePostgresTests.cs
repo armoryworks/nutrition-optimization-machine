@@ -825,7 +825,7 @@ namespace Nom.Api.Tests.Services.MealPlan
             var builder = new DietGateStoreBuilder();
             await using var connection = new NpgsqlConnection(ConnectionString);
             await connection.OpenAsync();
-            await ExecAsync(connection, $"DELETE FROM auth.\"PlatformFeature\" WHERE \"Key\" = '{DietSecondGate.FeatureKey}'");
+            await ExecAsync(connection, $"DELETE FROM auth.\"PlatformFeature\" WHERE \"Key\" IN ('{DietSecondGate.FeatureKey}', '{DietAllergyTier.FeatureKey}')");
             await ExecAsync(connection, "DELETE FROM plan.\"RecipeDietReading\"");
             await using (var db = NewContext()) await builder.RunAsync(db);
             async Task CycleAsync()
@@ -917,6 +917,71 @@ namespace Nom.Api.Tests.Services.MealPlan
             (await StandingCountAsync(build, new[] { recipe })).Should().Be(0);
             await CycleAsync();
             (await JudgedFlagsAsync()).Should().Be(0, "with the hold gone the recipe is decided by its rules again");
+        }
+
+        [DietStorePostgresFact]
+        [Trait("Category", "Performance")]
+        public async Task A_third_reading_holds_its_recipe_only_while_the_allergy_tier_is_on_and_a_new_kind_or_the_setting_logs_a_whole_cycle()
+        {
+            await SeedAsync();
+            var build = await ActiveBuildAsync();
+            var builder = new DietGateStoreBuilder();
+            await using var connection = new NpgsqlConnection(ConnectionString);
+            await connection.OpenAsync();
+            await ExecAsync(connection, $"DELETE FROM auth.\"PlatformFeature\" WHERE \"Key\" = '{DietAllergyTier.FeatureKey}'");
+            await ExecAsync(connection, "DELETE FROM plan.\"RecipeDietThirdReading\"");
+            await using (var db = NewContext()) await builder.RunAsync(db);
+            var milk = await ScalarAsync(connection, "SELECT r.\"Id\" FROM reference.\"Reference\" r WHERE r.\"Name\" = 'Milk Allergy' ORDER BY r.\"Id\" LIMIT 1");
+            (await ScalarAsync(connection, $"SELECT count(*) FROM reference.\"Reference\" WHERE \"Id\" = {milk} AND \"RestrictionKind\" = 'allergy'")).Should().Be(1, "db/seed.sql classes the seeded types");
+            var recipe = await ScalarAsync(connection, $"SELECT s.\"RecipeId\" FROM plan.\"DietRecipeState\" s WHERE s.\"BuildId\" = {build} ORDER BY s.\"RecipeId\" LIMIT 1");
+            async Task<long> NullWritesAsync() => await ScalarAsync(connection, "SELECT count(*) FROM plan.\"DietGateWrite\" WHERE \"RecipeId\" IS NULL AND \"IngredientId\" IS NULL");
+            string Reading(long type) =>
+                "INSERT INTO plan.\"RecipeDietThirdReading\" (\"RecipeId\", \"RestrictionTypeId\", \"TextSignature\", \"Reader\", \"ReaderVersion\", \"ReadAt\", \"Clear\", \"Evidence\", \"ImportedAt\", \"ImportedByPersonId\") " +
+                $"VALUES ({recipe}, {type}, '0123456789abcdef', 'ck26-test', '1', now(), true, 'ck26-test.tsv', now(), 1)";
+
+            try
+            {
+                await ExecAsync(connection, "DELETE FROM plan.\"DietGateWrite\"");
+                await ExecAsync(connection, Reading(milk));
+                (await StandingCountAsync(build, new[] { recipe })).Should().Be(1, "while the tier is off a third reading changes nothing the gate decides");
+
+                await ExecAsync(connection, $"INSERT INTO auth.\"PlatformFeature\" (\"Key\", \"IsEnabled\", \"CreatedDate\", \"IsDeleted\") VALUES ('{DietAllergyTier.FeatureKey}', true, now(), false)");
+                (await NullWritesAsync()).Should().Be(1, "turning the tier on logs a cycle");
+                await ExecAsync(connection, $"UPDATE plan.\"RecipeDietThirdReading\" SET \"Clear\" = false, \"Food\" = 'butter' WHERE \"RecipeId\" = {recipe}");
+                (await StandingCountAsync(build, new[] { recipe })).Should().Be(0, "while the tier is on a changed verdict holds its recipe through the write log from its commit");
+                await using (var db = NewContext()) await builder.RunChangesAsync(db);
+                (await StandingCountAsync(build, new[] { recipe })).Should().Be(1);
+                await ExecAsync(connection, $"UPDATE plan.\"RecipeDietThirdReading\" SET \"Evidence\" = 'other.tsv' WHERE \"RecipeId\" = {recipe}");
+                (await StandingCountAsync(build, new[] { recipe })).Should().Be(1, "a write to the evidence file's name changes no verdict and holds nothing");
+
+                (await ScalarAsync(connection, $"SELECT count(*) FROM recipe.\"Recipe\" WHERE \"Id\" = {recipe} AND \"ScrapedAtUtc\" IS NULL")).Should().Be(1, "the recipe was not scraped");
+                await ExecAsync(connection, $"INSERT INTO recipe.\"RecipeStep\" (\"RecipeId\", \"StepNumber\", \"Summary\", \"Description\", \"CreatedDate\") VALUES ({recipe}, 9001, 'Top', 'Top with crushed peanuts.', now())");
+                (await StandingCountAsync(build, new[] { recipe })).Should().Be(0, "while the tier is on a step written by hand to a recipe not scraped holds it: the tier reads every recipe's method");
+                await using (var db = NewContext()) await builder.RunChangesAsync(db);
+                await ExecAsync(connection, $"UPDATE recipe.\"RecipeStep\" SET \"Description\" = 'Top with crushed almonds.' WHERE \"RecipeId\" = {recipe} AND \"StepNumber\" = 9001");
+                (await StandingCountAsync(build, new[] { recipe })).Should().Be(0, "and so does a changed step");
+                await using (var db = NewContext()) await builder.RunChangesAsync(db);
+
+                await ExecAsync(connection, "DELETE FROM plan.\"DietGateWrite\"");
+                await ExecAsync(connection, $"UPDATE reference.\"Reference\" SET \"RestrictionKind\" = 'allergy' WHERE \"Id\" = {milk}");
+                (await NullWritesAsync()).Should().Be(1, "a type's new kind is logged as a criteria write, so the cycle reads the tiers again");
+
+                await ExecAsync(connection, $"DELETE FROM plan.\"RecipeDietThirdReading\" WHERE \"RecipeId\" = {recipe}");
+                (await StandingCountAsync(build, new[] { recipe })).Should().Be(0);
+                await ExecAsync(connection, $"DELETE FROM auth.\"PlatformFeature\" WHERE \"Key\" = '{DietAllergyTier.FeatureKey}'");
+                await using (var db = NewContext()) await builder.RunChangesAsync(db);
+                (await StandingCountAsync(build, new[] { recipe })).Should().Be(1, "with the tier off again the recipe is decided by the rules alone");
+                await using (var db = NewContext()) await builder.RunChangesAsync(db);
+                await ExecAsync(connection, $"INSERT INTO recipe.\"RecipeStep\" (\"RecipeId\", \"StepNumber\", \"Summary\", \"Description\", \"CreatedDate\") VALUES ({recipe}, 9002, 'Rest', 'Rest it.', now())");
+                (await StandingCountAsync(build, new[] { recipe })).Should().Be(1, "with both settings off a step of a recipe not scraped holds nothing, as before");
+            }
+            finally
+            {
+                await ExecAsync(connection, $"DELETE FROM auth.\"PlatformFeature\" WHERE \"Key\" = '{DietAllergyTier.FeatureKey}'");
+                await ExecAsync(connection, "DELETE FROM plan.\"RecipeDietThirdReading\"");
+                await ExecAsync(connection, $"DELETE FROM recipe.\"RecipeStep\" WHERE \"StepNumber\" IN (9001, 9002)");
+                await using (var db = NewContext()) await builder.RunChangesAsync(db);
+            }
         }
 
         private static ApplicationDbContext NewClearingContext() =>

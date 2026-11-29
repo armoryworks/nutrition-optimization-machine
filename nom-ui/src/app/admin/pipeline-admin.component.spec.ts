@@ -635,6 +635,29 @@ describe('PipelineAdmin', () => {
     expect(byId(el, 'pipeline-link-recheck-proven-problem')).toBeNull();
   });
 
+  it('shows the recipes taken, retired and purged per removed class', () => {
+    const body = status();
+    body.sourceRights = {
+      ruleVersion: 'source-rights/4', titleRuleVersion: 'recipe-titles/1', enforced: true,
+      sourcesByClass: { forbidden: 8, 'permission-needed': 2 }, sourcesUnclassed: 0, sourcesStale: 0, aiReserved: 0, permissions: 0, factsOnlyApproved: 0, fetchable: 0,
+      recipesByClass: {}, recipesAiReserved: 0, factsOnlyWithheld: 0, factsOnlyOwnMethod: 0, retentionDue: 0, retentionHeld: 0, recipesWithCredit: 0,
+      takenFromBarredSources: 2507, recipesRetired: 6414, recipesPurged: 17, lastChangeUtc: null, changesLast7d: 0, proseBySource: [],
+      removalByClass: [
+        { rightsClass: 'forbidden', sources: 6, taken: 0, retired: 6414, purged: 17 },
+        { rightsClass: 'permission-needed', sources: 3, taken: 2507, retired: 0, purged: 0 },
+      ],
+    };
+    const el = loaded(body).nativeElement as HTMLElement;
+
+    const rows = el.querySelectorAll('[data-testid="pipeline-rights-removal-class-item"]');
+    expect(rows.length).toBe(2);
+    expect(rows[0].textContent).toContain('forbidden');
+    expect(rows[0].textContent).toContain('6,414 retired · 17 purged');
+    expect(rows[1].textContent).toContain('permission-needed');
+    expect(rows[1].textContent).toContain('2,507 taken · 0 retired · 0 purged');
+    expect(byId(el, 'pipeline-metric-rights-retired')?.textContent).toContain('6,414');
+  });
+
   it('says when no container size is stored, and when the lane did not report', () => {
     const body = status();
     body.containerSizes = { lane: 'container-sizes', laneMode: 'shadow', rows: 0, byStatus: {}, bySource: {}, lastScoredAt: null, holdoutLines: 0, holdoutAgree: 0, keys: [] };

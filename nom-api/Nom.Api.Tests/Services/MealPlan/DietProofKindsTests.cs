@@ -312,6 +312,34 @@ namespace Nom.Api.Tests.Services.MealPlan
         }
     
         [Fact]
+        public async Task A_book_dish_served_on_toast_in_a_clause_that_offers_another_use_is_held_for_celiac_disease()
+        {
+            using var db = NewContext();
+            db.HouseholdMembers.Add(new HouseholdMemberEntity { HouseholdId = HouseholdId, PersonId = PersonId, IsActive = true });
+            db.Set<ReferenceEntity>().Add(new ReferenceEntity { Id = CeliacRef, Name = "Celiac Disease" });
+            db.Restrictions.Add(new RestrictionEntity { PersonId = PersonId, Name = "Celiac Disease", RestrictionTypeId = CeliacRef });
+            var mushrooms = Curated("Mushrooms", 11, "Mushrooms, white, raw");
+            var butter = Curated("Butter", 1, "Butter, salted");
+            db.Ingredients.AddRange(mushrooms, butter);
+            await db.SaveChangesAsync();
+            var toast = Book("Fresh mushrooms saute in butter", "Clean and wash one pound of fresh mushrooms and dry in a towel.\nPut in a saute pan on the range, two ounces of butter; when hot add the mushrooms, season with salt and pepper, and saute slowly for about ten minutes.\nServe on toast with their own gravy, or use as a garnish for entrees, stews, etc.",
+                (mushrooms.Id, "one pound of fresh mushrooms", null), (butter.Id, "two ounces of butter", null));
+            var garnish = Book("Mushrooms for garnish", "Saute the mushrooms in the butter for ten minutes.\nServe with cold meat or fish.",
+                (mushrooms.Id, "one pound of fresh mushrooms", null), (butter.Id, "two ounces of butter", null));
+            db.Recipes.AddRange(toast, garnish);
+            await db.SaveChangesAsync();
+            await DefaultRestrictionCriteria.EnsureAsync(db);
+            await new DietGateStoreBuilder().RunAsync(db);
+
+            var severe = await new HouseholdRestrictionResolver(db).ResolveSevereForPersonAsync(PersonId);
+            var offered = (await db.Recipes.WithoutHeld(db, severe).Select(r => r.Id).ToListAsync()).ToHashSet();
+            offered.Should().NotContain(toast.Id, "88718, staging checkpoint 10, V4: a Celiac miss in a fresh draw of Approved recipes");
+            offered.Should().Contain(garnish.Id);
+            (await db.DietRecipeFlags.Where(f => severe.Stored!.SetIds.Contains(f.SetId) && f.RecipeId == toast.Id).ToListAsync())
+                .Should().Contain(f => f.Verdict == DietVerdict.Unknown && f.Reason == DietFlagReason.Method);
+        }
+
+        [Fact]
         public async Task A_title_nut_no_line_names_and_a_line_that_refers_to_another_recipe_hold_a_severe_set()
         {
             using var db = NewContext();

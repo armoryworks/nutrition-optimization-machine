@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Linq.Expressions;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.EntityFrameworkCore;
@@ -163,16 +164,133 @@ namespace Nom.Orch.Services
                 foreach (var food in await GateFoodsAsync(_db.Ingredients.Where(i => chunk.Contains(i.Id)), cancellationToken)) foods[food.Id] = food;
             }
 
+            var oldBook = await OldBookSourcesAsync(proposals.Select(p => p.IngredientId).OfType<long>().Distinct().ToList(), cancellationToken);
+            var words = proposals.Where(p => p.IngredientId is { } source && oldBook.Contains(source))
+                .ToDictionary(p => p.Id, p => LinkGate.PeriodWord(p.CurrentValue ?? string.Empty));
+            var senses = await WordSensesAsync(words.Values.OfType<string>().Distinct(StringComparer.Ordinal).ToList(), cancellationToken);
             var picks = new Dictionary<long, GatePair>();
             foreach (var p in proposals)
             {
                 if (!long.TryParse(p.ProposedValue, out var targetId) || !foods.TryGetValue(targetId, out var food) || p.IngredientId == null) continue;
                 picks[p.Id] = new GatePair(p.CurrentValue ?? string.Empty, p.IngredientId.Value, food,
                     NameMatch: p.Source == IngredientLinkService.ExactSource,
-                    ModelPick: p.Source.StartsWith("ai:", StringComparison.Ordinal));
+                    ModelPick: p.Source.StartsWith("ai:", StringComparison.Ordinal),
+                    OldBook: oldBook.Contains(p.IngredientId.Value),
+                    Senses: words.GetValueOrDefault(p.Id) is { } word ? senses.GetValueOrDefault(word) : null);
             }
             return picks;
         }
+
+        /// <summary>
+        /// The ingredients among <paramref name="sourceIds"/> most of whose live lines are in recipes of a book: no source site
+        /// (empty counts as none), or a source link into a book archive (<see cref="ContainerEras.BookArchives"/>), as a hand
+        /// import of an archive's book carries with the archive named as its site.
+        /// </summary>
+        private async Task<HashSet<long>> OldBookSourcesAsync(IReadOnlyCollection<long> sourceIds, CancellationToken cancellationToken)
+        {
+            var oldBook = new HashSet<long>();
+            var bookRecipes = _db.Recipes.IgnoreQueryFilters().Where(BookRecipe).Select(r => r.Id);
+            foreach (var chunk in sourceIds.Chunk(2000))
+            {
+                var lines = _db.RecipeIngredients.AsNoTracking().Where(ri => chunk.Contains(ri.IngredientId) && !ri.IsDeleted);
+                var all = await lines.GroupBy(ri => ri.IngredientId).Select(g => new { Id = g.Key, Count = g.Count() }).ToListAsync(cancellationToken);
+                var book = (await lines.Where(ri => bookRecipes.Contains(ri.RecipeId)).GroupBy(ri => ri.IngredientId).Select(g => new { Id = g.Key, Count = g.Count() })
+                        .ToListAsync(cancellationToken))
+                    .ToDictionary(c => c.Id, c => c.Count);
+                oldBook.UnionWith(all.Where(c => book.GetValueOrDefault(c.Id) * 2 > c.Count).Select(c => c.Id));
+            }
+            return oldBook;
+        }
+
+        private static readonly Expression<Func<RecipeEntity, bool>> BookRecipe = BookRecipeOf(ContainerEras.BookArchives);
+
+        private static Expression<Func<RecipeEntity, bool>> BookRecipeOf(IEnumerable<string> archives)
+        {
+            var recipe = Expression.Parameter(typeof(RecipeEntity), "r");
+            var site = Expression.Property(recipe, nameof(RecipeEntity.SourceSite));
+            var url = Expression.Property(recipe, nameof(RecipeEntity.SourceUrl));
+            var contains = typeof(string).GetMethod(nameof(string.Contains), new[] { typeof(string) })!;
+            Expression body = Expression.OrElse(Expression.Equal(site, Expression.Constant(null, typeof(string))), Expression.Equal(site, Expression.Constant(string.Empty)));
+            foreach (var archive in archives)
+            {
+                foreach (var host in new[] { "://" + archive + "/", "." + archive + "/" })
+                {
+                    body = Expression.OrElse(body, Expression.AndAlso(Expression.NotEqual(url, Expression.Constant(null, typeof(string))),
+                        Expression.Call(url, contains, Expression.Constant(host))));
+                }
+            }
+            return Expression.Lambda<Func<RecipeEntity, bool>>(body, recipe);
+        }
+
+        /// <summary>One food the lines of a word sit on, as the corpus read gives it.</summary>
+        internal sealed class SenseRow
+        {
+            public string Token { get; set; } = string.Empty;
+            public string Food { get; set; } = string.Empty;
+            public long Status { get; set; }
+            public int? CategoryId { get; set; }
+            public int Lines { get; set; }
+        }
+
+        /// <summary>
+        /// For each word, the foods the corpus's live lines that carry it (as <see cref="LinkGate.SpellingsOf"/> spells it)
+        /// sit on, with their line counts, kept as long as the gate's catalog; the gate reads them for a book's one food word
+        /// (<see cref="LinkGate.PeriodWord"/>).
+        /// </summary>
+        private async Task<Dictionary<string, IReadOnlyList<GateWordSense>>> WordSensesAsync(IReadOnlyCollection<string> words, CancellationToken cancellationToken)
+        {
+            var result = new Dictionary<string, IReadOnlyList<GateWordSense>>(StringComparer.Ordinal);
+            var wanted = new List<string>();
+            foreach (var word in words)
+            {
+                if (_cache.TryGetValue<IReadOnlyList<GateWordSense>>(SenseKey(word), out var known) && known != null) result[word] = known;
+                else wanted.Add(word);
+            }
+            if (wanted.Count == 0) return result;
+
+            var tokens = wanted.SelectMany(LinkGate.SpellingsOf).Distinct(StringComparer.Ordinal).ToArray();
+            List<SenseRow> rows;
+            if (_db.Database.IsRelational())
+            {
+                rows = await _db.Database.SqlQuery<SenseRow>($"""
+                    SELECT w.tok AS "Token", i."Name" AS "Food", i."CurationStatusId" AS "Status", i."FdcCategoryId" AS "CategoryId", count(*)::int AS "Lines"
+                    FROM recipe."RecipeIngredient" ri
+                    JOIN recipe."Ingredient" i ON i."Id" = ri."IngredientId",
+                         regexp_split_to_table(lower(ri."RawLine"), '[^[:alpha:]]+') AS w(tok)
+                    WHERE NOT ri."IsDeleted" AND NOT i."IsDeleted" AND w.tok = ANY({tokens})
+                    GROUP BY w.tok, i."Name", i."CurationStatusId", i."FdcCategoryId"
+                    """).ToListAsync(cancellationToken);
+            }
+            else
+            {
+                var set = tokens.ToHashSet(StringComparer.Ordinal);
+                var lines = await _db.RecipeIngredients.AsNoTracking()
+                    .Where(ri => !ri.IsDeleted && !ri.Ingredient!.IsDeleted)
+                    .Select(ri => new { ri.RawLine, ri.Ingredient!.Name, ri.Ingredient.CurationStatusId, ri.Ingredient.FdcCategoryId })
+                    .ToListAsync(cancellationToken);
+                rows = lines
+                    .SelectMany(l => System.Text.RegularExpressions.Regex.Split((l.RawLine ?? string.Empty).ToLowerInvariant(), @"\P{L}+")
+                        .Where(set.Contains).Select(t => (Token: t, l.Name, l.CurationStatusId, l.FdcCategoryId)))
+                    .GroupBy(x => x)
+                    .Select(g => new SenseRow { Token = g.Key.Token, Food = g.Key.Name, Status = g.Key.CurationStatusId, CategoryId = g.Key.FdcCategoryId, Lines = g.Count() })
+                    .ToList();
+            }
+
+            foreach (var word in wanted)
+            {
+                var spellings = LinkGate.SpellingsOf(word).ToHashSet(StringComparer.Ordinal);
+                IReadOnlyList<GateWordSense> senses = rows.Where(r => spellings.Contains(r.Token) && LinkGate.FoldToken(r.Token) == word)
+                    .GroupBy(r => (r.Food, r.Status, r.CategoryId))
+                    .Select(g => new GateWordSense(g.Key.Food, g.Key.Status == (long)CurationStatusEnum.Curated, g.Key.CategoryId, g.Sum(r => r.Lines)))
+                    .OrderByDescending(x => x.Lines).ThenBy(x => x.Food, StringComparer.Ordinal)
+                    .ToList();
+                _cache.Set(SenseKey(word), senses, CatalogLifetime);
+                result[word] = senses;
+            }
+            return result;
+        }
+
+        private static string SenseKey(string word) => nameof(LinkAutoApplyService) + ":sense:" + word;
 
         /// <summary>
         /// The gate's facts about each food of the query: name, USDA description, data type, status,

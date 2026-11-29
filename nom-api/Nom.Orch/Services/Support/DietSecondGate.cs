@@ -56,12 +56,42 @@ namespace Nom.Orch.Services.Support
         public static string Letters(DietSecondRead read) =>
             new(OllamaDietSecondReader.Types.Select(t => read.Answers.FirstOrDefault(a => a.Type == t.Type) is { } a ? LetterOf(a.Reading) : 'm').ToArray());
 
+        /// <summary>One live line of a recipe as the reader is shown it: its place, its food, its own text and its food's name.</summary>
+        public sealed record ReaderLine(int SortOrder, long IngredientId, string? Raw, string? Food);
+
         /// <summary>
-        /// The text the reader is shown, as the build job and the lane both read it: the title, every live line in order (its
-        /// own text, or its food's name when it has none) and the method steps. The signature is taken over the text with all
-        /// white space folded, so a method read as one string and the same method read step by step sign alike.
+        /// The text every reader of a recipe is shown, built here only (staging checkpoint 10, V6): the lane, the stored gate,
+        /// the auto-approval's check and the sets of the offline scorer (made through <c>GET /api/DietAdmin/second-reader/texts</c>
+        /// by <c>ops/diet-readings.py sets</c>) all read this text. The title, every live line in its place (by sort order, then
+        /// food: its own text, or its food's name when it has none; a line with neither is left out) and the method steps that
+        /// hold text, trimmed.
+        /// </summary>
+        public static DietSecondRecipe ReaderText(string? title, IEnumerable<ReaderLine> lines, IEnumerable<string?> steps) =>
+            new(title ?? string.Empty,
+                lines.OrderBy(l => l.SortOrder).ThenBy(l => l.IngredientId).Select(l => LineText(l.Raw, l.Food)).Where(l => !string.IsNullOrWhiteSpace(l)).ToList(),
+                steps.Where(s => !string.IsNullOrWhiteSpace(s)).Select(s => s!.Trim()).ToList());
+
+        /// <summary>The fingerprint of a reader's text (<see cref="TextSignature"/>): what a reading is stored under and what an import compares.</summary>
+        public static string Fingerprint(DietSecondRecipe text) => TextSignature(text.Title, text.Lines, text.Method);
+
+        /// <summary>
+        /// The signature of a reader's text: the title, the lines and the method steps with all white space folded, so a method
+        /// read as one string and the same method read step by step sign alike, and the lines taken in text order whatever
+        /// order they were shown in, so a set that listed lines sharing a place in another order (most old-book lines have
+        /// sort order 0: staging checkpoint 10, V6, 86 to 90 % of every offline answers file refused) or a pass that only moved
+        /// lines signs as the recipe does: what a recipe holds does not depend on the order of its lines.
         /// </summary>
         public static string TextSignature(string? title, IEnumerable<string?> lines, IEnumerable<string?> steps)
+        {
+            var text = SignatureVersion + "\n" + Fold(title) + "\n" + string.Join("\n", lines.Select(Fold).Where(l => l.Length > 0).OrderBy(l => l, StringComparer.Ordinal)) + "\n" + Fold(string.Join(' ', steps.Where(s => s != null)));
+            return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(text)))[..16].ToLowerInvariant();
+        }
+
+        /// <summary>The version of <see cref="TextSignature"/>; readings stored under an earlier one are not current.</summary>
+        public const string SignatureVersion = "reader-text/2";
+
+        /// <summary>The signature of the first version (plan item ck23), over the lines in the order shown: an exported reading or an answers file that carries only it is taken where the recipe's text, in the reader's order, signs alike.</summary>
+        public static string LegacyTextSignature(string? title, IEnumerable<string?> lines, IEnumerable<string?> steps)
         {
             var text = Fold(title) + "\n" + string.Join("\n", lines.Select(Fold).Where(l => l.Length > 0)) + "\n" + Fold(string.Join(' ', steps.Where(s => s != null)));
             return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(text)))[..16].ToLowerInvariant();

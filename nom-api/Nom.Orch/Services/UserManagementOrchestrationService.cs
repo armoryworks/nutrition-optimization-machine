@@ -332,7 +332,7 @@ namespace Nom.Orch.Services
         }
 
         /// <summary>
-        /// The person's ratings with their recipes; a rating of a removed recipe (taken from a forbidden source) stays, with
+        /// The person's ratings with their recipes; a rating of a removed recipe (taken from a forbidden or permission-needed source) stays, with
         /// the recipe's title, its source link and the plain note, never its wording or image.
         /// </summary>
         private async Task<List<UserRatingResponseModel>> RatedAsync(List<Nom.Data.Recipe.RecipeRatingEntity> ratings, Func<Nom.Data.Recipe.RecipeRatingEntity, bool> favourite)

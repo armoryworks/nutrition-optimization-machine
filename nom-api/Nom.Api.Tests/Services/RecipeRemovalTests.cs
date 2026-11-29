@@ -130,7 +130,7 @@ namespace Nom.Api.Tests.Services
         }
 
         [Fact]
-        public async Task The_dry_run_equals_the_apply_and_only_a_host_forbidden_on_every_row_qualifies()
+        public async Task The_dry_run_equals_the_apply_and_only_a_host_forbidden_or_permission_needed_on_every_row_qualifies()
         {
             await using var db = NewContext();
             var w = await SeedAsync(db);
@@ -138,15 +138,17 @@ namespace Nom.Api.Tests.Services
 
             var dry = await Removal(db).RetireAsync(null, apply: false, Admin, null);
             db.ChangeTracker.Clear();
-            var applied = await Removal(db, batch: 2).RetireAsync(null, apply: true, Admin, "owner's decision 2026-11-24");
+            var applied = await Removal(db, batch: 2).RetireAsync(null, apply: true, Admin, "owner's decisions 2026-11-24 and 2026-11-29");
 
             dry.Refused.Should().BeNull();
-            dry.Recipes.Should().Be(3, "stew, cake (the www row) and the recipe its author had deleted");
-            dry.RecipeIds.Should().BeEquivalentTo(new[] { w.Stew, w.Cake, w.Old });
-            dry.Sources.Should().ContainSingle().Which.Domain.Should().Be("forbidden.example");
-            var source = dry.Sources.Single();
+            dry.Recipes.Should().Be(4, "stew, cake (the www row), the recipe its author had deleted, and the permission-needed host's tart");
+            dry.RecipeIds.Should().BeEquivalentTo(new[] { w.Stew, w.Cake, w.Old, w.Needs });
+            dry.Sources.Select(s => (s.Domain, s.RightsClass)).Should().Equal(("forbidden.example", SourceRightsRule.Forbidden), ("needs.example", SourceRightsRule.PermissionNeeded));
+            var source = dry.Sources.Single(s => s.Domain == "forbidden.example");
             (source.Recipes, source.AlreadyDeleted, source.Approved, source.InMealPlans, source.Favourited, source.InCookbooks, source.InShoppingLists)
                 .Should().Be((3, 1, 3, 1, 1, 1, 1));
+            var needs = dry.Sources.Single(s => s.Domain == "needs.example");
+            (needs.SourceId, needs.Recipes, needs.AlreadyDeleted, needs.Approved, needs.InMealPlans).Should().Be((w.NeedsSource, 1, 0, 1, 0));
             applied.Recipes.Should().Be(dry.Recipes);
             applied.RecipeIds.Should().Equal(dry.RecipeIds);
             JsonSerializer.Serialize(applied.Sources).Should().Be(JsonSerializer.Serialize(dry.Sources));
@@ -154,16 +156,18 @@ namespace Nom.Api.Tests.Services
             applied.Stamp.Should().Be(T0);
 
             var removals = await db.RecipeRemovals.AsNoTracking().OrderBy(r => r.RecipeId).ToListAsync();
-            removals.Select(r => r.RecipeId).Should().Equal(w.Stew, w.Cake, w.Old);
-            removals.Should().OnlyContain(r => r.Host == "forbidden.example" && r.RightsClass == SourceRightsRule.Forbidden && r.RetiredAtUtc == T0 && r.RetiredByPersonId == Admin);
+            removals.Select(r => r.RecipeId).Should().Equal(w.Stew, w.Cake, w.Old, w.Needs);
+            removals.Where(r => r.RecipeId != w.Needs).Should().OnlyContain(r => r.Host == "forbidden.example" && r.RightsClass == SourceRightsRule.Forbidden && r.RetiredAtUtc == T0 && r.RetiredByPersonId == Admin);
+            removals.Single(r => r.RecipeId == w.Needs).Should().Match<RecipeRemovalEntity>(r => r.Host == "needs.example" && r.ScrapingSourceId == w.NeedsSource
+                && r.RightsClass == SourceRightsRule.PermissionNeeded && r.RetiredAtUtc == T0 && r.UrlKey == "needs.example/tart");
             removals.Single(r => r.RecipeId == w.Cake).UrlKey.Should().Be("forbidden.example/cake");
             removals.Single(r => r.RecipeId == w.Old).WasDeleted.Should().BeTrue();
-            (await db.RecipeRemovalRuns.SingleAsync()).Should().Match<RecipeRemovalRunEntity>(r => r.FinishedAtUtc != null && r.Done == 3 && r.Planned == 3);
+            (await db.RecipeRemovalRuns.SingleAsync()).Should().Match<RecipeRemovalRunEntity>(r => r.FinishedAtUtc != null && r.Done == 4 && r.Planned == 4);
 
-            var untouched = new[] { w.Lifted, w.Needs, w.Facts, w.Mixed, w.Open };
-            (await db.Recipes.Where(r => untouched.Contains(r.Id)).CountAsync()).Should().Be(5, "a permission, a permission-needed, a facts-only and a host with a facts-only row are not touched");
-            (await db.RecipeIngredients.CountAsync(l => untouched.Contains(l.RecipeId))).Should().Be(10);
-            foreach (var id in new[] { w.Stew, w.Cake })
+            var untouched = new[] { w.Lifted, w.Facts, w.Mixed, w.Open };
+            (await db.Recipes.Where(r => untouched.Contains(r.Id)).CountAsync()).Should().Be(4, "a permission, a facts-only and a host with a facts-only row are not touched");
+            (await db.RecipeIngredients.CountAsync(l => untouched.Contains(l.RecipeId))).Should().Be(8);
+            foreach (var id in new[] { w.Stew, w.Cake, w.Needs })
             {
                 var recipe = await db.Recipes.IgnoreQueryFilters().SingleAsync(r => r.Id == id);
                 (recipe.IsDeleted, recipe.DeletedAt, recipe.DeletedByPersonId).Should().Be((true, (DateTime?)T0, (long?)Admin));
@@ -172,13 +176,19 @@ namespace Nom.Api.Tests.Services
                 (await db.ScrapedDocuments.IgnoreQueryFilters().Where(d => d.RecipeId == id).ToListAsync()).Should().OnlyContain(d => d.IsDeleted && d.DeletedAt == T0);
             }
 
-            (await db.AuditLogEntries.CountAsync(a => a.ChangeType == RecipeRemovalService.RetireChangeType)).Should().Be(3);
+            (await db.AuditLogEntries.CountAsync(a => a.ChangeType == RecipeRemovalService.RetireChangeType)).Should().Be(4);
+            (await db.AuditLogEntries.SingleAsync(a => a.ChangeType == RecipeRemovalService.RetireChangeType && a.EntityId == w.Needs)).NewValue
+                .Should().Contain("taken from needs.example (permission-needed)");
             var again = await Removal(db).RetireAsync(null, apply: true, Admin, null);
             again.Recipes.Should().Be(0);
-            again.AlreadyDone.Should().Be(3);
+            again.AlreadyDone.Should().Be(4);
 
-            var refused = await Removal(db).RetireAsync(w.NeedsSource, apply: false, Admin, null);
-            refused.Refused.Should().Contain("not forbidden").And.Contain(SourceRightsRule.PermissionNeeded);
+            foreach (var domain in new[] { "mixed.example", "lifted.example", "facts.example" })
+            {
+                var id = await db.ScrapingSources.Where(s => s.Domain == domain).Select(s => s.Id).SingleAsync();
+                var refused = await Removal(db).RetireAsync(id, apply: false, Admin, null);
+                refused.Refused.Should().Contain("does not qualify", domain).And.Contain("permission-needed sources with no permission recorded");
+            }
         }
 
         [Fact]
@@ -195,16 +205,17 @@ namespace Nom.Api.Tests.Services
             var search = new RecipeSearchOrchestrationService(db, NullLogger<RecipeSearchOrchestrationService>.Instance);
             var found = await search.SearchRecipesAsync(new RecipeSearchModel { Query = "Stew" });
             found.Results.Select(r => r.Id).Should().Contain(w.Open, "the walk would pass on an empty answer otherwise").And.NotContain(w.Stew);
-            (await search.GetPopularRecipesAsync(50)).Results.Select(r => r.Id).Should().Contain(w.Open).And.NotContain(new[] { w.Stew, w.Cake });
-            (await search.GetRecentRecipesAsync(50)).Results.Select(r => r.Id).Should().Contain(w.Open).And.NotContain(new[] { w.Stew, w.Cake });
-            (await search.GetRandomRecipesAsync(50)).Results.Select(r => r.Id).Should().Contain(w.Open).And.NotContain(new[] { w.Stew, w.Cake });
+            (await search.GetPopularRecipesAsync(50)).Results.Select(r => r.Id).Should().Contain(w.Open).And.NotContain(new[] { w.Stew, w.Cake, w.Needs });
+            (await search.GetRecentRecipesAsync(50)).Results.Select(r => r.Id).Should().Contain(w.Open).And.NotContain(new[] { w.Stew, w.Cake, w.Needs });
+            (await search.GetRandomRecipesAsync(50)).Results.Select(r => r.Id).Should().Contain(w.Open).And.NotContain(new[] { w.Stew, w.Cake, w.Needs });
             (await search.GetSearchSuggestionsAsync("Beef")).Should().Contain("Open Beef Stew").And.NotContain("Beef Stew");
-            (await db.Recipes.VisibleTo(db, Member).Select(r => r.Id).ToListAsync()).Should().Contain(w.Open).And.NotContain(new[] { w.Stew, w.Cake });
-            (await db.Recipes.VisibleTo(db, null).Select(r => r.Id).ToListAsync()).Should().NotContain(new[] { w.Stew, w.Cake }, "the public pages read the anonymous pool");
-            (await db.Recipes.VisibleTo(db, Admin).Select(r => r.Id).ToListAsync()).Should().NotContain(new[] { w.Stew, w.Cake }, "not even its author sees it");
+            (await db.Recipes.VisibleTo(db, Member).Select(r => r.Id).ToListAsync()).Should().Contain(w.Open).And.NotContain(new[] { w.Stew, w.Cake, w.Needs });
+            (await db.Recipes.VisibleTo(db, null).Select(r => r.Id).ToListAsync()).Should().NotContain(new[] { w.Stew, w.Cake, w.Needs }, "the public pages read the anonymous pool");
+            (await db.Recipes.VisibleTo(db, Admin).Select(r => r.Id).ToListAsync()).Should().NotContain(new[] { w.Stew, w.Cake, w.Needs }, "not even its author sees it");
 
             var detail = new RecipeOrchestrationService(db, new Microsoft.AspNetCore.Http.HttpContextAccessor(), Mock.Of<ICurrentUserService>(), Mock.Of<IMediaStorageService>(), Mock.Of<IRecipeNutritionService>());
             (await detail.GetRecipeAsync(w.Stew, Admin)).Should().BeNull();
+            (await detail.GetRecipeAsync(w.Needs, Admin)).Should().BeNull("a permission-needed source's recipe leaves the same surfaces");
             (await detail.GetRecipeAsync(w.Open, Admin)).Should().NotBeNull();
 
             var plans = new MealPlanOrchestrationService(db, Mock.Of<IPolicyEnforcementService>());
@@ -225,12 +236,12 @@ namespace Nom.Api.Tests.Services
             }
 
             (await db.Recipes.Where(r => r.CurationStatusId == (long)CurationStatusEnum.Curated).Select(r => r.Id).ToListAsync())
-                .Should().NotContain(new[] { w.Stew, w.Cake }, "the curation queue, the image finder and every lane read recipes through the live filter");
-            (await db.RecipeIngredients.Select(l => l.RecipeId).Distinct().ToListAsync()).Should().NotContain(new[] { w.Stew, w.Cake, w.Old }, "the link and wording lanes read live lines");
-            (await db.RecipeSteps.Select(s => s.RecipeId).Distinct().ToListAsync()).Should().NotContain(new[] { w.Stew, w.Cake }, "the prose and reprocess lanes read live steps");
-            (await db.ScrapedDocuments.Select(d => d.RecipeId).ToListAsync()).Should().NotContain(new[] { w.Stew, w.Cake, w.Old }, "the reprocess lane and the prose stock index read live documents");
+                .Should().NotContain(new[] { w.Stew, w.Cake, w.Needs }, "the curation queue, the image finder and every lane read recipes through the live filter");
+            (await db.RecipeIngredients.Select(l => l.RecipeId).Distinct().ToListAsync()).Should().NotContain(new[] { w.Stew, w.Cake, w.Old, w.Needs }, "the link and wording lanes read live lines");
+            (await db.RecipeSteps.Select(s => s.RecipeId).Distinct().ToListAsync()).Should().NotContain(new[] { w.Stew, w.Cake, w.Needs }, "the prose and reprocess lanes read live steps");
+            (await db.ScrapedDocuments.Select(d => d.RecipeId).ToListAsync()).Should().NotContain(new[] { w.Stew, w.Cake, w.Old, w.Needs }, "the reprocess lane and the prose stock index read live documents");
             var stock = await new ProseStockService(db, Mock.Of<ICurrentUserService>()).RebuildAsync();
-            stock.Documents.Should().Be(5, "only the five recipes not removed keep a document the index reads");
+            stock.Documents.Should().Be(4, "only the four recipes not removed keep a document the index reads");
 
             var cookbook = await new CookbookOrchestrationService(db, NullLogger<CookbookOrchestrationService>.Instance).GetCookbookRecipesAsync(601);
             cookbook.Select(r => r.Id).Should().BeEquivalentTo(new[] { w.Stew, w.Open });
@@ -528,7 +539,7 @@ namespace Nom.Api.Tests.Services
             db.ChangeTracker.Clear();
 
             var dry = await Removal(db).PurgeAsync(null, apply: false, backupTaken: false, Admin);
-            dry.Recipes.Should().Be(3);
+            dry.Recipes.Should().Be(4, "the forbidden host's three and the permission-needed host's tart");
             dry.Warning.Should().Contain("cannot be undone").And.Contain("backup");
             dry.Targets.Select(t => t.Table).Should().Contain(new[]
             {
@@ -536,7 +547,7 @@ namespace Nom.Api.Tests.Services
                 "recipe.RecipeImageCandidate", "audit.AuditLogEntry", "curation.LaneDecision", "shopping.ShoppingListItem",
             });
             dry.Targets.Single(t => t.Table == "recipe.Recipe").Columns.Split(", ").Should().Contain(new[] { "Description", "SourceImageUrl" }).And.NotContain(new[] { "Name", "SourceUrl", "SourceSite" });
-            dry.Targets.Single(t => t.Table == "recipe.RecipeStep").Rows.Should().Be(3);
+            dry.Targets.Single(t => t.Table == "recipe.RecipeStep").Rows.Should().Be(4);
             (await db.RecipeSteps.IgnoreQueryFilters().CountAsync(s => s.RecipeId == w.Stew)).Should().Be(1, "a dry run deletes nothing");
 
             var refused = await Removal(db).PurgeAsync(null, apply: true, backupTaken: false, Admin);
@@ -547,7 +558,7 @@ namespace Nom.Api.Tests.Services
             purged.Recipes.Should().Be(dry.Recipes);
             db.ChangeTracker.Clear();
 
-            foreach (var id in new[] { w.Stew, w.Cake, w.Old })
+            foreach (var id in new[] { w.Stew, w.Cake, w.Old, w.Needs })
             {
                 var held = await RowsHoldingAsync(db, id, Marker);
                 held.Should().BeEmpty($"no column of purged recipe {id} may hold source text");
@@ -657,7 +668,9 @@ namespace Nom.Api.Tests.Services
             var rights = new SourceRightsService(db, Options.Create(new SourceRightsSettings { Enforce = true }), NullLogger<SourceRightsService>.Instance) { Now = () => T0 };
             var before = (await rights.TakenAsync()).Single(t => t.Domain == "forbidden.example");
             (before.Recipes, before.Retired, before.Purged, before.Removable).Should().Be((2, 0, 0, true));
-            (await rights.TakenAsync()).Single(t => t.Domain == "needs.example").Removable.Should().BeFalse();
+            (await rights.TakenAsync()).Single(t => t.Domain == "needs.example").Removable.Should().BeTrue("a permission-needed source with no permission recorded is removed like a forbidden one");
+            (await rights.StatusAsync()).RemovalByClass.Select(c => (c.RightsClass, c.Sources, c.Taken, c.Retired, c.Purged))
+                .Should().Equal((SourceRightsRule.Forbidden, 1, 2, 0, 0), (SourceRightsRule.PermissionNeeded, 1, 1, 0, 0));
 
             await Removal(db).RetireAsync(w.ForbiddenSource, apply: true, Admin, null);
             await Removal(db).PurgeAsync(w.ForbiddenSource, apply: true, backupTaken: true, Admin);
@@ -667,10 +680,25 @@ namespace Nom.Api.Tests.Services
             var status = await rights.StatusAsync();
             (status.RecipesRetired, status.RecipesPurged).Should().Be((3, 3));
             status.RemovalBySource.Single(s => s.Domain == "forbidden.example").Should().Match<RecipeRemovalFiguresModel>(s => s.Taken == 0 && s.Retired == 3 && s.Purged == 3 && s.Removable);
-            status.RemovalBySource.Single(s => s.Domain == "needs.example").Should().Match<RecipeRemovalFiguresModel>(s => s.Taken == 1 && s.Retired == 0 && !s.Removable);
+            status.RemovalBySource.Single(s => s.Domain == "needs.example").Should().Match<RecipeRemovalFiguresModel>(s => s.Taken == 1 && s.Retired == 0 && s.Removable
+                && s.RemovalClass == SourceRightsRule.PermissionNeeded);
+            status.RemovalBySource.Single(s => s.Domain == "mixed.example").Removable.Should().BeFalse("a host with a facts-only row never qualifies");
+            status.RemovalByClass.Select(c => (c.RightsClass, c.Sources, c.Taken, c.Retired, c.Purged))
+                .Should().Equal((SourceRightsRule.Forbidden, 1, 0, 3, 3), (SourceRightsRule.PermissionNeeded, 1, 1, 0, 0));
+
+            await Removal(db).RetireAsync(w.NeedsSource, apply: true, Admin, null);
+            db.ChangeTracker.Clear();
+            var needs = (await rights.TakenAsync()).Single(t => t.Domain == "needs.example");
+            (needs.Recipes, needs.Retired, needs.Purged).Should().Be((0, 1, 0));
+            status = await rights.StatusAsync();
+            (status.RecipesRetired, status.RecipesPurged).Should().Be((4, 3));
+            status.RemovalByClass.Select(c => (c.RightsClass, c.Sources, c.Taken, c.Retired, c.Purged))
+                .Should().Equal((SourceRightsRule.Forbidden, 1, 0, 3, 3), (SourceRightsRule.PermissionNeeded, 1, 0, 1, 0));
+            status.TakenFromBarredSources.Should().Be(1, "only the mixed host's curry, which does not qualify, is still taken");
             var runs = (await Removal(db).StatusAsync()).Runs;
-            runs.Select(r => r.Kind).Should().Equal(RecipeRemovalService.PurgeKind, RecipeRemovalService.RetireKind);
-            runs.Single(r => r.Kind == RecipeRemovalService.RetireKind).Undoable.Should().Be(0, "a purged recipe cannot be put back");
+            runs.Select(r => r.Kind).Should().Equal(RecipeRemovalService.RetireKind, RecipeRemovalService.PurgeKind, RecipeRemovalService.RetireKind);
+            runs.Last().Undoable.Should().Be(0, "a purged recipe cannot be put back");
+            runs.First().Undoable.Should().Be(1);
         }
 
         private const string Own = "STEWONLY-WORDING";
@@ -1003,11 +1031,11 @@ namespace Nom.Api.Tests.Services
             await using var db = NewContext();
             var w = await SeedAsync(db);
             await HoldAsync(db, w);
-            var retire = (await Removal(db).RetireAsync(null, apply: false, Admin, null)).Sources.Single();
+            var retire = (await Removal(db).RetireAsync(null, apply: false, Admin, null)).Sources.Single(s => s.SourceId == w.ForbiddenSource);
             await Removal(db).RetireAsync(null, apply: true, Admin, null);
             db.ChangeTracker.Clear();
 
-            var purge = (await Removal(db).PurgeAsync(null, apply: false, backupTaken: false, Admin)).Sources.Single();
+            var purge = (await Removal(db).PurgeAsync(null, apply: false, backupTaken: false, Admin)).Sources.Single(s => s.SourceId == w.ForbiddenSource);
 
             (purge.Recipes, purge.AlreadyDeleted, purge.Approved, purge.InMealPlans, purge.Favourited, purge.InCookbooks, purge.InShoppingLists)
                 .Should().Be((retire.Recipes, retire.AlreadyDeleted, retire.Approved, retire.InMealPlans, retire.Favourited, retire.InCookbooks, retire.InShoppingLists),
@@ -1034,6 +1062,250 @@ namespace Nom.Api.Tests.Services
                 "staging checkpoint 7: the note was served only by the smart list and the grocery export, both off on staging");
             JsonSerializer.Serialize(after).Should().NotContain(Marker);
             (await new ShoppingListOrchestrationService(db).GetShoppingListAsync(701, Admin)).Should().BeNull("only the household reads its list");
+        }
+
+        private static RecipeScrapingService Importer(ApplicationDbContext db, Mock<IRecipeScraperClient> scraper)
+        {
+            scraper.SetupGet(s => s.IsConfigured).Returns(true);
+            var sources = new Mock<IScrapingSourceService>();
+            sources.Setup(s => s.GetDomainStatusAsync(It.IsAny<string>())).ReturnsAsync(ScrapingSourceStatusEnum.Approved);
+            var user = new Mock<ICurrentUserService>();
+            user.SetupGet(u => u.PersonId).Returns(Admin);
+            var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?> { [RecipeScrapingService.RightsGateSetting] = "true" }).Build();
+            return new RecipeScrapingService(db, user.Object, scraper.Object, sources.Object, new RecipeVettingService(), NullLogger<RecipeScrapingService>.Instance, config);
+        }
+
+        [Fact]
+        public async Task A_permission_needed_source_is_retired_undone_and_purged_like_a_forbidden_one_and_its_addresses_are_refused()
+        {
+            await using var db = NewContext();
+            var w = await SeedAsync(db);
+            db.MealPlans.Add(new MealPlanEntity { Id = 511, HouseholdId = HouseholdId, AuthorId = Member, Date = new DateOnly(2026, 11, 30), MealTypeId = 1102, RecipeId = w.Needs, Title = "Tart" });
+            db.RecipeRatings.Add(new RecipeRatingEntity { RecipeId = w.Needs, RaterId = Member, Rating = 5 });
+            db.Set<HouseholdCookbookEntity>().Add(new HouseholdCookbookEntity { Id = 611, HouseholdId = HouseholdId, Name = "Ours" });
+            db.HouseholdCookbookRecipes.Add(new HouseholdCookbookRecipeEntity { HouseholdCookbookId = 611, RecipeId = w.Needs });
+            db.ShoppingLists.Add(new ShoppingListEntity { Id = 711, Name = "Groceries", AuthorId = Member, HouseholdId = HouseholdId });
+            db.ShoppingListItems.Add(new ShoppingListItemEntity { Id = 811, ShoppingListId = 711, Name = $"secret spice blend, {Marker} to taste", IngredientId = w.LineFood, RecipeId = w.Needs, Note = ShoppingItemNote.ForRecipe("Tart") });
+            await db.SaveChangesAsync();
+            db.ChangeTracker.Clear();
+            var before = await SnapshotAsync(db);
+            var first = T0.AddMinutes(1);
+            var second = T0.AddMinutes(2);
+            RecipeRemovalService At(DateTime at) => new(db, NullLogger<RecipeRemovalService>.Instance) { Now = () => at };
+
+            var dry = await At(first).RetireAsync(w.NeedsSource, apply: false, Admin, null);
+            db.ChangeTracker.Clear();
+            var applied = await At(first).RetireAsync(w.NeedsSource, apply: true, Admin, null);
+            db.ChangeTracker.Clear();
+            foreach (var report in new[] { dry, applied })
+            {
+                report.Refused.Should().BeNull();
+                report.RecipeIds.Should().Equal(w.Needs);
+                var source = report.Sources.Should().ContainSingle().Subject;
+                (source.SourceId, source.RightsClass, source.Recipes, source.Approved, source.InMealPlans, source.Favourited, source.InCookbooks, source.InShoppingLists)
+                    .Should().Be((w.NeedsSource, SourceRightsRule.PermissionNeeded, 1, 1, 1, 1, 1, 1));
+            }
+
+            JsonSerializer.Serialize(applied.Sources).Should().Be(JsonSerializer.Serialize(dry.Sources));
+            (await db.RecipeRemovalRuns.SingleAsync()).Reason.Should().Be("removed: taken from a permission-needed source with no permission recorded");
+            (await db.Recipes.CountAsync(r => r.Id == w.Stew || r.Id == w.Cake)).Should().Be(2, "a per-source retire touches only its own host");
+            (await db.Recipes.Select(r => r.Id).ToListAsync()).Should().NotContain(w.Needs);
+            (await db.Recipes.VisibleTo(db, Member).Select(r => r.Id).ToListAsync()).Should().NotContain(w.Needs);
+            var plans = new MealPlanOrchestrationService(db, Mock.Of<IPolicyEnforcementService>());
+            var entry = (await plans.GetMealPlanAsync(511))!;
+            (entry.RecipeRemoved, entry.RecipeSourceUrl, entry.RecipeRemovedNote).Should().Be((true, "https://needs.example/tart/", RecipeRemovalService.RemovedNote));
+            var kept = (await new CookbookOrchestrationService(db, NullLogger<CookbookOrchestrationService>.Instance).GetCookbookRecipesAsync(611)).Single();
+            (kept.Id, kept.Removed).Should().Be((w.Needs, true));
+            var list = (await new ShoppingListOrchestrationService(db).GetShoppingListAsync(711, Member))!;
+            list.Items.Should().ContainSingle().Which.Note.Should().Be($"From recipe: Tart. {RecipeRemovalService.RemovedNote} Source: https://needs.example/tart/");
+            JsonSerializer.Serialize(list).Should().NotContain(Marker);
+            (await RecipeRemovalService.RefusalAsync(db, "https://www.needs.example/tart"))
+                .Should().Be("This address was removed: its source needs.example needs a written permission to take its recipes and none was recorded (recipe "
+                    + w.Needs + ", removed 2026-11-24), so it is not taken again.");
+
+            var undoDry = await At(second).UndoRetireAsync(first, apply: false, Admin);
+            var undo = await At(second).UndoRetireAsync(first, apply: true, Admin);
+            db.ChangeTracker.Clear();
+            (undoDry.Recipes, undo.Recipes).Should().Be((1, 1));
+            undo.Sources.Should().ContainSingle().Which.RightsClass.Should().Be(SourceRightsRule.PermissionNeeded);
+            (await SnapshotAsync(db)).Should().Be(before, "the undo puts back exactly what the retire took off");
+            (await RecipeRemovalService.RefusalAsync(db, "https://needs.example/tart/")).Should().BeNull();
+
+            (await At(second).RetireAsync(w.NeedsSource, apply: true, Admin, null)).Recipes.Should().Be(1);
+            db.ChangeTracker.Clear();
+            var purgeDry = await At(second).PurgeAsync(w.NeedsSource, apply: false, backupTaken: false, Admin);
+            (purgeDry.Recipes, purgeDry.Skipped, purgeDry.Sources.Single().RightsClass, purgeDry.Sources.Single().InMealPlans).Should().Be((1, 0, SourceRightsRule.PermissionNeeded, 1));
+            (await At(second).PurgeAsync(w.NeedsSource, apply: true, backupTaken: false, Admin)).Refused.Should().Contain("backup");
+            (await At(second).PurgeAsync(w.NeedsSource, apply: true, backupTaken: true, Admin)).Recipes.Should().Be(1);
+            db.ChangeTracker.Clear();
+            (await RowsHoldingAsync(db, w.Needs, Marker)).Should().BeEmpty("no column of the purged recipe holds source text");
+            (await RowsHoldingAsync(db, w.Stew, Marker)).Should().NotBeEmpty("the forbidden host was not asked for");
+            var tart = await db.Recipes.IgnoreQueryFilters().SingleAsync(r => r.Id == w.Needs);
+            (tart.Name, tart.SourceUrl, tart.IsDeleted).Should().Be(("Tart", "https://needs.example/tart/", true));
+            (await db.MealPlans.CountAsync(m => m.RecipeId == w.Needs)).Should().Be(1, "the household's entry stays");
+            (await At(second).UndoRetireAsync(second, apply: true, Admin)).SkippedByReason.Keys.Should().ContainSingle().Which.Should().Contain("purged");
+
+            foreach (var source in await db.ScrapingSources.Where(s => s.Domain == "needs.example").ToListAsync())
+            {
+                source.PermissionRecordedAtUtc = T0;
+                source.PermissionGrantedBy = "The publisher";
+            }
+
+            await db.SaveChangesAsync();
+            var scraper = new Mock<IRecipeScraperClient>();
+            var service = Importer(db, scraper);
+            foreach (var url in new[] { "https://needs.example/tart/", "https://www.needs.example/tart", "http://NEEDS.example/tart/?utm=1" })
+            {
+                var answer = await service.ScrapeRecipeFromUrlAsync(new RecipeScrapingRequestModel { Url = url });
+                answer.Success.Should().BeFalse(url);
+                answer.Error.Should().Contain("This address was removed").And.Contain("needs a written permission").And.Contain("not taken again");
+            }
+
+            var staged = await service.ImportStagedAsync(new StagedImportRequestModel
+            {
+                Recipes = new List<ScraperRecipe> { new() { Name = "Tart", SourceUrl = "https://needs.example/tart/", Ingredients = new List<ScraperIngredient> { new() { RawLine = "1 cup flour" } } } },
+            });
+            (staged.Imported, staged.Refused).Should().Be((0, 1));
+            scraper.Verify(s => s.ScrapeAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
+        }
+
+        [Fact]
+        public async Task A_permission_recorded_or_a_class_lifted_after_the_retire_stops_the_purge_and_the_undo_still_puts_the_recipes_back()
+        {
+            await using var db = NewContext();
+            var w = await SeedAsync(db);
+            var before = await SnapshotAsync(db);
+            (await Removal(db).RetireAsync(null, apply: true, Admin, null)).Recipes.Should().Be(4);
+            db.ChangeTracker.Clear();
+            var needs = await db.ScrapingSources.SingleAsync(s => s.Domain == "needs.example");
+            needs.PermissionRecordedAtUtc = T0;
+            needs.PermissionGrantedBy = "The publisher";
+            await db.SaveChangesAsync();
+            db.ChangeTracker.Clear();
+
+            (await Removal(db).RetireAsync(w.NeedsSource, apply: false, Admin, null)).Refused.Should().Contain("does not qualify").And.Contain(SourceRightsRule.Clear);
+            var refused = await Removal(db).PurgeAsync(w.NeedsSource, apply: false, backupTaken: false, Admin);
+            refused.Refused.Should().Contain("does not qualify").And.Contain("undo the retire by its stamp");
+            var partial = await Removal(db).PurgeAsync(null, apply: false, backupTaken: false, Admin);
+            (partial.Recipes, partial.Skipped).Should().Be((3, 1));
+            partial.SkippedByReason.Should().ContainKey(RecipeRemovalService.LiftedSkip);
+            partial.RecipeIds.Should().NotContain(w.Needs);
+
+            var www = await db.ScrapingSources.SingleAsync(s => s.Domain == "www.forbidden.example");
+            www.RightsClass = SourceRightsRule.FactsOnly;
+            await db.SaveChangesAsync();
+            db.ChangeTracker.Clear();
+            var none = await Removal(db).PurgeAsync(null, apply: true, backupTaken: true, Admin);
+            (none.Refused, none.Recipes, none.Skipped).Should().Be(((string?)null, 0, 4));
+            (await db.RecipeRemovals.CountAsync(r => r.PurgedAtUtc != null)).Should().Be(0, "a lifted class stops the purge of the host's retired recipes");
+            (await db.RecipeSteps.IgnoreQueryFilters().CountAsync(s => s.RecipeId == w.Needs)).Should().Be(1);
+
+            (await Removal(db).UndoRetireAsync(T0, apply: true, Admin)).Recipes.Should().Be(4);
+            db.ChangeTracker.Clear();
+            (await SnapshotAsync(db)).Should().Be(before);
+        }
+
+        [Fact]
+        public void A_host_qualifies_only_when_every_row_is_forbidden_or_permission_needed_in_effect()
+        {
+            ScrapingSourceEntity Row(string? rights, bool permission = false) => new() { Domain = "a.example", Kind = ScrapingSourceEntity.WebKind, RightsClass = rights, PermissionRecordedAtUtc = permission ? T0 : null };
+            RecipeRemovalService.RemovalClass(new[] { Row(SourceRightsRule.Forbidden) }).Should().Be(SourceRightsRule.Forbidden);
+            RecipeRemovalService.RemovalClass(new[] { Row(SourceRightsRule.PermissionNeeded) }).Should().Be(SourceRightsRule.PermissionNeeded);
+            RecipeRemovalService.RemovalClass(new[] { Row(SourceRightsRule.PermissionNeeded), Row(SourceRightsRule.Forbidden) }).Should().Be(SourceRightsRule.Forbidden);
+            RecipeRemovalService.RemovalClass(new[] { Row(SourceRightsRule.PermissionNeeded), Row(SourceRightsRule.PermissionNeeded, permission: true) }).Should().BeNull("a written permission on any row lifts the host");
+            RecipeRemovalService.RemovalClass(new[] { Row(SourceRightsRule.PermissionNeeded, permission: true) }).Should().BeNull();
+            RecipeRemovalService.RemovalClass(new[] { Row(SourceRightsRule.PermissionNeeded), Row(SourceRightsRule.FactsOnly) }).Should().BeNull();
+            RecipeRemovalService.RemovalClass(new[] { Row(SourceRightsRule.PermissionNeeded), Row(null) }).Should().BeNull("an unclassed row is not a decision");
+            RecipeRemovalService.RemovalClass(new[] { Row(SourceRightsRule.Clear) }).Should().BeNull();
+            RecipeRemovalService.RemovalClass(Array.Empty<ScrapingSourceEntity>()).Should().BeNull();
+        }
+
+        [Fact]
+        public async Task A_withheld_recipe_of_a_permission_needed_source_that_is_retired_is_no_longer_counted_as_waiting_for_rewording()
+        {
+            await using var db = NewContext();
+            var w = await SeedAsync(db);
+            foreach (var recipe in await db.Recipes.ToListAsync())
+            {
+                recipe.SourceRights = recipe.Id == w.Needs ? SourceRightsRule.PermissionNeeded : recipe.Id == w.Stew ? SourceRightsRule.Forbidden : recipe.Id == w.Facts ? SourceRightsRule.FactsOnly : null;
+                recipe.ProseWithheld = recipe.Id == w.Needs || recipe.Id == w.Stew || recipe.Id == w.Facts;
+                recipe.ContainsSourceProse = recipe.Id == w.Needs;
+            }
+
+            await db.SaveChangesAsync();
+            db.ChangeTracker.Clear();
+            var lane = new ProseLaneService(db, Mock.Of<ILaneFrameService>(), Mock.Of<IProseStockService>(), NullLogger<ProseLaneService>.Instance);
+            var needsSource = await db.ScrapingSources.AsNoTracking().SingleAsync(s => s.Id == w.NeedsSource);
+
+            var queue = await lane.QueueAsync("v");
+            queue.KeptOutByClass.Should().Contain(SourceRightsRule.PermissionNeeded, 1).And.Contain(SourceRightsRule.Forbidden, 1);
+            queue.First.Select(e => e.RecipeId).Should().Equal(w.Facts);
+            (await ProseLaneService.EligibleQuery(db, "v").Select(r => r.Id).ToListAsync()).Should().NotContain(w.Needs, "the lane never takes a permission-needed source's recipe");
+            var row = await PipelineStatusService.RecipeQuery(db, T0, T0).SingleAsync();
+            (row.ProseWithheld, row.ProseQueue).Should().Be((3, 1));
+            (await SourceRightsService.ProseFiguresAsync(db, new[] { needsSource }))[w.NeedsSource].Withheld.Should().Be(1);
+
+            await Removal(db).RetireAsync(null, apply: true, Admin, null);
+            db.ChangeTracker.Clear();
+
+            queue = await lane.QueueAsync("v");
+            queue.KeptOutByClass.Should().BeEmpty("a retired recipe is not waiting for rewording");
+            queue.First.Select(e => e.RecipeId).Should().Equal(w.Facts);
+            row = await PipelineStatusService.RecipeQuery(db, T0, T0).SingleAsync();
+            (row.ProseWithheld, row.ProseQueue).Should().Be((1, 0), "only the facts-only recipe, which is not removed, still waits");
+            (await SourceRightsService.ProseFiguresAsync(db, new[] { needsSource }))[w.NeedsSource].Withheld.Should().Be(0);
+            var rights = new SourceRightsService(db, Options.Create(new SourceRightsSettings()), NullLogger<SourceRightsService>.Instance) { Now = () => T0 };
+            (await rights.StatusAsync()).FactsOnlyWithheld.Should().Be(1, "the facts-only withhold keeps its own recipe");
+
+            (await Removal(db).UndoRetireAsync(T0, apply: true, Admin)).Recipes.Should().Be(4);
+            db.ChangeTracker.Clear();
+            (await lane.QueueAsync("v")).KeptOutByClass.Should().Contain(SourceRightsRule.PermissionNeeded, 1, "the undo puts the withheld state back as it was");
+        }
+
+        [Fact]
+        public async Task The_second_readers_scope_leaves_out_a_permission_needed_source_as_it_does_a_forbidden_one()
+        {
+            await using var db = NewContext();
+            var w = await SeedAsync(db);
+            foreach (var recipe in await db.Recipes.ToListAsync())
+                recipe.SourceRights = recipe.Id == w.Needs ? SourceRightsRule.PermissionNeeded : recipe.Id == w.Stew ? SourceRightsRule.Forbidden : recipe.Id == w.Lifted ? SourceRightsRule.Clear : null;
+            await db.SaveChangesAsync();
+
+            var approved = await DietSecondReaderLaneService.Approved(db).Select(r => r.Id).ToListAsync();
+            approved.Should().Contain(new[] { w.Open, w.Lifted }).And.NotContain(new[] { w.Needs, w.Stew }, "their recipes wait to be retired, so reading them spends host hours for nothing");
+        }
+
+        [Fact]
+        public async Task A_permission_recorded_after_the_retire_and_then_the_undo_brings_the_recipes_back_stamped_with_the_class_the_source_has_now()
+        {
+            await using var db = NewContext();
+            var w = await SeedAsync(db);
+            foreach (var recipe in await db.Recipes.ToListAsync())
+                recipe.SourceRights = recipe.Id == w.Needs ? SourceRightsRule.PermissionNeeded : new[] { w.Stew, w.Cake, w.Old }.Contains(recipe.Id) ? SourceRightsRule.Forbidden : null;
+            var tart = await db.Recipes.SingleAsync(r => r.Id == w.Needs);
+            tart.ProseWithheld = true;
+            tart.ContainsSourceProse = true;
+            await db.SaveChangesAsync();
+            db.ChangeTracker.Clear();
+            var lane = new ProseLaneService(db, Mock.Of<ILaneFrameService>(), Mock.Of<IProseStockService>(), NullLogger<ProseLaneService>.Instance);
+
+            (await Removal(db).RetireAsync(w.NeedsSource, apply: true, Admin, null)).Recipes.Should().Be(1);
+            db.ChangeTracker.Clear();
+            var rights = new SourceRightsService(db, Options.Create(new SourceRightsSettings { Enforce = true }), NullLogger<SourceRightsService>.Instance) { Now = () => T0.AddDays(1) };
+            (await rights.RecordPermissionAsync(w.NeedsSource, new SourcePermissionRequestModel { GrantedBy = "The publisher", GrantedOn = T0, Text = "You may use our recipes." }, Admin)).Ok.Should().BeTrue();
+            db.ChangeTracker.Clear();
+            (await db.Recipes.IgnoreQueryFilters().AsNoTracking().SingleAsync(r => r.Id == w.Needs)).SourceRights.Should().Be(SourceRightsRule.PermissionNeeded, "a retired recipe is not restamped while it is retired");
+
+            var undo = await new RecipeRemovalService(db, NullLogger<RecipeRemovalService>.Instance) { Now = () => T0.AddDays(2) }.UndoRetireAsync(T0, apply: true, Admin);
+            db.ChangeTracker.Clear();
+            undo.Recipes.Should().Be(1);
+            var back = await db.Recipes.AsNoTracking().SingleAsync(r => r.Id == w.Needs);
+            (back.SourceRights, back.CurationStatusId, back.LastModifiedByPersonId).Should().Be((SourceRightsRule.Clear, (long)CurationStatusEnum.Curated, (long?)null),
+                "the undo stamps the recipe with its source's class now, as recording the permission does for a live recipe, and is no person's edit");
+            (await DietSecondReaderLaneService.InScope(db.Recipes.AsNoTracking()).Select(r => r.Id).ToListAsync()).Should().Contain(w.Needs, "the second reader reads it again");
+            (await lane.QueueAsync("v")).KeptOutByClass.Should().NotContainKey(SourceRightsRule.PermissionNeeded);
+            (await db.Recipes.AsNoTracking().Where(r => r.Id == w.Stew || r.Id == w.Cake).Select(r => r.SourceRights).ToListAsync())
+                .Should().OnlyContain(c => c == SourceRightsRule.Forbidden, "a source not undone keeps its stamps");
         }
 
         [Theory]

@@ -190,6 +190,63 @@ namespace Nom.Api.Tests.Services
         }
 
         [Fact]
+        public async Task A_reload_restores_exactly_the_row_its_unload_took_although_its_food_is_now_a_prepared_food()
+        {
+            using var db = NewContext();
+            await SeedAsync(db);
+            db.Ingredients.Add(Food(930, "Pasta with tomato sauce, no meat, canned", "168927"));
+            await db.SaveChangesAsync();
+            var service = Service(db);
+            await service.LoadAsync(new[] { Row("canned spaghetti", "food", fdcId: "168927"), Row("thyme", "food", fdcId: "173470") }, Batch, apply: true);
+            var id = (await db.IngredientWordings.SingleAsync(w => w.Wording == "canned spaghetti")).Id;
+            (await service.UnloadAsync(Batch, apply: true)).Removed.Should().Be(2);
+            (await db.Ingredients.SingleAsync(i => i.Id == 930)).FdcCategoryId = 21;
+            await db.SaveChangesAsync();
+
+            var rows = new[] { Row("canned spaghetti", "food", fdcId: "168927"), Row("thyme", "food", fdcId: "173470") };
+            var dryRun = await service.LoadAsync(rows, Batch);
+            var reloaded = await service.LoadAsync(rows, Batch, apply: true);
+
+            dryRun.Should().Match<VerifiedWordingLoadResult>(r => r.Added == 2 && r.Rejected == 0);
+            reloaded.Should().Match<VerifiedWordingLoadResult>(r => r.Added == 2 && r.Rejected == 0, "staging checkpoint 10, V12: the w01 reload refused a row its unload took");
+            reloaded.RestoredAsUnloaded.Select(p => (p.Wording, p.Reason)).Should().Equal(("canned spaghetti", VerifiedWordingService.TargetPrepared));
+            (await db.IngredientWordings.SingleAsync(w => w.Wording == "canned spaghetti")).Should().Match<IngredientWordingEntity>(w => w.Id == id && w.IngredientId == 930 && w.Batch == Batch);
+
+            var other = await service.LoadAsync(new[] { Row("spaghetti in a can", "food", fdcId: "168927") }, Batch, apply: true);
+            other.Problems.Select(p => (p.Wording, p.Reason)).Should().Equal(("spaghetti in a can", VerifiedWordingService.TargetPrepared));
+            (await service.UnloadAsync(Batch, apply: true)).Removed.Should().Be(2);
+            var elsewhere = await service.LoadAsync(new[] { Row("canned spaghetti", "food", fdcId: "168927") }, "w09", apply: true);
+            elsewhere.Problems.Select(p => (p.Wording, p.Reason)).Should().Equal(new[] { ("canned spaghetti", VerifiedWordingService.TargetPrepared) }, "only the batch whose unload took the row gets it back");
+        }
+
+        [Fact]
+        public async Task A_reload_does_not_curate_a_food_an_admin_rejected_or_one_without_nutrients_since_its_unload()
+        {
+            using var db = NewContext();
+            await SeedAsync(db);
+            db.Ingredients.AddRange(
+                Food(931, "Pasta, cooked", "169736", status: CurationStatusEnum.PendingCuration),
+                Food(932, "Noodles, egg, cooked", "169732", status: CurationStatusEnum.PendingCuration));
+            await db.SaveChangesAsync();
+            var service = Service(db);
+            var rows = new[] { Row("cooked pasta", "food", fdcId: "169736"), Row("cooked egg noodles", "food", fdcId: "169732") };
+            (await service.LoadAsync(rows, Batch, apply: true)).Promoted.Should().Be(2);
+            (await service.UnloadAsync(Batch, apply: true)).Demoted.Should().Be(2);
+            (await db.Ingredients.SingleAsync(i => i.Id == 931)).CurationStatusId = (long)CurationStatusEnum.Rejected;
+            foreach (var nutrient in await db.IngredientNutrients.Where(n => n.IngredientId == 932).ToListAsync()) nutrient.IsDeleted = true;
+            await db.SaveChangesAsync();
+
+            var reloaded = await service.LoadAsync(rows, Batch, apply: true);
+
+            reloaded.Problems.Select(p => (p.Wording, p.Reason)).Should().Equal(
+                ("cooked pasta", VerifiedWordingService.TargetNotCurated),
+                ("cooked egg noodles", VerifiedWordingService.TargetNoNutrition));
+            (reloaded.Added, reloaded.Promoted, reloaded.RestoredAsUnloaded.Count).Should().Be((0, 0, 0), "a reload restores the wording its unload took, not a curation an admin or a catalog change has since undone");
+            (await db.Ingredients.SingleAsync(i => i.Id == 931)).CurationStatusId.Should().Be((long)CurationStatusEnum.Rejected);
+            (await db.Ingredients.SingleAsync(i => i.Id == 932)).CurationStatusId.Should().Be((long)CurationStatusEnum.PendingCuration);
+        }
+
+        [Fact]
         public async Task A_row_is_refused_when_its_food_cannot_carry_the_wording()
         {
             using var db = NewContext();

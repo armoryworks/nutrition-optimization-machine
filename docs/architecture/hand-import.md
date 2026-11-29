@@ -259,7 +259,11 @@ application server, in the `nom-hand-import` image, staging first (see "Where it
      sodium, ...": one capital other than A or I, then a capitalised word) is no step, and a word the
      page breaks with a soft hyphen comes back whole ("min–utes" is "minutes" where the joined word is
      known and its halves are not both words; the page text is read the same way for the number
-     check). **The name is the title the
+     check). Since staging checkpoint 10 (V18: on a clean model run CATFISH STEW got "To reduce sodium, try
+     low-sodium canned tomatoes." as a fifth step, the icon letter left out) the rule, not the model's answer,
+     decides: a page's tip box is the block of lines (to a blank line on either side) that holds a line opening
+     with its icon letter ("Z To canned", its other words set above and below it), and a step of at least three
+     words that all stand in one tip box is no step (`tip_boxes`, `tip_step`). **The name is the title the
      page prints, read by rule** (staging checkpoint 7, S23: the model returned "MIXED DEGREE GREENS"
      for MIXED GREENS and lost "Breast" on page 13): a run of short lines in capitals (the page's
      INGREDIENTS and NUTRITION CONTENT headings aside; a run followed by an ingredient line is a
@@ -335,7 +339,10 @@ application server, in the `nom-hand-import` image, staging first (see "Where it
      already answered is written, and the run stops with exit 3 and a message to run `extract` again,
      which asks only what is missing. A busy host never gives up a whole source (checkpoint 6 left
      NCI unextracted when the host was busy at three checks). `ops/cookbook-extract.py` takes the same `--timeout`, `--retries` and
-     `--checkpoint` (default `<out>.answers.jsonl`) and counts `failedChunks`.
+     `--checkpoint` (default `<out>.answers.jsonl`) and counts `failedChunks`. To measure what a run will need (calls,
+     host time, how stable the answers are), start it clean: move `records/<doc>.answers.jsonl` aside first, since a kept
+     answer is never asked again and hides both the model's variance and the host time (staging checkpoint 10, operator
+     3's correction 5: 28 calls and 15 minutes for NCI from a clean start, where checkpoint 9 asked 5).
 
    Every record of every layout then passes the **number check**: the cookbook extraction's
    fidelity check on each ingredient line (digits) and each step (number words too) against the
@@ -378,6 +385,20 @@ its layout (`page_layout`):
 - **A line the reading lost is marked:** a wide gap inside a paragraph (the line before goes on with no sentence end
   or ends with a hyphen, or the line after starts in lower case) gets a line of the unread mark, so the recipe is
   unreadable by rule and never kept with a step missing.
+
+Staging checkpoint 10 (V19) read 2 of 20 pages wrong on the same book: p. 127, read by column, kept `Mutton Chops..
+20` unmarked where the book prints 26, and p. 130, three sections of two columns each, was neither split nor refused
+(`Crab Apple Jelly . . . 104` kept for 91, rows merged across the columns). Two more rules:
+
+- **An index number a column cannot place is marked** (`placed_numbers`, on each column of a two-column page or
+  section): in a column of at least three rows that end in a page number, a number whose right edge is more than two
+  letters from the column's numbers (their median) or whose middle is more than three tenths of a letter above or
+  below its name's becomes the unread mark, so the row is never kept with a number that may be another row's.
+- **A page of sections set in columns of their own is read section by section, or refused** (`page_sections`,
+  `_sectioned`): a short centred line ("JELLIES.") heads a section; when a section is set in two columns, every
+  section is read by its own layout (its heading, then its columns one after the other), and the page is refused
+  (`COLUMNS_REFUSED`) when a section's rows cannot be assigned to one column or a section read as one column holds
+  rows of two index entries side by side.
 
 ## Page images: the one-book proof on staging
 

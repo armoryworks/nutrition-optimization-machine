@@ -51,7 +51,7 @@ namespace Nom.Orch.Services.Support
     public static class DietGateStore
     {
         /// <summary>The store's own version; raise it when what the build writes changes for the same rules.</summary>
-        public const string StoreVersion = "diet-store/1";
+        public const string StoreVersion = "diet-store/2";
 
         public const string Building = "building";
         public const string Active = "active";
@@ -60,7 +60,7 @@ namespace Nom.Orch.Services.Support
         public const string Superseded = "superseded";
 
         /// <summary>The rule version a build is made under: a change builds a new build beside the active one.</summary>
-        public static string Version => string.Join(';', StoreVersion, DietPatternRule.Version, StatementLabelTerms.Version, DietDishes.Version, DietVocabulary.Version, DietFoodWords.Version, DietRecipeText.Version, DietMeasureWords.Version, AlcoholLineContext.Version, IngredientStatementReader.Version, BrandedConsensus.Signature, DietDishWords.Signature, IngredientLineParser.ReferralSignature, DietSecondGate.StoreEntry);
+        public static string Version => string.Join(';', StoreVersion, DietPatternRule.Version, StatementLabelTerms.Version, DietDishes.Version, DietVocabulary.Version, DietFoodWords.Version, DietRecipeText.Version, DietTypeCoverage.Version, DietMeasureWords.Version, AlcoholLineContext.Version, IngredientStatementReader.Version, BrandedConsensus.Signature, DietDishWords.Signature, IngredientLineParser.ReferralSignature, DietSecondGate.StoreEntry, DietAllergyTier.StoreEntry);
 
         /// <summary>The criteria of a set as the gate reads them, without the rule version.</summary>
         public static string CriteriaText(IEnumerable<DietDataCriterion> criteria) =>
@@ -292,7 +292,8 @@ namespace Nom.Orch.Services.Support
                 if (set.Severe || list.Any(c => c.Severity >= 4))
                 {
                     var held = flags.Where(f => f.SetId == set.Id).Select(f => f.RecipeId).ToHashSet();
-                    foreach (var f in flags.Where(f => f.SetId == set.Id && f.Reason is DietFlagReason.Title or DietFlagReason.Method or DietFlagReason.UnknownWord or DietFlagReason.FoodWord or DietFlagReason.Referral or DietFlagReason.SecondUnread or DietFlagReason.SecondReader or DietFlagReason.Judged))
+                    foreach (var f in flags.Where(f => f.SetId == set.Id && f.Reason is DietFlagReason.Title or DietFlagReason.Method or DietFlagReason.UnknownWord or DietFlagReason.FoodWord or DietFlagReason.Referral or DietFlagReason.SecondUnread or DietFlagReason.SecondReader or DietFlagReason.Judged
+                        or DietFlagReason.AllergyWords or DietFlagReason.AllergyIncomplete or DietFlagReason.AllergyNotSecondRead or DietFlagReason.ThirdUnread or DietFlagReason.ThirdReader))
                         textHeld[(type, f.RecipeId)] = (f.Reason, f.CriterionId);
                     held.UnionWith(recipes.Where(id => !decided.Contains(id)));
                     if (held.Count > 0) unknown[type] = held;

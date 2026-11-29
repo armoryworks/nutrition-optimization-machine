@@ -46,6 +46,9 @@ namespace Nom.Orch.Models.Plan
         public int Unchanged { get; set; }
         public int Implied { get; set; }
         public List<string> Refused { get; } = new();
+
+        /// <summary>For each type name the file gives, the restriction types its holds are added for: every type of that name and every type whose criteria cover it.</summary>
+        public Dictionary<string, List<string>> HeldFor { get; } = new();
         public Dictionary<string, int> ByType { get; } = new();
         public List<string> Lines { get; } = new();
     }
@@ -56,6 +59,10 @@ namespace Nom.Orch.Models.Plan
         public bool Applied { get; init; }
         public DateTime Stamp { get; init; }
         public int Undone { get; set; }
+
+        /// <summary>The holds of the load an earlier undo already took back.</summary>
+        public int AlreadyUndone { get; set; }
+
         public int Skipped { get; set; }
         public List<string> Lines { get; } = new();
     }

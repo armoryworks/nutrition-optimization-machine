@@ -119,16 +119,18 @@ namespace Nom.Api.Tests.Services.MealPlan
         public async Task The_scope_leaves_out_retired_withheld_and_forbidden_source_recipes_and_the_progress_measures_each_model()
         {
             using var db = NewContext();
-            var ids = await SeedAsync(db, "Boiled Rice", "Retired Rice", "Withheld Rice", "Forbidden Rice");
-            var recipes = await db.Recipes.IgnoreQueryFilters().Where(r => ids.Contains(r.Id)).ToListAsync();
+            var ids = await SeedAsync(db, "Boiled Rice", "Retired Rice", "Withheld Rice", "Forbidden Rice", "Permission Rice", "Facts Rice");
+            var recipes = await db.Recipes.IgnoreQueryFilters().Where(r => ids.Contains(r.Id)).OrderBy(r => r.Id).ToListAsync();
             recipes[1].IsDeleted = true;
             recipes[2].SourceWithheldById = 1;
             recipes[3].SourceRights = SourceRightsRule.Forbidden;
+            recipes[4].SourceRights = SourceRightsRule.PermissionNeeded;
+            recipes[5].SourceRights = SourceRightsRule.FactsOnly;
             await db.SaveChangesAsync();
             db.ChangeTracker.Clear();
 
             var before = await Lane(db, new Host()).ProgressAsync();
-            before.Approved.Should().Be(1, "plan item ck23: only recipes a household can see count (22,934 counted where 21,920 were the pool)");
+            before.Approved.Should().Be(2, "plan item ck23: only recipes a household can see count (22,934 counted where 21,920 were the pool); staging checkpoint 10, V7: nor those of a permission-needed source, removed like the forbidden ones (owner's answer of 2026-11-29)");
 
             await Lane(db, new Host()).RunBatchAsync(10);
             var now = DateTime.UtcNow;
@@ -141,7 +143,7 @@ namespace Nom.Api.Tests.Services.MealPlan
             await db.SaveChangesAsync();
             var after = await Lane(db, new Host()).ProgressAsync();
             var first = after.PerModel.Single(m => m.Model == DietSecondGate.Pair[0]);
-            first.ReadLast24h.Should().Be(1);
+            first.ReadLast24h.Should().Be(2);
             first.LastReadAt.Should().NotBeNull();
             first.SecondsMeasured.Should().BeTrue();
             first.SecondsPerRecipe.Should().BeGreaterThan(20, "an imported reading without a time (0 s) is not a measure");
@@ -248,6 +250,70 @@ namespace Nom.Api.Tests.Services.MealPlan
             await db.SaveChangesAsync();
             (await Lane(db, new Host()).UndoImportAsync(report.Stamp, apply: true, PersonId)).Should().Match<DietReadingUndoReport>(u => u.Undone == 0 && u.Skipped == 1);
             (await db.RecipeDietReadings.CountAsync()).Should().Be(1);
+        }
+
+        [Fact]
+        public async Task The_text_export_serves_only_recipes_of_the_lanes_scope_whose_wording_may_be_served()
+        {
+            using var db = NewContext();
+            var ids = await SeedAsync(db, "Boiled Rice", "Retired Rice", "Withheld Rice", "Forbidden Rice", "Permission Rice", "Facts Rice", "Prose Rice", "Copied Rice");
+            var recipes = await db.Recipes.IgnoreQueryFilters().Where(r => ids.Contains(r.Id)).OrderBy(r => r.Id).ToListAsync();
+            recipes[1].IsDeleted = true;
+            recipes[2].SourceWithheldById = 1;
+            recipes[3].SourceRights = SourceRightsRule.Forbidden;
+            recipes[4].SourceRights = SourceRightsRule.PermissionNeeded;
+            recipes[5].SourceRights = SourceRightsRule.FactsOnly;
+            recipes[6].ProseWithheld = true;
+            recipes[7].ContainsSourceProse = true;
+            await db.SaveChangesAsync();
+            db.ChangeTracker.Clear();
+
+            var texts = await Lane(db, new Host()).ReaderTextsAsync(ids);
+            texts.Select(t => t.RecipeId).Should().Equal(new[] { ids[0] },
+                "review CK24-R1: withheld, copied and facts-only wording is never served, and recipes the lane leaves out are not given either");
+            (await Lane(db, new Host()).TextsAsync(ids)).Keys.Should().Contain(new[] { ids[5], ids[6], ids[7] }, "the lane itself still reads them on the server");
+        }
+
+        [Fact]
+        public async Task A_set_that_lists_lines_sharing_a_place_in_another_order_reads_the_same_text_and_its_answers_import_by_their_signature()
+        {
+            using var db = NewContext();
+            var ids = await SeedAsync(db, "Pilaf");
+            var onion = new IngredientEntity { Name = "Onion", CurationStatusId = (long)CurationStatusEnum.Curated };
+            var butter = new IngredientEntity { Name = "Butter", CurationStatusId = (long)CurationStatusEnum.Curated };
+            db.Ingredients.AddRange(onion, butter);
+            await db.SaveChangesAsync();
+            db.RecipeIngredients.AddRange(
+                new RecipeIngredientEntity { RecipeId = ids[0], IngredientId = butter.Id, RawLine = "2 ounces of butter", Quantity = 2m, MeasurementId = 1, SortOrder = 0 },
+                new RecipeIngredientEntity { RecipeId = ids[0], IngredientId = onion.Id, RawLine = "an onion", Quantity = 1m, MeasurementId = 1, SortOrder = 0 });
+            await db.SaveChangesAsync();
+            db.ChangeTracker.Clear();
+            var lane = (await Lane(db, new Host()).TextsAsync(ids))[ids[0]];
+            var shown = (await Lane(db, new Host()).ReaderTextsAsync(ids)).Single();
+            shown.Should().Match<DietReaderTextExport>(t => t.TextSignature == lane.Signature && t.Lines.SequenceEqual(lane.Recipe.Lines), "the set maker reads the text the lane reads");
+            var reordered = lane.Recipe.Lines.Reverse().ToList();
+            DietSecondGate.TextSignature(lane.Recipe.Title, reordered, lane.Recipe.Method).Should().Be(lane.Signature,
+                "staging checkpoint 10, V6: lines that share sort order 0 were listed by the set makers in another order than the lane");
+            DietSecondGate.TextSignature(lane.Recipe.Title, reordered.Append("1 cup cream"), lane.Recipe.Method).Should().NotBe(lane.Signature, "a line more is another text");
+
+            var answers = OllamaDietSecondReader.Types.ToDictionary(t => t.Type, t => new[] { "free", "" });
+            DietReadingImportItem Item(string model, DietReadingText? text, string? signature) => new()
+            {
+                RecipeId = ids[0], Model = model, PromptSignature = OllamaDietSecondReader.Signature, Complete = true, Answers = answers, Text = text, TextSignature = signature,
+            };
+            var legacy = DietSecondGate.LegacyTextSignature(lane.Recipe.Title, lane.Recipe.Lines, lane.Recipe.Method);
+            legacy.Should().NotBe(lane.Signature);
+            var dry = await Lane(db, new Host()).ImportAsync(new[]
+            {
+                Item(DietSecondGate.Pair[0], new DietReadingText { Title = lane.Recipe.Title, Lines = reordered, Method = lane.Recipe.Method.ToList() }, null),
+                Item(DietSecondGate.Pair[1], null, legacy),
+            }, apply: false, PersonId);
+            dry.Taken.Should().Be(2, "a reading of the same text in another line order is taken, and one signed under the first version where the recipe signs alike under it");
+            var stale = await Lane(db, new Host()).ImportAsync(new[]
+            {
+                Item(DietSecondGate.Pair[1], null, DietSecondGate.LegacyTextSignature(lane.Recipe.Title, reordered, lane.Recipe.Method)),
+            }, apply: false, PersonId);
+            stale.Skipped.Should().ContainKey(DietSecondReaderLaneService.SkipText, "a first-version signature is compared in the reader's order only: the text it was made of is not known");
         }
     }
 }

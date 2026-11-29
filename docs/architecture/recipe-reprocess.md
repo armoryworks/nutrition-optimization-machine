@@ -405,6 +405,34 @@ held (`lines-differ`), as is a copy that is itself referenced (`referenced`) or 
 (`person-edit`). Journal kind `duplicate-retire`, with the kept recipe, and a `DuplicateRetire`
 row in `audit.AuditLogEntry`.
 
+## Mixed amounts of three quarters and two thirds (`line-builder/16`, staging checkpoint 10, V9)
+
+A measure and its spelt fraction are one amount for "three quarters" and "two thirds" as they were for "a half", "a
+quarter" and "a third": "a pound and three quarters of lump sugar" is 1.75 Pound (84709 read 1 Pound from the method),
+"two pounds and three-quarters" 2.75 Pound, "a pint and two thirds" 3.333 Cup, in the line reader, the method fill and
+the added-part guard (`IngredientLineParser.WithoutAddedPart`). The version moves, so the detector reads again every
+recipe `line-builder/15` built. Golden rows `ck24s-84709` and `ck24s-two-thirds` (`lines.tsv`).
+
+## The rebuild undo and the hold register (staging checkpoint 10, V10)
+
+The rebuild undo gave back lines, foods, aliases, proposals, statuses and flags exactly but left the hold register
+behind: three rebuild holds stayed open on recipes the rebuild left `unchanged` (it writes no journal row for them, so no
+batch of the undo found them), and a start-up fill hold the rebuild had resolved as `rebuilt` stayed resolved though
+its line was back as stored. The undo now gives the register back as it stood: for each recipe whose rebuild it takes
+back, the open rebuild holds are resolved `undone`, and a hold that rebuild resolved when it wrote (a start-up fill hold
+resolved `rebuilt`, an earlier rebuild's hold it `released`, in the minutes before its journal row) is opened again
+unless an open hold of its origin stands on its line; an undo by time (`sinceUtc`, kind `rebuild` or all, not lane-only)
+that reaches its end and is not narrowed to a batch also resolves the rebuild holds opened since on recipes left
+unchanged and opens again an earlier rebuild hold such a rebuild released. A recipe with a rebuild entry since that the
+undo skipped (its lines, steps or state changed since, approved since, or the recipe gone) is no unchanged recipe: its
+rebuild stands, and its holds stay as they are. The answer counts `holdsUndone` and `holdsReopened`; the dry run counts
+the same. An undo by batch id, with or without `sinceUtc`, resolves and reopens on the batch's own recipes only (the
+holds carry no batch, so another batch's holds on recipes it left unchanged cannot be told apart).
+
+When comparing lines, steps or holds before and after a step, key the rows by recipe and whole row:
+`RecipeIngredient."Id"` and `RecipeStep."Id"` are 0, so a comparison keyed by `Id` collapses to one row (staging
+checkpoint 10, operator 3's correction 3).
+
 ## Referral numbers on held recipes (`line-builder/15`, staging checkpoint 9, U8 and U9)
 
 After the T11 rebuild 27 of 105 clear referral numbers were still stored as amounts. The kinds and their rules:

@@ -29,7 +29,7 @@ namespace Nom.Api.Tests.Services
     /// with HTTP 500 on the purge's marker in eight journal values. Every undo handle of the data order, walked in the order the
     /// checkpoint ran them (newest first), runs as a dry run and as an apply after a purge that rewrote the journal values of a
     /// recipe each step wrote, fails on none, and never puts a purged recipe back; the retention undo names what it skips and
-    /// still takes back the recipe that was not removed.
+    /// still takes back the recipe that was not removed. The same walk runs for a permission-needed source's recipe.
     /// </summary>
     [Collection(RecipeRemovalTests.Gate)]
     public class UndoAfterPurgeTests
@@ -82,8 +82,9 @@ namespace Nom.Api.Tests.Services
             EntityType = entityType, EntityId = entityId, ChangeType = changeType, PropertyName = property, OldValue = oldValue, NewValue = newValue, Timestamp = at, ChangedByPersonId = Admin,
         };
 
-        private static async Task<World> SeedAsync(ApplicationDbContext db)
+        private static async Task<World> SeedAsync(ApplicationDbContext db, string rightsClass = SourceRightsRule.Forbidden, bool purge = true)
         {
+            var host = rightsClass == SourceRightsRule.Forbidden ? "forbidden.example" : "permission.example";
             var since = DateTime.UtcNow.AddSeconds(-5);
             db.Persons.Add(new Nom.Data.Person.PersonEntity { Id = Admin, Name = "Admin", UserId = "admin" });
             db.Set<BaseMeasurementEntity>().AddRange(
@@ -99,8 +100,8 @@ namespace Nom.Api.Tests.Services
             db.Ingredients.AddRange(wine, sweet);
             db.ScrapingSources.Add(new ScrapingSourceEntity
             {
-                Domain = "forbidden.example", Status = ScrapingSourceStatusEnum.Approved, Kind = ScrapingSourceEntity.WebKind, CreatedDate = since, RightsClass = SourceRightsRule.Forbidden,
-                RightsQuote = "You agree not to use any robot or spider.",
+                Domain = host, Status = ScrapingSourceStatusEnum.Approved, Kind = ScrapingSourceEntity.WebKind, CreatedDate = since, RightsClass = rightsClass,
+                RightsQuote = rightsClass == SourceRightsRule.Forbidden ? "You agree not to use any robot or spider." : null,
             });
             await db.SaveChangesAsync();
 
@@ -115,7 +116,7 @@ namespace Nom.Api.Tests.Services
                     new() { IngredientId = sweet.Id, Quantity = 0m, MeasurementId = Gram, RawLine = "1 cup sweet wine", SortOrder = 1 },
                 },
             };
-            var stew = Recipe("https://forbidden.example/stew/", "Wine Stew");
+            var stew = Recipe($"https://{host}/stew/", "Wine Stew");
             var open = Recipe("https://open.example/stew/", "Open Wine Stew");
             db.Recipes.AddRange(stew, open);
             await db.SaveChangesAsync();
@@ -154,8 +155,10 @@ namespace Nom.Api.Tests.Services
             var removal = new RecipeRemovalService(db, NullLogger<RecipeRemovalService>.Instance);
             (await removal.RetireAsync(null, apply: true, Admin, "owner's decision")).Recipes.Should().Be(1);
             db.ChangeTracker.Clear();
+            if (!purge) return new World(stew.Id, open.Id, wine.Id, sweet.Id, since, retention.StampUtc, rights);
             (await removal.PurgeAsync(null, apply: true, backupTaken: true, Admin)).Recipes.Should().Be(1);
             db.ChangeTracker.Clear();
+            (await db.RecipeRemovals.AsNoTracking().SingleAsync()).RightsClass.Should().Be(rightsClass);
             (await db.AuditLogEntries.CountAsync(a => a.EntityId == stew.Id && a.ChangeType == AlcoholRetentionService.ChangeType && a.NewValue!.StartsWith(RecipeRemovalService.PurgedValuePrefix)))
                 .Should().BeGreaterThan(0, "the purge replaced the purged recipe's retention journal values with its marker, as on staging");
             return new World(stew.Id, open.Id, wine.Id, sweet.Id, since, retention.StampUtc, rights);
@@ -212,6 +215,82 @@ namespace Nom.Api.Tests.Services
             db.ChangeTracker.Clear();
 
             (await PurgedStateAsync(db, w.Stew)).Should().Be(purged, "no undo puts anything of a purged recipe back");
+        }
+
+        /// <summary>The same walk for a permission-needed source with no permission recorded, removed like a forbidden one (owner's answer of 2026-11-29).</summary>
+        [Theory]
+        [MemberData(nameof(HandleData))]
+        public async Task Every_undo_of_the_data_order_runs_after_the_purge_of_a_permission_needed_source_and_never_puts_a_purged_recipe_back(string handle)
+        {
+            await using var db = NewContext();
+            var w = await SeedAsync(db, SourceRightsRule.PermissionNeeded);
+            var purged = await PurgedStateAsync(db, w.Stew);
+
+            var dry = async () => await RunAsync(db, handle, w, apply: false);
+            await dry.Should().NotThrowAsync($"the {handle} dry run reads a purged recipe's journal values without failing");
+            db.ChangeTracker.Clear();
+            var apply = async () => await RunAsync(db, handle, w, apply: true);
+            await apply.Should().NotThrowAsync($"the {handle} apply skips a purged recipe's entries");
+            db.ChangeTracker.Clear();
+
+            (await PurgedStateAsync(db, w.Stew)).Should().Be(purged, "no undo puts anything of a purged recipe back");
+        }
+
+        [Fact]
+        public async Task The_retention_undo_after_the_purge_of_a_permission_needed_source_names_the_purged_recipe_and_takes_back_the_other()
+        {
+            await using var db = NewContext();
+            var w = await SeedAsync(db, SourceRightsRule.PermissionNeeded);
+
+            var undone = await Retention(db).UndoAsync(w.RetentionStamp.AddSeconds(-1), apply: true);
+
+            undone.Restored.Should().BeGreaterThan(0);
+            undone.SkippedByReason.Should().ContainKey(AlcoholRetentionService.PurgedSkip);
+            undone.PurgedRecipeIds.Should().Equal(w.Stew);
+            (await db.RecipeIngredients.AsNoTracking().CountAsync(ri => ri.RecipeId == w.Open && ri.AlcoholRetention != null)).Should().Be(0);
+        }
+
+        [Fact]
+        public async Task The_retention_undo_after_a_retire_restores_the_retired_recipes_lines_too_and_names_them()
+        {
+            using var db = NewContext();
+            var w = await SeedAsync(db, purge: false);
+            var stewLines = await db.RecipeIngredients.IgnoreQueryFilters().AsNoTracking().CountAsync(ri => ri.RecipeId == w.Stew && ri.IsDeleted && ri.AlcoholRetention != null);
+            stewLines.Should().BeGreaterThan(0, "the retire deleted the stew's lines with the run's values on them");
+
+            var dry = await Retention(db).UndoAsync(w.RetentionStamp.AddSeconds(-1));
+            var undone = await Retention(db).UndoAsync(w.RetentionStamp.AddSeconds(-1), apply: true);
+
+            undone.Should().BeEquivalentTo(dry, o => o.Excluding(r => r.Applied).Excluding(r => r.RecipesRecalculated));
+            undone.Skipped.Should().Be(0, "staging checkpoint 10, V16: the retired recipes' entries were skipped with no reason");
+            undone.RestoredOnRetired.Should().Be(stewLines);
+            undone.RetiredRecipeIds.Should().Equal(w.Stew);
+            undone.Restored.Should().Be(undone.Entries);
+            db.ChangeTracker.Clear();
+            (await db.RecipeIngredients.IgnoreQueryFilters().AsNoTracking().CountAsync(ri => (ri.RecipeId == w.Stew || ri.RecipeId == w.Open) && ri.AlcoholRetention != null)).Should().Be(0);
+            (await db.AuditLogEntries.CountAsync(a => a.ChangeType == AlcoholRetentionService.ChangeType)).Should().Be(0);
+            (await Retention(db).UndoAsync(w.RetentionStamp.AddSeconds(-1))).Entries.Should().Be(0, "nothing is left to report on a later call");
+
+            await new RecipeRemovalService(db, NullLogger<RecipeRemovalService>.Instance).UndoRetireAsync(RetireStamp(db), apply: true, Admin);
+            db.ChangeTracker.Clear();
+            (await db.RecipeIngredients.AsNoTracking().Where(ri => ri.RecipeId == w.Stew).ToListAsync()).Should().NotBeEmpty()
+                .And.OnlyContain(ri => ri.AlcoholRetention == null && ri.AlcoholRetentionBasis == null, "the retire undo brings the stew back without the values of a run taken back");
+        }
+
+        [Fact]
+        public async Task The_retention_undo_names_every_entry_it_skips()
+        {
+            using var db = NewContext();
+            var w = await SeedAsync(db, purge: false);
+            foreach (var line in await db.RecipeIngredients.Where(ri => ri.RecipeId == w.Open && ri.AlcoholRetention != null).ToListAsync()) line.AlcoholRetention = 0.99m;
+            await db.SaveChangesAsync();
+            db.ChangeTracker.Clear();
+
+            var dry = await Retention(db).UndoAsync(w.RetentionStamp.AddSeconds(-1));
+
+            dry.Skipped.Should().BeGreaterThan(0);
+            dry.SkippedByReason.Should().ContainKey(AlcoholRetentionService.ChangedSkip);
+            dry.SkippedByReason.Values.Sum().Should().Be(dry.Skipped - dry.SkippedRebuilt);
         }
 
         [Fact]

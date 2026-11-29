@@ -256,7 +256,12 @@ edited steps).
 `POST api/FoodCatalog/alcohol-retention/undo?sinceUtc=<stamp>&apply=false` gives each line back the
 value it had before every entry at or after the time, newest first, skipping a line read again since
 (its value is no longer the entry's new value) and a recipe rebuilt since, and recalculates the
-recipes it changed. The dry run follows each line through the entries it would restore, so when two
+recipes it changed. Every skip but a rebuilt recipe's is named in `skippedByReason` (a purged recipe, a journal value
+another step rewrote, a line no longer there or on another food, a line written again after the run). A recipe a retire
+took and no purge has deleted yet keeps its lines, deleted with it: the undo gives them back their earlier retention too,
+counts them in `restoredOnRetired` and lists the recipes in `retiredRecipeIds` (staging checkpoint 10, V16: the 1,727
+entries of 1,455 retired recipes were skipped with no reason, kept the run's values and came back on every later call),
+and recalculates no label of a deleted recipe. The dry run follows each line through the entries it would restore, so when two
 runs changed the same line it counts both as restored, as the undo then does.
 
 **Batches, resume and the failure of checkpoint 8 (T15, `cleanup2/ck19-store-moves`).** On staging the apply over every
@@ -412,6 +417,32 @@ with a new basis. A fresh draw of 40 recipes read against their steps on the fin
 single value wrong, one bound clearly too high (a mixture warmed on the stove, then baked with no time: up to 85 %
 where the bake gives 45 %), two doubtful.
 The rule rows ar-ck23r-01 to -07 and -11 pin the kinds (each fails on `/10`); -08 to -10 and -12 are boundaries.
+
+### Staging checkpoint 10: bounds clearly too high where the steps take the part to the heat (`alcohol-retention/12`)
+
+V13 found 3 of 10 fresh drink-line recipes read through the API, and 1 of the fresh 20, with a bound clearly too high,
+none on the low side: shrimp tossed in wine and set aside, then laid on the sheet pan and baked 8 to 10 minutes (100 %
+`pause`); wine stirred into a sauce, a cup of it tossed with the noodles and the rest layered in the pan and baked 30
+minutes (85 % `parts`); wine deglazing a pot simmered 30 to 45 minutes beside "a splash of red wine vinegar" to serve
+(100 % `lines`); vanilla in a cookie dough set on the sheet and baked 20 to 25 minutes in the next sentence, with a fruit
+part set aside and folded in (100 % `parts`). A bound is lowered only where the steps prove that the part reaches the
+heat:
+
+| Kind | Rule |
+|---|---|
+| The food the drink's clause puts the drink with is set aside and taken up again by its name ("Toss the prawns ... with the wine, then set them aside ... Lay the prawns on a baking tray ... Bake") | The run goes on from the first later sentence that names that food as the thing worked (not as the first word of another: "the cream cheese mixture" is no cream) and starts no separate preparation, when the dish is heated from there on. A sentence that serves the dish or offers another method first ends it; a soak or a marinade keeps its bound from the heat that certainly reaches it. |
+| The remaining part of the run's mass goes into the dish ("half of the sauce ... the remaining sauce" layered in the pan) | After a separate preparation ends the run, the first later sentence that names "the remaining", "the rest of the" or "the remainder of the" thing the run's mass named takes the run on. "Serve the rest of the sauce on the side", and a sentence that serves first, does not. |
+| A drink word named again only in a vinegar ("red wine vinegar", "sherry vinegar") | No mention of the drink in a step, and a line of the vinegar is no second line of the drink. |
+| The side part the drink is in is set on its tray or pan and the next sentence bakes ("Drop spoonfuls of dough on a greased baking sheet. Bake for 20-25 minutes") | The bake is the part's. A broil, a grill, a salamander or a torch of a part spread on the dish is not (a frosting broiled a minute or two keeps its bound: the oven's 45 % bound is for a bake). |
+| "a cup of the sauce" | A portion of the sauce, as "half of the sauce" is: with "serve the rest of the sauce" after it, the reading is an upper bound from the heat before the portion (`lines`), never the bake of the portion alone. Found while building this rule: such a recipe read 35 % (the low side). |
+
+**On the staging copy (read-only, offline with the new reader over every live drink line: 11,612 recipes):** 19 lines on
+17 recipes change against `/11`; 15 lines on 13 recipes come down (100 % or 85 % bounds to 45 %, 35 %, 25 % or 10 %, the
+heat their steps take them to), the others keep their factor with another reason (`parts` to `pause` where the part was
+set aside, a wine poured with a marinade read as `marinade`). The four V13 recipes (retired on the copy, read from their
+kept rows) read 35 %, 35 %, 45 % and 45 %. Re-read for the low side: all 17 changed recipes and 25 fresh drink-line
+recipes off every judged list (`md5(id||'ck24s')`): none on the low side. Rule rows `ar-ck24s-01` to `-08` (`-05`, `-06`
+and `-08` are the other side).
 
 ## Golden set and scorer
 

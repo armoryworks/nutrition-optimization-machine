@@ -118,6 +118,76 @@ namespace Nom.Api.Tests.Services
         }
 
         [Fact]
+        public async Task An_unload_stopped_part_way_holds_the_recipes_it_gave_lines_back_from_every_background_writer_until_it_is_run_again()
+        {
+            var options = Options();
+            List<long> recipes;
+            List<long> moved;
+            await using (var db = new ApplicationDbContext(options))
+            {
+                var juice = await SeedAsync(db);
+                var rows = RowsFor(juice).Take(VerifiedWordingService.Chunk)
+                    .Concat(Enumerable.Range(0, 20).Select(i => new VerifiedWordingRow { Row = $"n{i}", Wording = $"water {i}", Verdict = IngredientWordingVerdict.None }))
+                    .ToList();
+                (await Wordings(db).LoadAsync(rows, Batch, apply: true)).Added.Should().Be(rows.Count);
+                (await Relink(db).LinkVerifiedWordingsAsync(apply: true, batch: Batch)).Moved.Should().Be(VerifiedWordingService.Chunk);
+                recipes = await db.Recipes.Select(r => r.Id).ToListAsync();
+                moved = await db.RecipeIngredients.Where(l => l.IngredientId == juice.Id).Select(l => l.RecipeId).ToListAsync();
+                (await RecipeLineHold.HeldAsync(db, recipes)).Should().BeEquivalentTo(moved, "the relink's journal holds every moved line");
+                var stopping = Wordings(db);
+                stopping.BeforeBatchSave = index => index == 1 ? throw new TimeoutException("Timeout during reading attempt") : Task.CompletedTask;
+                var stop = async () => await stopping.UnloadAsync(Batch, apply: true, withLines: true);
+                await stop.Should().ThrowAsync<TimeoutException>();
+            }
+
+            await using (var db = new ApplicationDbContext(options))
+            {
+                (await db.RecipeIngredients.AsNoTracking().CountAsync(l => moved.Contains(l.RecipeId) && l.Ingredient!.Name.StartsWith("cider"))).Should().Be(moved.Count,
+                    "the committed batch gave its lines back to their own foods and took the relink's journal entries with it");
+                (await db.IngredientWordings.CountAsync(w => w.Batch == Batch)).Should().Be(20);
+                (await RecipeLineHold.UnfinishedUnloadAsync(db, recipes)).Should().BeEquivalentTo(moved);
+                (await RecipeLineHold.HeldAsync(db, recipes)).Should().BeEquivalentTo(moved,
+                    "staging checkpoint 10, V11: the start-up repair filled the lines a stopped unload had given back, and the reload carried them off");
+
+                (await Wordings(db).UnloadAsync(Batch, apply: true, withLines: true)).Completed.Should().BeTrue();
+                (await RecipeLineHold.UnfinishedUnloadAsync(db, recipes)).Should().BeEmpty("a finished unload holds nothing");
+                (await RecipeLineHold.HeldAsync(db, recipes)).Should().BeEmpty();
+            }
+        }
+
+        [Fact]
+        public async Task A_reload_after_an_unload_stopped_part_way_ends_the_hold_though_it_leaves_out_a_row_the_unload_took()
+        {
+            var options = Options();
+            List<long> recipes;
+            List<VerifiedWordingRow> rows;
+            await using (var db = new ApplicationDbContext(options))
+            {
+                var juice = await SeedAsync(db);
+                rows = RowsFor(juice).Take(VerifiedWordingService.Chunk)
+                    .Concat(Enumerable.Range(0, 20).Select(i => new VerifiedWordingRow { Row = $"n{i}", Wording = $"water {i}", Verdict = IngredientWordingVerdict.None }))
+                    .ToList();
+                (await Wordings(db).LoadAsync(rows, Batch, apply: true)).Added.Should().Be(rows.Count);
+                (await Relink(db).LinkVerifiedWordingsAsync(apply: true, batch: Batch)).Moved.Should().Be(VerifiedWordingService.Chunk);
+                recipes = await db.Recipes.Select(r => r.Id).ToListAsync();
+                var stopping = Wordings(db);
+                stopping.BeforeBatchSave = index => index == 1 ? throw new TimeoutException("Timeout during reading attempt") : Task.CompletedTask;
+                var stop = async () => await stopping.UnloadAsync(Batch, apply: true, withLines: true);
+                await stop.Should().ThrowAsync<TimeoutException>();
+            }
+
+            await using (var db = new ApplicationDbContext(options))
+            {
+                (await RecipeLineHold.UnfinishedUnloadAsync(db, recipes)).Should().NotBeEmpty();
+                var reload = rows.Where(r => r.Verdict == IngredientWordingVerdict.Food).Skip(1).ToList();
+                (await Wordings(db).LoadAsync(reload, Batch, apply: true)).Should().Match<VerifiedWordingLoadResult>(r => r.Added > 0 && r.Rejected == 0);
+
+                (await RecipeLineHold.UnfinishedUnloadAsync(db, recipes)).Should().BeEmpty(
+                    "the batch was loaded again after the unload, so the row the reload left out marks no unload stopped part-way");
+            }
+        }
+
+        [Fact]
         public async Task An_unload_with_its_lines_in_batches_and_a_reload_leave_every_line_where_it_was()
         {
             await using var db = new ApplicationDbContext(Options());

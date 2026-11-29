@@ -1,0 +1,91 @@
+<section class="nom-diet-tier" data-testid="diet-allergy-tier">
+  <header class="nom-diet-tier__head">
+    <div>
+      <h2>Severe diet tiers</h2>
+      <p>Severe allergies are shown a recipe only when every ingredient is a checked food, the recipe is complete, both second readings and the third reading find it clearly free. The other severe types use the rules, judged holds and the second readings. Both settings are switched in Platform features.</p>
+    </div>
+    <button mat-stroked-button type="button" (click)="load()" [disabled]="loading()" data-testid="diet-allergy-tier-refresh-btn">
+      <mat-icon>refresh</mat-icon>
+      Refresh
+    </button>
+  </header>
+
+  @if (errorMessage()) {
+    <nom-error-banner [message]="errorMessage()" data-testid="diet-allergy-tier-error" />
+  }
+
+  @if (loading()) {
+    <div class="nom-diet-tier__loading" data-testid="diet-allergy-tier-loading">
+      <mat-spinner diameter="24" />
+    </div>
+  } @else if (report(); as r) {
+    <div class="nom-diet-tier__settings" data-testid="diet-allergy-tier-settings">
+      <span class="nom-diet-tier__setting" [class.nom-diet-tier__setting--on]="r.secondGateOn" data-testid="diet-allergy-tier-setting-second">
+        Second reader gate: {{ r.secondGateOn ? 'on' : 'off' }}
+      </span>
+      <span class="nom-diet-tier__setting" [class.nom-diet-tier__setting--on]="r.tierOn" data-testid="diet-allergy-tier-setting-tier">
+        Allergy tier: {{ r.tierOn ? 'on' : 'off' }}
+      </span>
+    </div>
+
+    <dl class="nom-diet-tier__figures" data-testid="diet-allergy-tier-figures">
+      <div data-testid="diet-allergy-tier-third-readings">
+        <dt>Third readings, current</dt>
+        <dd>{{ r.thirdReadingsCurrent | number }} of {{ r.thirdReadings | number }}</dd>
+      </div>
+      <div data-testid="diet-allergy-tier-work">
+        <dt>Waiting on the third reader</dt>
+        <dd>@if (r.tierOn) { {{ r.workList | number }} ({{ r.workListApproved | number }} approved) } @else { counted while the allergy tier is on }</dd>
+      </div>
+      <div data-testid="diet-allergy-tier-severe-types">
+        <dt>Severe tier</dt>
+        <dd>{{ r.severeTypes.length }} types</dd>
+      </div>
+      <div data-testid="diet-allergy-tier-allergy-types">
+        <dt>Allergy tier</dt>
+        <dd>{{ r.allergyTypes.length }} types</dd>
+      </div>
+    </dl>
+
+    @if (r.unclassed.length > 0) {
+      <p class="nom-diet-tier__warning" data-testid="diet-allergy-tier-unclassed">
+        Not classed, so held by the allergy tier: {{ r.unclassed.join(', ') }}
+      </p>
+    }
+
+    @if (r.types.length === 0) {
+      <p class="nom-diet-tier__empty" data-testid="diet-allergy-tier-empty">No allergy type has a built diet check yet.</p>
+    } @else {
+      <div class="nom-diet-tier__table-wrap">
+        <table class="nom-diet-tier__table" data-testid="diet-allergy-tier-list">
+          <thead>
+            <tr>
+              <th scope="col" data-testid="diet-allergy-tier-col-name">Allergy</th>
+              <th scope="col" data-testid="diet-allergy-tier-col-shown">Shown</th>
+              <th scope="col" data-testid="diet-allergy-tier-col-rules">Rules</th>
+              <th scope="col" data-testid="diet-allergy-tier-col-words">Words</th>
+              <th scope="col" data-testid="diet-allergy-tier-col-incomplete">Incomplete</th>
+              <th scope="col" data-testid="diet-allergy-tier-col-second">Second</th>
+              <th scope="col" data-testid="diet-allergy-tier-col-third-unread">Third unread</th>
+              <th scope="col" data-testid="diet-allergy-tier-col-third-not-clear">Third not clear</th>
+            </tr>
+          </thead>
+          <tbody>
+            @for (t of r.types; track t.typeId) {
+              <tr [attr.data-testid]="'diet-allergy-tier-item-' + t.typeId">
+                <th scope="row" [attr.data-testid]="'diet-allergy-tier-name-' + t.typeId">{{ t.name }}</th>
+                <td [attr.data-testid]="'diet-allergy-tier-shown-' + t.typeId">{{ t.shown | number }} of {{ t.approved | number }}</td>
+                <td [attr.data-testid]="'diet-allergy-tier-rules-' + t.typeId">{{ t.heldByRules | number }}</td>
+                <td [attr.data-testid]="'diet-allergy-tier-words-' + t.typeId">{{ t.heldByWords | number }}</td>
+                <td [attr.data-testid]="'diet-allergy-tier-incomplete-' + t.typeId">{{ t.heldIncomplete | number }}</td>
+                <td [attr.data-testid]="'diet-allergy-tier-second-' + t.typeId">{{ t.heldNotSecondRead + t.heldSecondUnread + t.heldBySecondReader | number }}</td>
+                <td [attr.data-testid]="'diet-allergy-tier-third-unread-' + t.typeId">{{ t.heldThirdUnread | number }}</td>
+                <td [attr.data-testid]="'diet-allergy-tier-third-not-clear-' + t.typeId">{{ t.heldByThirdReader | number }}</td>
+              </tr>
+            }
+          </tbody>
+        </table>
+      </div>
+    }
+  }
+</section>

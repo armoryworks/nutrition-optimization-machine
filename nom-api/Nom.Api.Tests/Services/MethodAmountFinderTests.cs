@@ -27,6 +27,20 @@ namespace Nom.Api.Tests.Services
         }
 
         [Theory]
+        [InlineData("lump sugar", "Boil a pound and three quarters of lump sugar in a pint of water.", 1.75, "Pound")]
+        [InlineData("butter", "Work in a pound and three-quarters of butter.", 1.75, "Pound")]
+        [InlineData("milk", "Add a pint and two thirds of milk.", 2.0 * (1 + 2.0 / 3), "Cup")]
+        [InlineData("flour", "Sift two pounds and three quarters of flour.", 2.75, "Pound")]
+        [InlineData("lump sugar", "Boil a pound and a half of lump sugar in a pint of water.", 1.5, "Pound")]
+        public void Reads_a_measure_and_its_spelt_fraction_whole(string line, string method, double quantity, string measurement)
+        {
+            var found = MethodAmountFinder.Find(line, new[] { method });
+            found.Should().NotBeNull();
+            ((double)found!.Quantity).Should().BeApproximately(quantity, 0.001, "staging checkpoint 10 (V9) read \"a pound and three quarters of lump sugar\" as 1 Pound");
+            found.MeasurementName.Should().Be(measurement);
+        }
+
+        [Theory]
         [InlineData("Poivrade sauce", "Add a pinch of chopped parsley, one-sixth of a pint of Poivrade sauce, and the trotters.", 1.0 / 3, "Cup")]
         [InlineData("white wine", "Poach the sole in one-sixth pint of white wine.", 1.0 / 3, "Cup")]
         [InlineData("brown stock", "Moisten with the marinade and one-fifth pint of brown stock.", 0.4, "Cup")]

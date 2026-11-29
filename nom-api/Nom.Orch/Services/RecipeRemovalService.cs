@@ -17,7 +17,8 @@ using Nom.Orch.Services.Support;
 namespace Nom.Orch.Services
 {
     /// <summary>
-    /// The removal of recipes taken from forbidden sources (see <see cref="IRecipeRemovalService"/>). A retire is a soft
+    /// The removal of recipes taken from forbidden sources and from permission-needed sources with no permission recorded (see
+    /// <see cref="IRecipeRemovalService"/>). A retire is a soft
     /// delete of the recipe, its lines, its steps and its stored documents, all stamped with the run's stamp, so every surface
     /// and lane that reads live rows no longer sees them and the stored diet gate drops the recipe; one
     /// <see cref="RecipeRemovalEntity"/> per recipe journals it. A household's meal plan entries, favourites, cookbook
@@ -40,6 +41,10 @@ namespace Nom.Orch.Services
         public const string PurgeWarning = "A purge deletes the source's wording and copies for good: it cannot be undone. Take a database backup first.";
         public const int BatchSize = 200;
         public const string TombstoneMark = " (deleted #";
+        public const string LiftedSkip = "its source no longer qualifies (a permission was recorded or its class was lifted): undo the retire by its stamp to put it back";
+
+        /// <summary>The effective rights classes whose recipes are removed: forbidden, and permission-needed with no permission recorded (owner's answers of 2026-11-24 and 2026-11-29).</summary>
+        public static readonly IReadOnlyList<string> RemovedClasses = new[] { SourceRightsRule.Forbidden, SourceRightsRule.PermissionNeeded };
 
         private static readonly SemaphoreSlim Gate = new(1, 1);
         private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
@@ -90,9 +95,23 @@ namespace Nom.Orch.Services
                 .Where(r => r.UrlKey == key && r.UndoneAtUtc == null)
                 .OrderBy(r => r.Id)
                 .FirstOrDefaultAsync(cancellationToken);
-            return removal == null
-                ? null
-                : $"This address was removed: its source {removal.Host} forbids taking its recipes (recipe {removal.RecipeId.ToString(CultureInfo.InvariantCulture)}, removed {removal.RetiredAtUtc:yyyy-MM-dd}), so it is not taken again.";
+            if (removal == null) return null;
+            var why = removal.RightsClass == SourceRightsRule.PermissionNeeded
+                ? "needs a written permission to take its recipes and none was recorded"
+                : "forbids taking its recipes";
+            return $"This address was removed: its source {removal.Host} {why} (recipe {removal.RecipeId.ToString(CultureInfo.InvariantCulture)}, removed {removal.RetiredAtUtc:yyyy-MM-dd}), so it is not taken again.";
+        }
+
+        /// <summary>
+        /// The class a host's recipes are removed under, read from every web row of the host: forbidden when every row's effective
+        /// class is one of <see cref="RemovedClasses"/> and one is forbidden, permission-needed when every row is permission-needed;
+        /// null when any row is of another class, has a written permission (its effective class is then clear) or is unclassed.
+        /// </summary>
+        public static string? RemovalClass(IEnumerable<ScrapingSourceEntity> hostRows)
+        {
+            var classes = hostRows.Select(SourceRightsService.EffectiveClass).ToList();
+            if (classes.Count == 0 || !classes.All(c => c != null && RemovedClasses.Contains(c))) return null;
+            return classes.Contains(SourceRightsRule.Forbidden) ? SourceRightsRule.Forbidden : SourceRightsRule.PermissionNeeded;
         }
 
         /// <summary>The removed recipes among <paramref name="recipeIds"/> (retired and not undone), each with its title and source link, for the entries households still hold.</summary>
@@ -142,7 +161,7 @@ namespace Nom.Orch.Services
                     run = new RecipeRemovalRunEntity
                     {
                         Kind = RetireKind, Stamp = now, ScrapingSourceId = sourceId, PersonId = personId, StartedAtUtc = now, Planned = report.Recipes,
-                        Reason = Clip(string.IsNullOrWhiteSpace(reason) ? "removed: taken from a forbidden source" : reason.Trim(), 1023),
+                        Reason = Clip(string.IsNullOrWhiteSpace(reason) ? DefaultReason(report) : reason.Trim(), 1023),
                     };
                     _db.RecipeRemovalRuns.Add(run);
                     await _db.SaveChangesAsync(cancellationToken);
@@ -179,7 +198,7 @@ namespace Nom.Orch.Services
                 await _db.SaveChangesAsync(cancellationToken);
                 report.Recipes = done.Count;
                 report.Foods = foodsRetired;
-                _logger.LogInformation("Recipe removal run {RunId} ({Stamp:O}): {Done} recipes retired from forbidden sources", run.Id, run.Stamp, run.Done);
+                _logger.LogInformation("Recipe removal run {RunId} ({Stamp:O}): {Done} recipes retired from forbidden and permission-needed sources", run.Id, run.Stamp, run.Done);
                 return report;
             }
             finally
@@ -199,9 +218,10 @@ namespace Nom.Orch.Services
             if (run == null) return (null, null);
             var runScope = await ScopeAsync(run.ScrapingSourceId, cancellationToken);
             var label = $"The {kind} run {run.Id.ToString(CultureInfo.InvariantCulture)} ({run.Stamp:O}, {runScope}) was cut off";
-            if (kind == RetireKind && run.ScrapingSourceId != null && (await HostsAsync(run.ScrapingSourceId, cancellationToken)).Refused is { } gone)
+            if (run.ScrapingSourceId != null && (await HostsAsync(run.ScrapingSourceId, cancellationToken)).Refused is { } gone)
             {
-                report.Warning = $"{label} and no longer qualifies ({gone}). {(report.Applied ? "It is closed" : "The apply closes it")} as it stands; what it retired stays retired and is undone by its stamp.";
+                var stays = kind == RetireKind ? "what it retired stays retired and is undone by its stamp" : "what it purged stays purged";
+                report.Warning = $"{label} and no longer qualifies ({gone}). {(report.Applied ? "It is closed" : "The apply closes it")} as it stands; {stays}.";
                 return (null, run);
             }
 
@@ -219,8 +239,16 @@ namespace Nom.Orch.Services
             return (run, null);
         }
 
+        private static string DefaultReason(RecipeRemovalReportModel report)
+        {
+            var classes = report.Sources.Select(s => s.RightsClass).Distinct().ToList();
+            if (classes.Count == 1 && classes[0] == SourceRightsRule.PermissionNeeded) return "removed: taken from a permission-needed source with no permission recorded";
+            if (classes.Count == 1 && classes[0] == SourceRightsRule.Forbidden) return "removed: taken from a forbidden source";
+            return "removed: taken from a forbidden source or a permission-needed source with no permission recorded";
+        }
+
         private async Task<string> ScopeAsync(long? sourceId, CancellationToken cancellationToken) =>
-            sourceId == null ? "every forbidden source" : await HostOfAsync(sourceId.Value, cancellationToken) ?? $"source {sourceId.Value.ToString(CultureInfo.InvariantCulture)}";
+            sourceId == null ? "every forbidden or permission-needed source" : await HostOfAsync(sourceId.Value, cancellationToken) ?? $"source {sourceId.Value.ToString(CultureInfo.InvariantCulture)}";
 
         private async Task<string?> HostOfAsync(long sourceId, CancellationToken cancellationToken)
         {
@@ -265,7 +293,7 @@ namespace Nom.Orch.Services
                 SourceUrl = Clip(recipe.SourceUrl, 2047) ?? string.Empty,
                 UrlKey = Clip(UrlKey(recipe.SourceUrl), 2047) ?? string.Empty,
                 Title = Clip(recipe.Name, 1023) ?? string.Empty,
-                RightsClass = SourceRightsRule.Forbidden,
+                RightsClass = host.RightsClass,
                 WasDeleted = wasDeleted,
                 RetiredAtUtc = stamp,
                 RetiredByPersonId = personId,
@@ -274,7 +302,7 @@ namespace Nom.Orch.Services
                 DocumentsRetired = documents.Count,
             });
             _db.AuditLogEntries.Add(Entry(ProseRecheckService.RecipeEntityType, recipe.Id, RetireChangeType, nameof(BaseEntity.IsDeleted),
-                wasDeleted ? "true" : "false", $"true | retired: taken from {host.Host} (forbidden) | run {run.Id.ToString(CultureInfo.InvariantCulture)}", stamp, personId));
+                wasDeleted ? "true" : "false", $"true | retired: taken from {host.Host} ({host.RightsClass}) | run {run.Id.ToString(CultureInfo.InvariantCulture)}", stamp, personId));
         }
 
         private async Task<RecipeRemovalReportModel> RetirePlanAsync(RecipeRemovalReportModel report, long? sourceId, CancellationToken cancellationToken)
@@ -377,6 +405,9 @@ namespace Nom.Orch.Services
                         var tracked = await _db.RecipeRemovalRuns.FirstAsync(r => r.Id == undoRun.Id, cancellationToken);
                         tracked.Done += chunk.Length;
                         await _db.SaveKeepingModifiedAsync(cancellationToken);
+                        foreach (var host in chunk.Select(r => r.Host).Distinct(StringComparer.Ordinal))
+                            if (await RightsSourceAsync(host, cancellationToken) is { } source)
+                                await SourceRightsService.SyncRecipesAsync(_db, source, now, personId, cancellationToken, keepModified: true);
                     }, cancellationToken);
                     _db.ChangeTracker.Clear();
                 }
@@ -390,6 +421,20 @@ namespace Nom.Orch.Services
             {
                 if (apply) Gate.Release();
             }
+        }
+
+        /// <summary>
+        /// The source row whose class an import of the host stamps on its recipes (the approved row first, bare or "www."), so recipes the undo puts
+        /// back carry the class the source has now: one that got a written permission or a lifted class while they were retired is restamped.
+        /// </summary>
+        private async Task<ScrapingSourceEntity?> RightsSourceAsync(string host, CancellationToken cancellationToken)
+        {
+            var bare = SourceAdmissionPolicy.NormalizeDomain(host) ?? host;
+            var www = "www." + bare;
+            return await _db.ScrapingSources.AsNoTracking()
+                .Where(s => (s.Domain == bare || s.Domain == www) && s.Kind == ScrapingSourceEntity.WebKind)
+                .OrderBy(s => s.Status == ScrapingSourceStatusEnum.Approved ? 0 : 1).ThenBy(s => s.Id)
+                .FirstOrDefaultAsync(cancellationToken);
         }
 
         private async Task UndoOneAsync(long removalId, DateTime stamp, DateTime now, long personId, CancellationToken cancellationToken)
@@ -440,9 +485,17 @@ namespace Nom.Orch.Services
 
             try
             {
-                var (run, _) = await UnfinishedAsync(PurgeKind, sourceId, report, cancellationToken);
+                var (run, close) = await UnfinishedAsync(PurgeKind, sourceId, report, cancellationToken);
                 if (report.Refused != null) return report;
                 if (run != null) sourceId = run.ScrapingSourceId;
+                if (apply && close != null)
+                {
+                    close.FinishedAtUtc = Now();
+                    close.Reason = Clip($"{close.Reason} | closed {now:O}: its source no longer qualifies", 1023);
+                    await _db.SaveChangesAsync(cancellationToken);
+                }
+
+                if (close != null) report.Warning = $"{report.Warning} {PurgeWarning}";
                 var host = sourceId is { } id ? await HostOfAsync(id, cancellationToken) : null;
                 if (sourceId != null && host == null)
                 {
@@ -450,7 +503,20 @@ namespace Nom.Orch.Services
                     return report;
                 }
 
-                var due = await PurgeDue(host).OrderBy(r => r.Id).ToListAsync(cancellationToken);
+                if (host != null && (await HostsAsync(sourceId, cancellationToken)).Refused is { } gone)
+                {
+                    report.Refused = $"{gone} Its retired recipes are not purged: {LiftedSkip}.";
+                    return report;
+                }
+
+                var qualifying = await QualifyingHostsAsync(cancellationToken);
+                var due = new List<RecipeRemovalEntity>();
+                foreach (var removal in await PurgeDue(host).OrderBy(r => r.Id).ToListAsync(cancellationToken))
+                {
+                    if (qualifying.Contains(removal.Host)) due.Add(removal);
+                    else Skip(report, LiftedSkip);
+                }
+
                 report.Recipes = due.Count;
                 report.AlreadyDone = await _db.RecipeRemovals.AsNoTracking().CountAsync(r => r.UndoneAtUtc == null && r.PurgedAtUtc != null && (host == null || r.Host == host), cancellationToken);
                 report.RecipeIds = due.Select(r => r.RecipeId).OrderBy(id => id).Take(500).ToList();
@@ -469,8 +535,12 @@ namespace Nom.Orch.Services
                 report.RunId = run.Id;
                 var runId = run.Id;
                 var stamp = run.Stamp;
-                foreach (var chunk in due.Chunk(Batch))
+                foreach (var planned in due.Chunk(Batch))
                 {
+                    var still = await QualifyingHostsAsync(cancellationToken);
+                    var chunk = planned.Where(r => still.Contains(r.Host)).ToArray();
+                    foreach (var _ in planned.Where(r => !still.Contains(r.Host))) Skip(report, LiftedSkip);
+                    if (chunk.Length == 0) continue;
                     await InBatchAsync(async () =>
                     {
                         var plan = await WordingPlanAsync(chunk.Select(r => r.RecipeId).ToList(), cancellationToken);
@@ -494,6 +564,9 @@ namespace Nom.Orch.Services
                 if (apply) Gate.Release();
             }
         }
+
+        private async Task<HashSet<string>> QualifyingHostsAsync(CancellationToken cancellationToken) =>
+            (await HostsAsync(null, cancellationToken)).Hosts.Select(h => h.Host).ToHashSet(StringComparer.Ordinal);
 
         private IQueryable<RecipeRemovalEntity> PurgeDue(string? host) =>
             _db.RecipeRemovals.AsNoTracking().Where(r => r.UndoneAtUtc == null && r.PurgedAtUtc == null && (host == null || r.Host == host));
@@ -670,10 +743,10 @@ namespace Nom.Orch.Services
         public async Task<RecipeRemovalStatusModel> StatusAsync(CancellationToken cancellationToken = default)
         {
             var status = new RecipeRemovalStatusModel();
-            var removals = await _db.RecipeRemovals.AsNoTracking().Where(r => r.UndoneAtUtc == null)
-                .GroupBy(r => r.Host)
-                .Select(g => new { Host = g.Key, Retired = g.Count(), Purged = g.Count(r => r.PurgedAtUtc != null) })
+            var rows = await _db.RecipeRemovals.AsNoTracking().Where(r => r.UndoneAtUtc == null)
+                .Select(r => new { r.Host, r.RightsClass, Purged = r.PurgedAtUtc != null })
                 .ToListAsync(cancellationToken);
+            var removals = rows.GroupBy(r => r.Host).Select(g => new { Host = g.Key, Retired = g.Count(), Purged = g.Count(r => r.Purged) }).ToList();
             status.Retired = removals.Sum(r => r.Retired);
             status.Purged = removals.Sum(r => r.Purged);
             var sources = await _db.ScrapingSources.AsNoTracking()
@@ -687,15 +760,29 @@ namespace Nom.Orch.Services
                 var removed = removals.FirstOrDefault(r => r.Host == group.Key);
                 var barred = classes.Any(c => c is SourceRightsRule.Forbidden or SourceRightsRule.PermissionNeeded);
                 if (!barred && removed == null) continue;
+                var removalClass = RemovalClass(group);
                 status.BySource.Add(new RecipeRemovalFiguresModel
                 {
                     SourceId = first.Id,
                     Domain = first.Domain,
                     RightsClass = classes.Count == 1 ? classes[0] : string.Join(" / ", classes),
-                    Removable = classes.All(c => c == SourceRightsRule.Forbidden),
+                    RemovalClass = removalClass,
+                    Removable = removalClass != null,
                     Taken = await SourceAdmissionService.RecipesFrom(_db.Recipes.AsNoTracking(), first.Domain).CountAsync(cancellationToken),
                     Retired = removed?.Retired ?? 0,
                     Purged = removed?.Purged ?? 0,
+                });
+            }
+
+            foreach (var rightsClass in RemovedClasses)
+            {
+                status.ByClass.Add(new RecipeRemovalClassFiguresModel
+                {
+                    RightsClass = rightsClass,
+                    Sources = status.BySource.Count(s => s.RemovalClass == rightsClass),
+                    Taken = status.BySource.Where(s => s.RemovalClass == rightsClass).Sum(s => s.Taken),
+                    Retired = rows.Count(r => r.RightsClass == rightsClass),
+                    Purged = rows.Count(r => r.RightsClass == rightsClass && r.Purged),
                 });
             }
 
@@ -732,9 +819,9 @@ namespace Nom.Orch.Services
         private sealed record HostList(List<HostSource> Hosts, string? Refused);
 
         /// <summary>
-        /// The hosts whose recipes qualify: every web row of the host has the effective class forbidden (a written permission or
-        /// a lifted class on any row takes the host out); with <paramref name="sourceId"/> only that source's host, refused when it
-        /// does not qualify.
+        /// The hosts whose recipes qualify: every web row of the host has the effective class forbidden or permission-needed
+        /// (<see cref="RemovalClass"/>; a written permission or a lifted class on any row takes the host out); with
+        /// <paramref name="sourceId"/> only that source's host, refused when it does not qualify.
         /// </summary>
         private async Task<HostList> HostsAsync(long? sourceId, CancellationToken cancellationToken)
         {
@@ -742,9 +829,9 @@ namespace Nom.Orch.Services
             var hosts = new List<HostSource>();
             foreach (var group in sources.GroupBy(s => SourceAdmissionPolicy.NormalizeDomain(s.Domain) ?? s.Domain))
             {
-                if (!group.All(s => SourceRightsService.EffectiveClass(s) == SourceRightsRule.Forbidden)) continue;
+                if (RemovalClass(group) is not { } removalClass) continue;
                 var first = group.First();
-                hosts.Add(new HostSource(first.Id, group.Key, first.Domain, SourceRightsService.EffectiveClass(first), first.RightsQuote, first.RightsQuoteUrl));
+                hosts.Add(new HostSource(first.Id, group.Key, first.Domain, removalClass, first.RightsQuote, first.RightsQuoteUrl));
             }
 
             if (sourceId == null) return new HostList(hosts, null);
@@ -754,7 +841,7 @@ namespace Nom.Orch.Services
             var match = hosts.FirstOrDefault(h => h.Host == host);
             if (match != null) return new HostList(new List<HostSource> { match }, null);
             var classes = sources.Where(s => (SourceAdmissionPolicy.NormalizeDomain(s.Domain) ?? s.Domain) == host).Select(s => SourceRightsService.EffectiveClass(s) ?? "unclassed").Distinct();
-            return new HostList(new List<HostSource>(), $"{source.Domain} is not forbidden (its effective class is {string.Join(" / ", classes)}): only recipes of forbidden sources are removed.");
+            return new HostList(new List<HostSource>(), $"{source.Domain} does not qualify (its effective class is {string.Join(" / ", classes)}): only recipes of forbidden sources and of permission-needed sources with no permission recorded are removed.");
         }
 
         private IQueryable<RecipeEntity> Candidates(HostSource host) => CandidatesOf(_db, host.Domain);

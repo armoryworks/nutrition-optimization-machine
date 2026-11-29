@@ -223,6 +223,22 @@ class NciPageTests(unittest.TestCase):
                          "T19: CATFISH STEW kept the sidebar tip with its icon letter as step 5, and a soft hyphen came back as a dash")
         self.assertEqual(hand.joined("low\u2013fat milk", WORDS), "low\u2013fat milk", "two words joined by a dash stay apart")
 
+    def test_a_step_that_is_a_tip_box_by_its_layout_mark_is_no_step_though_the_answer_left_its_icon_out(self):
+        creole = {"name": "20-Minute Chicken Creole", "ingredients": [
+            "4 medium chicken breast halves (1½ lbs total) skinned, boned, and cut into 1-inch strips", "1, 14-ounce can tomatoes, cut up",
+            "1 cup low-sodium chili sauce", "1½ cups chopped green pepper (1 large)", "½ cup chopped celery", "¼ cup chopped onion",
+            "2 cloves garlic, minced", "1 tablespoon chopped fresh basil or 1 teaspoon dried basil, crushed",
+            "1 tablespoon chopped fresh parsley or 1 teaspoon dried parsley", "¼ teaspoon crushed red pepper", "¼ teaspoon salt",
+            "non-stick cooking spray"],
+            "steps": ["Spray deep skillet with non-stick spray coating. Preheat pan over high heat. Cook chicken in hot skillet, stirring for 3 to 5 minutes or until no longer pink.",
+                      "Reduce heat. Add tomatoes and their juice, low-sodium chili sauce, green pepper, celery, onion, garlic, basil, parsley, crushed red pepper, and salt.",
+                      "To reduce sodium, try low-sodium canned tomatoes."]}
+        record, why = hand.paged_record(creole, NCI_PAGE[14], WORDS)
+        self.assertIsNone(why)
+        self.assertEqual(len(record["steps"]), 2, "staging checkpoint 10, V18: a clean model run gave the sidebar tip, its icon letter left out, as a step")
+        self.assertFalse(any("try low-sodium" in s["instruction"] for s in record["steps"]))
+        self.assertEqual(hand.tip_boxes("Rinse the greens.\n\nCook the greens for 25 minutes.\n"), [], "a page with no icon letter has no tip box")
+
     def test_a_yield_sentence_is_no_step_and_is_the_yield(self):
         answer = {"name": "HOT'N SPICY SEASONING", "ingredients": ["¼ cup paprika", "2 tablespoons dried oregano, crushed", "2 teaspoons chili powder",
                   "1 teaspoon garlic powder", "1 teaspoon black pepper", "½ teaspoon red (cayenne) pepper", "½ teaspoon dry mustard"],

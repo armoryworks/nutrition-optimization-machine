@@ -88,11 +88,16 @@ namespace Nom.Orch.Services
 
         /// <summary>
         /// The recipes the lane may read at all: live (not deleted, so not retired), of no source an admin withheld, and of no
-        /// source whose rights class is forbidden (its recipes wait to be retired and no household is to see them; plan item
-        /// ck23: the endpoint counted 22,934 approved recipes on a copy where 21,920 were the pool).
+        /// source whose rights class is forbidden or permission-needed (<see cref="KeptOutClasses"/>: their recipes wait to be
+        /// retired and no household is to see them, so their readings would be host hours spent on recipes that will never be
+        /// shown; plan item ck23: the endpoint counted 22,934 approved recipes on a copy where 21,920 were the pool; owner's
+        /// answer of 2026-11-29 for permission-needed sources; staging checkpoint 10, V7).
         /// </summary>
         public static IQueryable<RecipeEntity> InScope(IQueryable<RecipeEntity> recipes) =>
-            recipes.Where(r => !r.IsDeleted && r.SourceWithheldById == null && r.SourceRights != SourceRightsRule.Forbidden);
+            recipes.Where(r => !r.IsDeleted && r.SourceWithheldById == null && (r.SourceRights == null || !KeptOutClasses.Contains(r.SourceRights)));
+
+        /// <summary>The source classes whose recipes the lane never reads, whether or not they are retired yet.</summary>
+        public static readonly string[] KeptOutClasses = { SourceRightsRule.Forbidden, SourceRightsRule.PermissionNeeded };
 
         /// <summary>The public pool: the recipes households see (<c>RecipeVisibilityExtensions.VisibleTo</c>'s public part), within <see cref="InScope"/>.</summary>
         public static IQueryable<RecipeEntity> Approved(ApplicationDbContext db) =>
@@ -139,18 +144,22 @@ namespace Nom.Orch.Services
             (await ApprovedIdsAsync(cancellationToken), await ApprovableAsync(cancellationToken));
 
         /// <summary>The text the reader is shown for each recipe, as the gate signs it (<see cref="DietSecondGate.TextSignature"/>).</summary>
-        public async Task<Dictionary<long, (DietSecondRecipe Recipe, string Signature)>> TextsAsync(IReadOnlyCollection<long> recipeIds, CancellationToken cancellationToken = default)
+        public Task<Dictionary<long, (DietSecondRecipe Recipe, string Signature)>> TextsAsync(IReadOnlyCollection<long> recipeIds, CancellationToken cancellationToken = default) =>
+            TextsAsync(_db, recipeIds, cancellationToken);
+
+        /// <summary>The text the reader is shown for each recipe, as the gate signs it, read from the given context: what the third reader is given and what its readings are compared with, too.</summary>
+        public static async Task<Dictionary<long, (DietSecondRecipe Recipe, string Signature)>> TextsAsync(ApplicationDbContext db, IReadOnlyCollection<long> recipeIds, CancellationToken cancellationToken = default)
         {
-            var titles = await _db.Recipes.IgnoreQueryFilters().AsNoTracking().Where(r => recipeIds.Contains(r.Id)).Select(r => new { r.Id, r.Name }).ToListAsync(cancellationToken);
-            var lines = (await (from ri in _db.RecipeIngredients.IgnoreQueryFilters().AsNoTracking()
-                                join i in _db.Ingredients.IgnoreQueryFilters().AsNoTracking() on ri.IngredientId equals i.Id into food
+            var titles = await db.Recipes.IgnoreQueryFilters().AsNoTracking().Where(r => recipeIds.Contains(r.Id)).Select(r => new { r.Id, r.Name }).ToListAsync(cancellationToken);
+            var lines = (await (from ri in db.RecipeIngredients.IgnoreQueryFilters().AsNoTracking()
+                                join i in db.Ingredients.IgnoreQueryFilters().AsNoTracking() on ri.IngredientId equals i.Id into food
                                 from i in food.DefaultIfEmpty()
                                 where !ri.IsDeleted && recipeIds.Contains(ri.RecipeId)
                                 select new { ri.RecipeId, ri.SortOrder, ri.IngredientId, ri.RawLine, Food = i == null ? null : i.Name })
                     .ToListAsync(cancellationToken))
                 .GroupBy(l => l.RecipeId)
-                .ToDictionary(g => g.Key, g => g.OrderBy(l => l.SortOrder).ThenBy(l => l.IngredientId).Select(l => DietSecondGate.LineText(l.RawLine, l.Food)).ToList());
-            var steps = (await _db.RecipeSteps.IgnoreQueryFilters().AsNoTracking()
+                .ToDictionary(g => g.Key, g => g.Select(l => new DietSecondGate.ReaderLine(l.SortOrder, l.IngredientId, l.RawLine, l.Food)).ToList());
+            var steps = (await db.RecipeSteps.IgnoreQueryFilters().AsNoTracking()
                     .Where(s => !s.IsDeleted && recipeIds.Contains(s.RecipeId))
                     .Select(s => new { s.RecipeId, s.StepNumber, s.Description })
                     .ToListAsync(cancellationToken))
@@ -159,11 +168,8 @@ namespace Nom.Orch.Services
             var result = new Dictionary<long, (DietSecondRecipe, string)>();
             foreach (var t in titles)
             {
-                var recipeLines = lines.GetValueOrDefault(t.Id) ?? new List<string>();
-                var recipeSteps = steps.GetValueOrDefault(t.Id) ?? new List<string>();
-                var recipe = new DietSecondRecipe(t.Name ?? string.Empty, recipeLines.Where(l => !string.IsNullOrWhiteSpace(l)).ToList(),
-                    recipeSteps.Where(s => !string.IsNullOrWhiteSpace(s)).Select(s => s.Trim()).ToList());
-                result[t.Id] = (recipe, DietSecondGate.TextSignature(t.Name, recipeLines, recipeSteps));
+                var recipe = DietSecondGate.ReaderText(t.Name, lines.GetValueOrDefault(t.Id) ?? new List<DietSecondGate.ReaderLine>(), steps.GetValueOrDefault(t.Id) ?? new List<string>());
+                result[t.Id] = (recipe, DietSecondGate.Fingerprint(recipe));
             }
             return result;
         }

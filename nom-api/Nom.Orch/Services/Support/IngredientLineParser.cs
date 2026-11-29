@@ -20,7 +20,7 @@ namespace Nom.Orch.Services.Support
     /// " + " are added up in the first one's unit ("1/4 cup + 1 tablespoon sugar" → 0.313 Cup), or
     /// not read when their units do not add. Old and abbreviated measures ("one jill", "1 pony",
     /// "2 tablespns."), "a couple of", a pinch with no "of", a leading "optional" or "~", a measure
-    /// "and a half" ("a jill and a half" → 0.75 Cup, "one pound and a quarter" → 1.25 Pound), and an amount after the name ("Corn starch,
+    /// "and a half" or "and three quarters" ("a jill and a half" → 0.75 Cup, "one pound and a quarter" → 1.25 Pound, "a pound and three quarters" → 1.75 Pound), and an amount after the name ("Corn starch,
     /// ½ cup.", "Flour, 2-3/4 cups" → 2.75 Cup) are read; a numbered can ("1 No. 2 can") is a
     /// count of cans. A bare measure word before the food is one ("tablespoonful grated onion"), an
     /// Italian count after a dash is read ("Uova - 6 numero" → 6), a cross-reference to another
@@ -470,8 +470,10 @@ namespace Nom.Orch.Services.Support
 
         private static readonly Regex InnerMixed = new(@"(?<![\d/.,])(\d+)-(\d+\s*/\s*\d+)(?![\d/])", RegexOptions.Compiled);
 
+        private const string AddedFraction = @"(?:(?:a|one)[\s-]+(?<f>half|quarter|third)|(?<k>two)[\s-]+(?<f>thirds)|(?<k>three)[\s-]+(?<f>quarters|fourths))";
+
         private static readonly Regex AndAHalf = new(
-            @"^\s*(?:(?<n>\d+|an?|one|two|three|four|five|six|seven|eight|nine|ten|twelve)\s+)?(?<unit>" + UnitBeforeAmount + @")(?![a-z])\.?\s+and\s+(?:a|one)[\s-]+(?<f>half|quarter|third)\b(?![\s-]+(?:of\s+an?\s+)?(?:" + UnitBeforeAmount + @")(?![a-z]))",
+            @"^\s*(?:(?<n>\d+|an?|one|two|three|four|five|six|seven|eight|nine|ten|twelve)\s+)?(?<unit>" + UnitBeforeAmount + @")(?![a-z])\.?\s+and\s+" + AddedFraction + @"\b(?![\s-]+(?:of\s+an?\s+)?(?:" + UnitBeforeAmount + @")(?![a-z]))",
             RegexOptions.Compiled | RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
         private const string AmountWord = @"\d+(?:\s+\d+/\d+)?|\d+/\d+|an?|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve";
@@ -487,7 +489,7 @@ namespace Nom.Orch.Services.Support
         private static readonly Regex AddedMixed = new(@"(?<=(?<![\d/.,])\d+)-\d+\s*/\s*\d+(?![\d/])", RegexOptions.Compiled);
 
         private static readonly Regex AddedHalf = new(
-            @"(?<=(?<![a-z])(?:" + UnitBeforeAmount + @"))\.?\s+and\s+(?:(?:a|one)[\s-]+(?:half|quarter|third)|1/2)\b(?![\s-]+(?:of\s+an?\s+)?(?:" + UnitBeforeAmount + @")(?![a-z]))", RegexOptions.Compiled | RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+            @"(?<=(?<![a-z])(?:" + UnitBeforeAmount + @"))\.?\s+and\s+(?:" + AddedFraction + @"|1/2)\b(?![\s-]+(?:of\s+an?\s+)?(?:" + UnitBeforeAmount + @")(?![a-z]))", RegexOptions.Compiled | RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
         private static readonly Regex AddedMeasure = new(
             @"(?<=^\s*(?:" + AmountWord + @")\s+(?:" + UnitBeforeAmount + @"))(?![a-z])\.?\s+and\s+(?:(?:" + AmountWord + @")\s+|" + HalfWord + @")(?:" + UnitBeforeAmount + @")(?![a-z])\.?",
@@ -495,7 +497,7 @@ namespace Nom.Orch.Services.Support
 
         /// <summary>
         /// The amount a line gives with the part it adds to its first amount left out: the fraction of a
-        /// hyphenated mixed number ("Salt, 1-1/4 cups" → 1 Cup), a measure's "and a half", "and a quarter" or "and a third" ("three pounds and
+        /// hyphenated mixed number ("Salt, 1-1/4 cups" → 1 Cup), a measure's "and a half", "and a quarter", "and a third", "and three quarters" or "and two thirds" ("three pounds and
         /// a half" → 3 Pound) or a second measure ("one quart and a pint" → 4 Cup), which older readers
         /// dropped; null when the line adds no such part.
         /// </summary>
@@ -513,7 +515,8 @@ namespace Nom.Orch.Services.Support
             var whole = n.Length == 0 || n.Equals("a", StringComparison.OrdinalIgnoreCase) || n.Equals("an", StringComparison.OrdinalIgnoreCase)
                 ? "1"
                 : Ones.TryGetValue(n, out var word) ? word.ToString(CultureInfo.InvariantCulture) : n;
-            return $"{whole} 1/{Denominators[m.Groups["f"].Value]} {m.Groups["unit"].Value}";
+            var parts = m.Groups["k"].Success ? Ones[m.Groups["k"].Value] : 1;
+            return $"{whole} {parts}/{Denominators[m.Groups["f"].Value]} {m.Groups["unit"].Value}";
         }
 
         private static readonly string[] LargeVolumes = { "gallons", "quarts", "pints" };

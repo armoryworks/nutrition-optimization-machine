@@ -1182,6 +1182,7 @@ namespace Nom.Orch.Services
             public Dictionary<long, RecipeState> States { get; } = new();
             public HashSet<long> RestoredHere { get; } = new();
             public HashSet<long> FollowedRecipes { get; } = new();
+            public HashSet<long> HoldsJudged { get; } = new();
         }
 
         private static readonly ConcurrentDictionary<string, UndoRunHandle> UndoRuns = new(StringComparer.Ordinal);
@@ -1311,6 +1312,11 @@ namespace Nom.Orch.Services
                     reached += batch.Length;
                 }
                 result.Remaining = entries.Count - reached;
+                if (result.Stopped == null && filter.SinceUtc is { } since && !filter.LaneOnly && string.IsNullOrWhiteSpace(filter.BatchId)
+                    && (string.IsNullOrWhiteSpace(filter.Kind) || filter.Kind == RecipeReprocessKind.Rebuild))
+                {
+                    await UnchangedHoldsBackAsync(since, state, result, request.Apply, DateTime.UtcNow);
+                }
                 if (handle != null)
                 {
                     _db.AuditLogEntries.Add(UndoRunRow(result.RunId!, batchNumber, UndoRunEndChangeType, null, result.Stopped ?? RecipeReprocessUndoProgress.States.Finished, DateTime.UtcNow, by));
@@ -1328,6 +1334,95 @@ namespace Nom.Orch.Services
             }
 
             return result;
+        }
+
+        /// <summary>How long before its journal row's save a rebuild resolves the holds of its recipe: the hold is resolved at the time the write began, and the journal row takes the time of its save.</summary>
+        private static readonly TimeSpan RebuildWrites = TimeSpan.FromMinutes(10);
+
+        private static readonly TimeSpan WroteWithin = TimeSpan.FromSeconds(1);
+
+        /// <summary>
+        /// Gives the hold register back as it stood before the rebuilds a batch undoes: the open rebuild holds of each recipe
+        /// are resolved undone, and a hold the rebuild resolved when it wrote (a start-up fill hold it resolved as rebuilt, an
+        /// earlier rebuild's hold it released, in the minutes before its journal row) is opened again unless an open hold of its origin stands on its line
+        /// (staging checkpoint 10, V10: the start-up fill hold on 79577 stayed resolved after the undo).
+        /// </summary>
+        private async Task HoldsBackAsync(List<(long RecipeId, DateTime At)> rebuilds, UndoState state, RecipeReprocessUndoResult result, bool apply, DateTime now)
+        {
+            if (rebuilds.Count == 0) return;
+            var recipeIds = rebuilds.Select(r => r.RecipeId).Distinct().ToList();
+            state.HoldsJudged.UnionWith(recipeIds);
+            var holds = await _db.LineGuardHolds.Where(h => recipeIds.Contains(h.RecipeId)).ToListAsync();
+            var times = rebuilds.ToLookup(r => r.RecipeId, r => r.At);
+            var resolving = holds.Where(h => h.ResolvedAt == null && h.Origin == LineGuardHoldOrigin.Rebuild).ToList();
+            var reopening = holds.Where(h => h.ResolvedAt is { } resolvedAt && times[h.RecipeId].Any(at => resolvedAt <= at + WroteWithin && resolvedAt >= at - RebuildWrites)
+                    && ((h.Origin == LineGuardHoldOrigin.StartupFill && h.Resolution == LineGuardHolds.Rebuilt)
+                        || (h.Origin == LineGuardHoldOrigin.Rebuild && h.Resolution == LineGuardHolds.Released && h.CreatedDate < resolvedAt)))
+                .ToList();
+            HoldsBack(holds, resolving, reopening, result, apply, now);
+        }
+
+        /// <summary>
+        /// After a whole undo by time of rebuilds, not narrowed to a batch: the rebuild holds opened since on recipes the
+        /// rebuild left unchanged (it writes no journal for them, so no batch finds them) are resolved undone, and an earlier
+        /// rebuild hold such a rebuild released since is opened again (staging checkpoint 10, V10: three rebuild holds stayed
+        /// open on unchanged recipes). A recipe with a rebuild entry since that the undo skipped is no unchanged recipe: its
+        /// rebuild stands, and so do its holds.
+        /// </summary>
+        private async Task UnchangedHoldsBackAsync(DateTime since, UndoState state, RecipeReprocessUndoResult result, bool apply, DateTime now)
+        {
+            var touched = await _db.LineGuardHolds
+                .Where(h => h.Origin == LineGuardHoldOrigin.Rebuild && ((h.ResolvedAt == null && h.CreatedDate >= since)
+                    || (h.ResolvedAt >= since && h.Resolution == LineGuardHolds.Released && h.CreatedDate < since)))
+                .Select(h => h.RecipeId)
+                .Distinct()
+                .ToListAsync();
+            var left = new HashSet<long>(state.HoldsJudged);
+            foreach (var part in touched.Except(left).ToList().Chunk(IdsPerRead))
+            {
+                var standing = await _db.RecipeReprocessJournals.AsNoTracking()
+                    .Where(j => part.Contains(j.RecipeId) && j.CreatedDate >= since && j.UndoneAt == null
+                        && (j.Kind == RecipeReprocessKind.Rebuild || j.Kind == RecipeReprocessKind.RuleReject || j.Kind == RecipeReprocessKind.Referral))
+                    .Select(j => new { j.Id, j.RecipeId })
+                    .ToListAsync();
+                left.UnionWith(standing.Where(j => !state.RestoredHere.Contains(j.Id)).Select(j => j.RecipeId));
+            }
+            var recipeIds = touched.Except(left).ToList();
+            if (recipeIds.Count == 0) return;
+            var holds = new List<LineGuardHoldEntity>();
+            foreach (var part in recipeIds.Chunk(IdsPerRead))
+                holds.AddRange(await _db.LineGuardHolds.Where(h => part.Contains(h.RecipeId) && h.Origin == LineGuardHoldOrigin.Rebuild).ToListAsync());
+            var resolving = holds.Where(h => h.ResolvedAt == null && h.CreatedDate >= since).ToList();
+            var reopening = holds.Where(h => h.ResolvedAt >= since && h.Resolution == LineGuardHolds.Released && h.CreatedDate < since).ToList();
+            HoldsBack(holds, resolving, reopening, result, apply, now);
+            if (apply) await _db.SaveChangesAsync();
+            _db.ChangeTracker.Clear();
+        }
+
+        private static void HoldsBack(
+            List<LineGuardHoldEntity> holds, List<LineGuardHoldEntity> resolving, List<LineGuardHoldEntity> reopening, RecipeReprocessUndoResult result, bool apply, DateTime now)
+        {
+            var standing = holds.Where(h => h.ResolvedAt == null && !resolving.Contains(h)).Select(h => (h.Origin, h.RecipeId, h.IngredientId, h.SortOrder)).ToHashSet();
+            var reopened = reopening.OrderByDescending(h => h.ResolvedAt).ThenByDescending(h => h.Id)
+                .Where(h => standing.Add((h.Origin, h.RecipeId, h.IngredientId, h.SortOrder)))
+                .ToList();
+            result.HoldsUndone += resolving.Count;
+            result.HoldsReopened += reopened.Count;
+            if (!apply) return;
+            foreach (var row in resolving)
+            {
+                row.ResolvedAt = now;
+                row.Resolution = LineGuardHolds.Undone;
+                row.LastModifiedDate = now;
+                row.LastModifiedByPersonId = SystemConstants.SystemPersonId;
+            }
+            foreach (var row in reopened)
+            {
+                row.ResolvedAt = null;
+                row.Resolution = null;
+                row.LastModifiedDate = now;
+                row.LastModifiedByPersonId = SystemConstants.SystemPersonId;
+            }
         }
 
         private IQueryable<RecipeReprocessJournalEntity> EntriesQuery(UndoFilter filter, long? below)
@@ -1399,7 +1494,7 @@ namespace Nom.Orch.Services
             var namesBack = new List<(AuditLogEntryEntity Created, AuditLogEntryEntity Freed)>();
             var linkIds = new List<long>();
             var follows = new List<RecipeReprocessJournalEntity>();
-            var rebuildsUndone = new HashSet<long>();
+            var rebuildTimes = new List<(long RecipeId, DateTime At)>();
 
             async Task SaveFollowsAsync()
             {
@@ -1531,6 +1626,7 @@ namespace Nom.Orch.Services
                         namesBack.Add((created, freed));
                     }
                 }
+                if (entry.Kind == RecipeReprocessKind.Rebuild) rebuildTimes.Add((recipe.Id, entry.CreatedDate));
                 if (!apply) continue;
 
                 var at = DateTime.UtcNow;
@@ -1551,7 +1647,6 @@ namespace Nom.Orch.Services
                     recipe.LastModifiedByPersonId = SystemConstants.SystemPersonId;
                 }
                 entry.UndoneAt = at;
-                if (entry.Kind == RecipeReprocessKind.Rebuild) rebuildsUndone.Add(recipe.Id);
                 foreach (var created in removable)
                 {
                     foodsGone.Add(created);
@@ -1586,6 +1681,7 @@ namespace Nom.Orch.Services
 
             if (!apply)
             {
+                await HoldsBackAsync(rebuildTimes, state, result, apply: false, DateTime.UtcNow);
                 _db.ChangeTracker.Clear();
                 return;
             }
@@ -1602,7 +1698,7 @@ namespace Nom.Orch.Services
                     link.ChangeType = ReprocessUndoneChangeType;
                 }
             }
-            await LineGuardHolds.ResolveAsync(_db, LineGuardHoldOrigin.Rebuild, rebuildsUndone, LineGuardHolds.Undone, DateTime.UtcNow);
+            await HoldsBackAsync(rebuildTimes, state, result, apply: true, DateTime.UtcNow);
             await _db.SaveChangesAsync();
             await RestoreFreedNamesAsync(namesBack, by);
             _db.ChangeTracker.Clear();

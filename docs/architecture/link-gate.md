@@ -68,6 +68,7 @@ The code is what golden files and reports name.
 | `group` | the wording's head noun is a group word (wine, cheese, flour, oil, juice, sauce, stock and 37 more) and the target's USDA category is not one it allows ("glasses of sherry" for red wine vinegar). Since `link-gate/13` a group word after "in" is a packing medium, not the head ("sardines in oil", "sun-dried tomatoes in oil", "butter rolled in flour"), and the group word that ends the food's own catalog name is no conflict ("clam juice" on Clam Juice) | wordings check 5; staging checkpoint 4, P13 |
 | `units` | with lines: the food weighs under 90 % of them, or more than 5 % are liquid measures (gill, pint, gallon, glass, ml) on a dry food | wordings check 6 |
 | `grams` | with lines and a bound: more than 2 % of the lines weigh more than the 99th percentile of their category | wordings check 6 |
+| `period-sense` | a lone answer for a book's wording of one food word whose lines in the corpus sit on unrelated foods (`link-gate/16`, below) | staging checkpoint 10, V5 |
 
 A target that is the default food of the wording is spared the variety rules (`state`, `lead-noun`,
 `percent`, `generic`): the staple entry of the wording, or, when the wording is only its food words
@@ -131,6 +132,42 @@ Oysters, and `Whites of 3 eggs beaten dry` on Egg, white, dried.
   10 false accepts; two judged-right pairs, `large, ripe peaches` and `large, ripe pineapple`, are now held by the
   one-generic-word rule, as `ripe peaches` already was), `scores/wording-tiers.json`, `scores/link-recheck-classes.json`
   (proven classes unchanged).
+
+### `link-gate/16` (staging checkpoint 10, V5)
+
+Four of 45 fresh accepts were wrong, each a period wording read in its modern sense: `pine` (Beeton's dish of mixed fruit,
+"the pine, crown uppermost": a pineapple) on Pine Nuts, `gum` (violet and cardamom comfits: gum arabic) on guar gum, `fat
+beef` (cubed for a bouillon: fatty beef) on Beef Fat, `yellow beans` (a cooked vegetable salad: wax beans) on the dry
+yellow beans.
+
+- **`period-sense`: a book's one food word is not accepted on the word alone when the corpus's lines of the word sit on
+  unrelated foods.** It reads a pair a lone model pick or a name match answered (two readers that agreed read the line in
+  its recipe, and a drink's sense identity is evidence of its own; a staple or head default is the word's data-given
+  sense), whose source ingredient has most of its lines in recipes of a book (no source site, an empty one counted as
+  none, or a source link into a book archive of `ContainerEras.BookArchives`, as a hand import of a Library of Congress
+  book carries with the archive named as its site; `GatePair.OldBook`), and
+  whose wording has one food word: its identity words without colours and the words of fat or leanness
+  (`LinkGate.PeriodWord`: "pine", "gum", "fat beef" is beef, "yellow beans" is bean). The corpus's lines of that word are
+  every live line whose text carries it as a word (plurals in s, es and ies; "pine-apple" carries "pine"), counted by the
+  food they sit on (`GatePair.Senses`, `GateWordSense`, read by `LinkAutoApplyService` in one query per pass and kept as
+  long as the gate's catalog). A line sits on an unrelated food when the food's name, without the word and the words that
+  name no food (forms, states, notes, filler), still names something and none of it is a word of the target, and the
+  food is uncurated or curated in another USDA category than the target's: "pine-apple" for Pine Nuts, "gum arabic" and
+  "gum-dragon" for guar gum, Beef Broth and Beef Stock for Beef Fat, Green Beans and String Beans for dry yellow beans; not
+  Clarified Butter or butter-milk enough for Butter, not piñon nuts for pine nuts. The word has another sense when at least
+  3 of its lines, and a quarter of them, sit on unrelated foods; the detail names the word and the unrelated food with the
+  most lines (`pine: pine-apple`).
+- The wording tiers, the readers and the re-check do not pass `OldBook` or `Senses`, so the rule is the link lane's and the
+  hold report's (`GET /api/FoodCatalog/proposals/link-holds`); a lane that should read it passes them the same way.
+- Measured on the staging copy of checkpoint 10 (read-only, by a prototype of the rule over the 1,571 accepts the harness
+  listed): the four wrong accepts are held; of the book accepts with one food word (about 260), about half are held,
+  mostly words a book uses for more than one food (cloves of garlic and the spice, a pepper that is the spice or the
+  pod, beans in the pod and dry, corn as the grain and the vegetable), two of them among the ten such accepts the
+  operator judged right (`thin orange rind`, `one ounce cloves`): holding is cheap and a wrong accept is not.
+- Golden rows `ck24s-lg-pine`, `-gum`, `-fat-beef`, `-yellow-beans` (`link-gate.tsv`, rule-given): the new last column
+  `senses` gives `book` or `web` and then `food|category|lines` for each food the corpus's lines of the word sit on
+  (`-` for an uncurated food). Records re-scored (`scores/link-gate.json`, `scores/wording-tiers.json`,
+  `scores/link-recheck-classes.json`): figures unchanged, since no judged pair carries senses.
 
 ## Signature
 

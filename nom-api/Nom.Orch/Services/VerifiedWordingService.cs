@@ -152,6 +152,7 @@ namespace Nom.Orch.Services
                     .Select(w => w.Wording)
                     .ToListAsync())
                 .ToHashSet(StringComparer.Ordinal);
+            var unloaded = await UnloadedAsync(rowWordings, batch);
             var curatedNames = (await _db.Ingredients.AsNoTracking()
                     .Where(i => !i.IsDeleted && i.CurationStatusId == (long)CurationStatusEnum.Curated)
                     .Select(i => new { i.Id, i.Name })
@@ -159,6 +160,10 @@ namespace Nom.Orch.Services
                 .ToLookup(i => i.Name.Trim().ToLowerInvariant(), i => i.Id);
 
             var candidates = new List<Accepted>();
+            bool Took(string wording, string verdict, long? foodId, int? categoryId, string? categoryHead) =>
+                unloaded.TryGetValue(wording, out var took) && took.Verdict == verdict && took.IngredientId == foodId
+                && took.FdcCategoryId == categoryId && string.Equals(took.CategoryHead, categoryHead, StringComparison.OrdinalIgnoreCase);
+
             void Refuse(VerifiedWordingRow row, string reason)
             {
                 result.Rejected++;
@@ -182,6 +187,7 @@ namespace Nom.Orch.Services
                 }
 
                 Target? food = null;
+                string? letThrough = null;
                 if (verdict == IngredientWordingVerdict.Food)
                 {
                     food = Resolve(row, targets);
@@ -191,6 +197,9 @@ namespace Nom.Orch.Services
                         : !food.HasNutrition ? TargetNoNutrition
                         : food.Status != (long)CurationStatusEnum.Curated && !IsPromotable(food) ? TargetNotCurated
                         : null;
+                    if (refusal == TargetPrepared && food!.HasNutrition && (food.Status == (long)CurationStatusEnum.Curated || IsPromotable(food))
+                        && Took(wording, verdict, food.Id, null, null))
+                        (letThrough, refusal) = (refusal, null);
                     if (refusal != null)
                     {
                         Refuse(row, refusal);
@@ -208,6 +217,8 @@ namespace Nom.Orch.Services
                         : PreparedFoods.CategoryIds.Contains(id) ? CategoryPrepared
                         : !groups.Any(g => WordingCategory.Holds(id, categoryHead, g.CategoryId, g.Description, g.Name)) ? CategoryMissing
                         : null;
+                    if (refusal == CategoryPrepared && Took(wording, verdict, null, categoryId, categoryHead))
+                        (letThrough, refusal) = (refusal, null);
                     if (refusal != null)
                     {
                         Refuse(row, refusal);
@@ -217,8 +228,13 @@ namespace Nom.Orch.Services
 
                 if (curatedNames[wording].Any(id => id != food?.Id))
                 {
-                    Refuse(row, NamesCuratedFood);
-                    continue;
+                    if (Took(wording, verdict, food?.Id, categoryId, categoryHead))
+                        letThrough ??= NamesCuratedFood;
+                    else
+                    {
+                        Refuse(row, NamesCuratedFood);
+                        continue;
+                    }
                 }
 
                 var evidence = string.IsNullOrWhiteSpace(row.EvidenceKey) ? null : row.EvidenceKey.Trim();
@@ -232,6 +248,8 @@ namespace Nom.Orch.Services
                     continue;
                 }
 
+                if (letThrough != null)
+                    result.RestoredAsUnloaded.Add(new VerifiedWordingProblem { Row = row.Row, Wording = wording, Reason = letThrough });
                 candidates.Add(new Accepted(row, wording, verdict, food, retracted, categoryId, categoryHead));
             }
 
@@ -663,6 +681,34 @@ namespace Nom.Orch.Services
                 .GroupBy(a => a.IngredientId)
                 .ToDictionary(g => g.Key, g => g.First().AliasName);
             return foods.Select(f => new GroupFood(f.FdcCategoryId, descriptions.GetValueOrDefault(f.Id), f.Name)).ToList();
+        }
+
+        /// <summary>
+        /// The rows of the batch an unload of it took out, by wording: a row of the batch that is deleted and whose last journal
+        /// entry on its verdict and food is an unload's (old value its own verdict and food, no new value). A reload restores
+        /// exactly these, so a check a new row would now fail (a food since made a prepared food) does not refuse the row the
+        /// unload took (staging checkpoint 10, V12: the w01 reload refused "franco-american spaghetti" as a prepared food).
+        /// </summary>
+        private async Task<Dictionary<string, IngredientWordingEntity>> UnloadedAsync(List<string> wordings, string batch)
+        {
+            var rows = await _db.IngredientWordings.IgnoreQueryFilters().AsNoTracking()
+                .Where(w => w.IsDeleted && w.Batch == batch && wordings.Contains(w.Wording))
+                .ToListAsync();
+            if (rows.Count == 0) return new Dictionary<string, IngredientWordingEntity>(StringComparer.Ordinal);
+            var ids = rows.Select(r => r.Id).ToList();
+            var last = (await _db.AuditLogEntries.AsNoTracking()
+                    .Where(a => a.EntityType == WordingEntityType && ids.Contains(a.EntityId)
+                        && (a.ChangeType == VerifyChangeType || a.ChangeType == LineRelinkService.WordingRetractChangeType))
+                    .Select(a => new { a.Id, a.EntityId, a.ChangeType, a.PropertyName, a.OldValue, a.NewValue })
+                    .ToListAsync())
+                .Where(a => a.PropertyName == nameof(IngredientWordingEntity.IngredientId) || a.ChangeType != VerifyChangeType)
+                .GroupBy(a => a.EntityId)
+                .ToDictionary(g => g.Key, g => g.OrderByDescending(a => a.Id).First());
+            return rows
+                .Where(r => last.TryGetValue(r.Id, out var entry) && entry.ChangeType == VerifyChangeType && entry.NewValue == null
+                    && entry.OldValue == Value(r.Verdict, r.IngredientId))
+                .GroupBy(r => r.Wording, StringComparer.Ordinal)
+                .ToDictionary(g => g.Key, g => g.First(), StringComparer.Ordinal);
         }
 
         /// <summary>

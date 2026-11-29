@@ -458,6 +458,52 @@ describe('ScrapingSources', () => {
     flush(review(), taken);
   });
 
+  it('offers the retire for a permission-needed source with no permission, shows the figures per class, and retires both classes at once', () => {
+    const taken: SourceTaken[] = [
+      { sourceId: 9, domain: 'www.blog.example', rightsClass: 'forbidden', rightsQuote: 'No robots.', recipes: 0, recipesShown: 0, recipesWithheld: false, removable: true, retired: 1159, purged: 0 },
+      { sourceId: 10, domain: 'www.ask.example', rightsClass: 'permission-needed', rightsQuote: null, recipes: 875, recipesShown: 875, recipesWithheld: false, removable: true, retired: 0, purged: 0 },
+      { sourceId: 11, domain: 'www.mixed.example', rightsClass: 'permission-needed', rightsQuote: null, recipes: 3, recipesShown: 3, recipesWithheld: false, removable: false, retired: 0, purged: 0 },
+    ];
+    const removal: RecipeRemovalStatus = {
+      retired: 1159, purged: 0, bySource: [], runs: [],
+      byClass: [
+        { rightsClass: 'forbidden', sources: 1, taken: 0, retired: 1159, purged: 0 },
+        { rightsClass: 'permission-needed', sources: 1, taken: 875, retired: 0, purged: 0 },
+      ],
+    };
+    TestBed.configureTestingModule({
+      imports: [ScrapingSources],
+      providers: [provideHttpClient(), provideHttpClientTesting(), provideNoopAnimations(), provideRouter([])],
+    });
+    http = TestBed.inject(HttpTestingController);
+    const fixture = TestBed.createComponent(ScrapingSources);
+    fixture.detectChanges();
+    flush(review(), taken, removal);
+    fixture.detectChanges();
+    const el = fixture.nativeElement as HTMLElement;
+
+    const items = el.querySelectorAll('[data-testid="scraping-sources-taken-item"]');
+    expect(items[1].querySelector('[data-testid="scraping-sources-taken-retire-btn"]')).not.toBeNull();
+    expect(items[2].querySelector('[data-testid="scraping-sources-taken-retire-btn"]')).toBeNull();
+    const classes = el.querySelectorAll('[data-testid="scraping-sources-removal-class-item"]');
+    expect(classes.length).toBe(2);
+    expect(classes[1].textContent).toContain('permission-needed');
+    expect(classes[1].textContent).toContain('875 taken · 0 retired · 0 purged');
+    expect(byId(el, 'scraping-sources-removal-retire-btn')?.textContent).toContain('forbidden and permission-needed');
+
+    (byId(el, 'scraping-sources-removal-retire-dry-btn') as HTMLButtonElement).click();
+    const dry = http.expectOne((r) => r.url.endsWith('/ScrapingSource/rights/removal/retire'));
+    expect(dry.request.params.has('sourceId')).toBe(false);
+    expect(dry.request.params.get('apply')).toBe('false');
+    dry.flush({
+      stage: 'retire', applied: false, stamp: '2026-11-29T12:00:00Z', sourceId: null, runId: null, resumed: false, refused: null, recipes: 875, skipped: 0, alreadyDone: 1159,
+      skippedByReason: {}, recipeIds: [], targets: [], warning: null,
+      sources: [{ sourceId: 10, domain: 'www.ask.example', rightsClass: 'permission-needed', rightsQuote: null, recipes: 875, alreadyDeleted: 0, approved: 200, approvedByPerson: 0, approvedUnrecorded: 200, editedByPerson: 0, inMealPlans: 0, favourited: 0, inCookbooks: 0, inShoppingLists: 0 }],
+    });
+    fixture.detectChanges();
+    expect(byId(el, 'scraping-sources-removal-source-item')?.textContent).toContain('www.ask.example');
+  });
+
   it('resumes a cut-off retire run with its own scope', () => {
     TestBed.configureTestingModule({
       imports: [ScrapingSources],

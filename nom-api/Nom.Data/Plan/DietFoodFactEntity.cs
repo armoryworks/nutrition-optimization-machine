@@ -60,6 +60,21 @@ namespace Nom.Data.Plan
 
         /// <summary>People judged the recipe to hold a food the set restricts (<see cref="RecipeDietJudgedHoldEntity"/>) while the rules do not flag it: flagged as containing, for every set of the type.</summary>
         Judged = 15,
+
+        /// <summary>The rules find the recipe clear, but a line of it is read by its words, not by a curated catalog food whose contents are known (an uncurated or wording food, or a line on an unproven link): an allergy type, while the platform setting diet-allergy-tier is on.</summary>
+        AllergyWords = 16,
+
+        /// <summary>The rules find the recipe clear, but it is not complete: a line refers to another recipe, its title or method names a food no line carries that the set does not know as clear, or people judged it to hide a food (an allergy type, while diet-allergy-tier is on).</summary>
+        AllergyIncomplete = 17,
+
+        /// <summary>The rules find the recipe clear and complete, but the second reader reads no answer for this allergy type, so both stored readings can never call it clearly free (an allergy type, while diet-allergy-tier is on).</summary>
+        AllergyNotSecondRead = 18,
+
+        /// <summary>The rules, the completeness check and both second readings find the recipe clear, but the third reader has no current reading of it for this allergy type (while diet-allergy-tier is on).</summary>
+        ThirdUnread = 19,
+
+        /// <summary>The rules, the completeness check and both second readings find the recipe clear, but the third reader's current reading does not call it clearly free of this allergy type (while diet-allergy-tier is on).</summary>
+        ThirdReader = 20,
     }
 
     /// <summary>

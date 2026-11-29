@@ -11,7 +11,7 @@ namespace Nom.Orch.Models.MealPlan
         public string? RecipeName { get; set; }
         public string? RecipeImage { get; set; }
 
-        /// <summary>The recipe was removed (taken from a forbidden source): the entry keeps its title and source link, never its wording.</summary>
+        /// <summary>The recipe was removed (taken from a forbidden or permission-needed source): the entry keeps its title and source link, never its wording.</summary>
         public bool RecipeRemoved { get; set; }
 
         public string? RecipeSourceUrl { get; set; }

@@ -100,10 +100,20 @@ namespace Nom.Orch.Models.Curation
         /// <summary>The run marks (batch and end) at or after the given time the undo takes out with the lines, so a later resume does not go on with a run taken back.</summary>
         public int RunMarksRemoved { get; set; }
 
-        /// <summary>Skipped entries by their reason: a purged recipe, or a journal value another step rewrote (staging checkpoint 9, U18).</summary>
+        /// <summary>Skipped entries by their reason: a purged recipe, a journal value another step rewrote (staging checkpoint 9, U18), a line no longer there, or a line written again since; every skip but a rebuilt recipe's has one (staging checkpoint 10, V16).</summary>
         public Dictionary<string, int> SkippedByReason { get; set; } = new();
 
         /// <summary>The purged recipes whose entries were skipped, at most 500.</summary>
         public List<long> PurgedRecipeIds { get; set; } = new();
+
+        /// <summary>
+        /// Of <see cref="Restored"/>, the lines of recipes a retire took and no purge has deleted yet: their lines are still
+        /// there, deleted with their recipe, and get back the retention they had before the run, so a retire undo brings the
+        /// recipe back without the values of a run taken back (staging checkpoint 10, V16).
+        /// </summary>
+        public int RestoredOnRetired { get; set; }
+
+        /// <summary>The retired recipes whose lines were restored, at most 500.</summary>
+        public List<long> RetiredRecipeIds { get; set; } = new();
     }
 }

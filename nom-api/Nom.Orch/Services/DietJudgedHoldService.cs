@@ -20,11 +20,14 @@ namespace Nom.Orch.Services
     /// Loads, lists and undoes the judged holds of the stored diet gate (plan item ck23, U5). A load adds a row per recipe
     /// and restriction type not yet held and leaves one already held as it is, so loading the same file twice changes
     /// nothing; the table's triggers hold each written recipe through the gate's write log until the next cycle flags it.
-    /// A food judged for one type is held for every type that keeps out what the judged type keeps out (<see cref="Implied"/>):
-    /// a wheat food holds gluten, so a Wheat Allergy hold also holds the gluten types, and a gluten hold holds every gluten
-    /// type; nothing implies Wheat Allergy, since gluten also comes from barley and rye. Every added row is one
-    /// DietJudgedHoldLoad entry in audit.AuditLogEntry under the load's stamp, written in the same save as the rows, and the
-    /// undo by that stamp deletes the rows it added that are unchanged since.
+    /// The file names the judged type by its name; the hold is added for every restriction type of that name and for every
+    /// type whose criteria cover one of them (<see cref="DietTypeCoverage"/>, staging checkpoint 10, V2: Egg Allergy,
+    /// Fish Allergy, Shellfish Allergy and Gluten-Free are each two types with stored sets), so what a type restricts decides
+    /// where a hold lands, never its name: a wheat food holds the gluten types, whose criteria hold every wheat pattern, and
+    /// a gluten hold every gluten type; nothing holds Wheat Allergy for a gluten food, since gluten also comes from barley and
+    /// rye. Every added row is one DietJudgedHoldLoad entry in audit.AuditLogEntry under the load's stamp, written in the same
+    /// save as the rows, and the undo by that stamp deletes the rows it added that are unchanged since; an entry an earlier
+    /// undo already took back is counted as already undone, apart from those skipped.
     /// </summary>
     public class DietJudgedHoldService : IDietJudgedHoldService
     {
@@ -32,17 +35,6 @@ namespace Nom.Orch.Services
         public const string LoadChange = "DietJudgedHoldLoad";
         public const string UndoChange = "DietJudgedHoldUndo";
         public const int MaxFood = 60;
-
-        private static readonly string[] GlutenTypes = { "Celiac Disease", "Gluten Sensitivity", "Gluten-Free" };
-
-        /// <summary>The restriction types a judged food of a type is held for as well, by name.</summary>
-        public static readonly IReadOnlyDictionary<string, string[]> Implied = new Dictionary<string, string[]>(StringComparer.OrdinalIgnoreCase)
-        {
-            ["Wheat Allergy"] = GlutenTypes,
-            ["Celiac Disease"] = GlutenTypes,
-            ["Gluten Sensitivity"] = GlutenTypes,
-            ["Gluten-Free"] = GlutenTypes,
-        };
 
         private readonly ApplicationDbContext _db;
         private readonly ILogger<DietJudgedHoldService> _logger;
@@ -64,6 +56,20 @@ namespace Nom.Orch.Services
             return await _db.Set<ReferenceEntity>().AsNoTracking().Where(r => ids.Contains(r.Id)).ToDictionaryAsync(r => r.Id, r => r.Name, cancellationToken);
         }
 
+        /// <summary>The restriction types a hold judged for each type name is added for: every type of that name and every type whose criteria cover one of them (<see cref="DietTypeCoverage.Covering"/>), by id.</summary>
+        internal static async Task<Dictionary<string, IReadOnlyList<long>>> HeldForAsync(ApplicationDbContext db, IReadOnlyDictionary<long, string> types, IEnumerable<string> names, CancellationToken cancellationToken)
+        {
+            var criteria = (await DietCriteriaMatcher.CriteriaAsync(db, types.Keys.ToList())).GroupBy(c => c.RestrictionTypeId).ToDictionary(g => g.Key, g => g.ToList());
+            var result = new Dictionary<string, IReadOnlyList<long>>(StringComparer.OrdinalIgnoreCase);
+            foreach (var name in names.Distinct(StringComparer.OrdinalIgnoreCase))
+            {
+                var named = types.Where(t => string.Equals(t.Value, name, StringComparison.OrdinalIgnoreCase)).Select(t => t.Key).ToList();
+                if (named.Count == 0) continue;
+                result[name] = named.Union(DietTypeCoverage.Covering(criteria, named)).OrderBy(id => id).ToList();
+            }
+            return result;
+        }
+
         public async Task<DietJudgedHoldListModel> ListAsync(CancellationToken cancellationToken = default)
         {
             var types = await TypesAsync(cancellationToken);
@@ -71,7 +77,7 @@ namespace Nom.Orch.Services
             var list = new DietJudgedHoldListModel { Holds = rows.Count };
             foreach (var row in rows)
             {
-                var type = types.GetValueOrDefault(row.RestrictionTypeId) ?? "#" + row.RestrictionTypeId.ToString(CultureInfo.InvariantCulture);
+                var type = types.ContainsKey(row.RestrictionTypeId) ? Label(types, row.RestrictionTypeId) : "#" + row.RestrictionTypeId.ToString(CultureInfo.InvariantCulture);
                 list.ByType[type] = list.ByType.GetValueOrDefault(type) + 1;
                 list.Items.Add(new DietJudgedHoldModel
                 {
@@ -87,13 +93,15 @@ namespace Nom.Orch.Services
             var stamp = Stamp(DateTime.UtcNow);
             var report = new DietJudgedHoldLoadReport { Applied = apply, Stamp = stamp, Received = rows.Count };
             var types = await TypesAsync(cancellationToken);
-            var byName = types.GroupBy(t => t.Value, StringComparer.OrdinalIgnoreCase).ToDictionary(g => g.Key, g => g.Min(t => t.Key), StringComparer.OrdinalIgnoreCase);
+            var heldFor = await HeldForAsync(_db, types, rows.Select(r => (r.Type ?? string.Empty).Trim()), cancellationToken);
+            foreach (var (name, ids) in heldFor) report.HeldFor[name] = ids.Select(t => Label(types, t)).ToList();
             var recipeIds = rows.Select(r => r.RecipeId).Distinct().ToList();
             var live = new HashSet<long>();
             foreach (var batch in recipeIds.Chunk(5000))
                 live.UnionWith(await _db.Recipes.IgnoreQueryFilters().AsNoTracking().Where(r => !r.IsDeleted && batch.Contains(r.Id)).Select(r => r.Id).ToListAsync(cancellationToken));
             var held = (await _db.RecipeDietJudgedHolds.AsNoTracking().Select(h => new { h.RecipeId, h.RestrictionTypeId }).ToListAsync(cancellationToken))
                 .Select(h => (h.RecipeId, h.RestrictionTypeId)).ToHashSet();
+            var given = new HashSet<(long, string)>();
             var seen = new HashSet<(long, long)>();
             var added = new List<RecipeDietJudgedHoldEntity>();
             var accepted = new List<(DietJudgedHoldInput Input, string Type, string Food, string JudgedBy, string Evidence)>();
@@ -105,7 +113,7 @@ namespace Nom.Orch.Services
                 var food = (input.Food ?? string.Empty).Trim();
                 var judgedBy = (input.JudgedBy ?? string.Empty).Trim();
                 var evidence = (input.Evidence ?? string.Empty).Trim();
-                if (!byName.TryGetValue(typeName, out var typeId))
+                if (!heldFor.ContainsKey(typeName))
                 {
                     report.Refused.Add($"{id} {typeName}: no restriction type of this name");
                     continue;
@@ -125,29 +133,35 @@ namespace Nom.Orch.Services
                     report.Refused.Add($"{id} {typeName}: who judged it, when, and the evidence file are all needed");
                     continue;
                 }
-                if (!seen.Add((input.RecipeId, typeId)))
+                if (!given.Add((input.RecipeId, typeName.ToLowerInvariant())))
                 {
                     report.Refused.Add($"{id} {typeName}: given twice");
                     continue;
                 }
-                accepted.Add((input, types[typeId], food, judgedBy, evidence));
-                if (held.Contains((input.RecipeId, typeId)))
-                {
-                    report.Unchanged++;
-                    continue;
-                }
-                report.Added++;
-                Add(input, typeId, food, judgedBy, evidence, $"({judgedBy}, {evidence})");
+                accepted.Add((input, typeName, food, judgedBy, evidence));
             }
 
             foreach (var (input, typeName, food, judgedBy, evidence) in accepted)
-                foreach (var impliedName in Implied.GetValueOrDefault(typeName) ?? Array.Empty<string>())
+                foreach (var typeId in heldFor[typeName].Where(t => string.Equals(types[t], typeName, StringComparison.OrdinalIgnoreCase)))
                 {
-                    if (!byName.TryGetValue(impliedName, out var impliedId) || !seen.Add((input.RecipeId, impliedId)) || held.Contains((input.RecipeId, impliedId))) continue;
+                    if (!seen.Add((input.RecipeId, typeId))) continue;
+                    if (held.Contains((input.RecipeId, typeId)))
+                    {
+                        report.Unchanged++;
+                        continue;
+                    }
+                    report.Added++;
+                    Add(input, typeId, food, judgedBy, evidence, $"({judgedBy}, {evidence})");
+                }
+
+            foreach (var (input, typeName, food, judgedBy, evidence) in accepted)
+                foreach (var typeId in heldFor[typeName])
+                {
+                    if (!seen.Add((input.RecipeId, typeId)) || held.Contains((input.RecipeId, typeId))) continue;
                     report.Added++;
                     report.Implied++;
                     var because = $"; implied by {typeName}";
-                    Add(input, impliedId, food, judgedBy, evidence.Length + because.Length <= 255 ? evidence + because : evidence, $"(implied by {typeName}; {judgedBy}, {evidence})");
+                    Add(input, typeId, food, judgedBy, evidence.Length + because.Length <= 255 ? evidence + because : evidence, $"(implied by {typeName}; {judgedBy}, {evidence})");
                 }
 
             if (!apply || added.Count == 0) return report;
@@ -159,7 +173,7 @@ namespace Nom.Orch.Services
 
             void Add(DietJudgedHoldInput input, long typeId, string food, string judgedBy, string evidence, string note)
             {
-                var name = types[typeId];
+                var name = Label(types, typeId);
                 report.ByType[name] = report.ByType.GetValueOrDefault(name) + 1;
                 report.Lines.Add(string.Create(CultureInfo.InvariantCulture, $"hold {input.RecipeId} for {name}: {food} {note}"));
                 added.Add(new RecipeDietJudgedHoldEntity
@@ -180,12 +194,23 @@ namespace Nom.Orch.Services
                 .ToListAsync(cancellationToken);
             var recipeIds = entries.Select(e => e.EntityId).Distinct().ToList();
             var rows = (await _db.RecipeDietJudgedHolds.Where(h => recipeIds.Contains(h.RecipeId)).ToListAsync(cancellationToken)).ToDictionary(h => (h.RecipeId, h.RestrictionTypeId));
+            var undone = (await _db.AuditLogEntries.AsNoTracking()
+                    .Where(a => a.EntityType == EntityType && a.ChangeType == UndoChange && a.Timestamp >= stamp && recipeIds.Contains(a.EntityId))
+                    .Select(a => new { a.PropertyName, a.OldValue })
+                    .ToListAsync(cancellationToken))
+                .Select(a => (a.PropertyName, a.OldValue)).ToHashSet();
             var now = DateTime.UtcNow;
             foreach (var entry in entries)
             {
                 var expected = LaneJournal.Read<HoldValue>(entry.NewValue);
                 var row = expected == null ? null : rows.GetValueOrDefault((expected.RecipeId, expected.RestrictionTypeId));
-                if (row == null || expected == null || ValueOf(row) != expected)
+                if (undone.Contains((entry.PropertyName, entry.NewValue)))
+                {
+                    report.AlreadyUndone++;
+                    report.Lines.Add($"already undone {entry.PropertyName}");
+                    continue;
+                }
+                if (row == null || expected == null || ValueOf(row) != expected || row.LoadedAt != stamp)
                 {
                     report.Skipped++;
                     report.Lines.Add($"skipped {entry.PropertyName}: removed or changed since");
@@ -212,6 +237,13 @@ namespace Nom.Orch.Services
             Timestamp = at,
             ChangedByPersonId = personId,
         };
+
+        /// <summary>A type's name, with its id where another restriction type with criteria has the same name ("Egg Allergy #60701").</summary>
+        private static string Label(IReadOnlyDictionary<long, string> types, long typeId)
+        {
+            var name = types[typeId];
+            return types.Count(t => string.Equals(t.Value, name, StringComparison.OrdinalIgnoreCase)) > 1 ? string.Create(CultureInfo.InvariantCulture, $"{name} #{typeId}") : name;
+        }
 
         private static DateTime Stamp(DateTime at) => new(at.Ticks - at.Ticks % TimeSpan.TicksPerMillisecond, DateTimeKind.Utc);
     }

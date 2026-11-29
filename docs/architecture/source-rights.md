@@ -375,18 +375,33 @@ many were retired and purged (`retired`, `purged`), and whether the source's rec
 (`removable`). A site recorded under both its bare and its `www.` host is listed once, so its recipes are not
 counted twice in the list or in the Pipeline total.
 
-### Removal of recipes taken from forbidden sources (owner's decision of 2026-11-24)
+### Removal of recipes taken from forbidden and permission-needed sources (owner's decisions of 2026-11-24 and 2026-11-29)
 
-The owner decided that recipes already taken from forbidden sources are removed. `RecipeRemovalService` does it
-in two stages, each an admin action with a dry run that equals its apply, per source (`sourceId`) or for every
-forbidden source at once. No model takes part.
+The owner decided that recipes already taken from forbidden sources are removed (2026-11-24), and then that recipes
+already taken from permission-needed sources are removed like them ("go ahead and remove them", 2026-11-29).
+`RecipeRemovalService` does it in two stages, each an admin action with a dry run that equals its apply, per source
+(`sourceId`) or for every forbidden and permission-needed source at once. No model takes part.
 
 **Which recipes.** A host qualifies only when every web row of it (the bare and the `www.` row) has the effective
-class **forbidden** (`SourceRightsService.EffectiveClass`): a written permission or a class lifted by a later check
-or record on any row takes the host out, and this is read again before every batch of an apply, so a permission
-recorded during a run stops it. Permission-needed sources are not touched (the owner has not decided them), and
-neither is a facts-only one. The recipes are those whose `SourceUrl` is on the host, with or without `www.`,
-including ones their author had already deleted (their stored text is purged too).
+class **forbidden** or **permission-needed** (`SourceRightsService.EffectiveClass`, read for the host by
+`RecipeRemovalService.RemovalClass`): a written permission (which makes the effective class clear) or a class lifted
+by a later check or record on any row takes the host out, and so does an unclassed, facts-only or clear row beside
+it. This is read again before every batch of an apply, so a permission recorded during a run stops it. A qualifying
+host is removed under the class **forbidden** when any of its rows is forbidden, otherwise **permission-needed**;
+the class is written on each removal row (`RightsClass`), and the refusal of its addresses, the journal row and the
+figures per class read it. A facts-only or clear source is never touched. The recipes are those whose `SourceUrl` is
+on the host, with or without `www.`, including ones their author had already deleted (their stored text is purged
+too).
+
+**Lanes that already leave these sources out.** Before the retire the recipes of a permission-needed source are
+already kept out of the prose lane's queue (`ProseLaneService.KeptOutClasses`, counted in the queue's
+`keptOutByClass`), out of the second diet reader's scope (`DietSecondReaderLaneService.InScope`: since wave 35 a
+permission-needed recipe is left out as a forbidden one is, so the reader spends no model host time on recipes that
+wait to be retired; staging, 2026-11-29: 207 approved permission-needed recipes, 9 already read) and out of the
+facts-only withhold (which withholds only facts-only recipes). The retire takes a recipe out of every count of
+them: a withheld recipe that is retired is no longer counted as waiting for rewording (the queue's `keptOutByClass`,
+the Pipeline's prose withheld and prose queue, the rights report's per-source prose figures), because each reads
+live recipes, and its undo puts the withheld state back as it was (`RecipeRemovalTests`).
 
 **Stage 1, retire** (`POST api/ScrapingSource/rights/removal/retire?sourceId=&apply=`, body `{reason}`). Each recipe,
 its live lines, its live steps and its live stored documents are soft-deleted with the run's stamp (whole
@@ -403,7 +418,7 @@ reprocess-journal undo and a rights-step undo (`rights/undo`) skip a removed rec
 - The run works in batches (`BatchSize` 200), each committed with its journal rows in one transaction, and is
   recorded in `recipe.RecipeRemovalRun` (kind, stamp, scope, planned, done, finished). A run an API restart cut off
   has no finish time. It is resumed, under its own stamp, only by a dry run or apply of the same scope (the same
-  host, or every forbidden source); a run of another scope is refused, naming the cut-off run, until it is resumed or
+  host, or every forbidden and permission-needed source); a run of another scope is refused, naming the cut-off run, until it is resumed or
   undone, so a dry run always shows what its apply does (admin page: "Resume"). An undo by its stamp also closes it.
   A cut-off run whose source no longer qualifies (a permission or a lifted class recorded since) is closed as it
   stands by the next apply, with a warning that the dry run shows too; what it retired stays retired until undone.
@@ -433,15 +448,31 @@ reprocess-journal undo and a rights-step undo (`rights/undo`) skip a removed rec
 - **Undo** (`POST api/ScrapingSource/rights/removal/undo?stamp=&apply=`): every recipe of the run that is not purged
   is put back exactly (`LastModified*` included): the rows soft-deleted with the stamp are restored, a recipe that was already deleted stays
   deleted, the item names come back where they still read as the retire wrote them, and the removal row is marked
-  undone (`RecipeRetireUndo`). A repeated undo counts them as already done. The stored diet gate decides the recipe
-  again on its next cycle. The foods the retire retired come back with their lines (`Foods` in the report, and in its
-  dry run).
+  undone (`RecipeRetireUndo`). A repeated undo counts them as already done. Each batch then stamps the recipes of its
+  hosts with the class their source has now (`SourceRightsService.SyncRecipesAsync`, from the row an import of the host
+  reads, saved without touching `LastModified*`): recording a permission or lifting a class restamps only live
+  recipes, so a recipe retired at that time would otherwise come back as `permission-needed` or `forbidden` and stay out
+  of the second diet reader's scope and the prose lane for good. Where the class has not changed nothing is written.
+  The stored diet gate decides the recipe again on its next cycle. The foods the retire retired come back with their lines (`Foods` in the report, and in its
+  dry run). After a purge, undo a retire only by its source's run: every retire undo then skips the purged recipes by
+  name (staging checkpoint 10, operator 3's correction 6: 17 here). The alcohol retention undo of a run before the
+  retire gives a retired recipe's lines their earlier retention too (`restoredOnRetired`, alcohol-retention.md), so a
+  retire undo after it brings them back without the run's values (V16).
+- **The holdings a household keeps:** a cookbook entry, a plan entry, a favourite and the shopping items keep the title
+  and a source link. Deleting a cookbook (`DELETE api/Cookbook/{id}`) deletes its entries, and deleting a shopping list
+  (`DELETE api/ShoppingList/{id}`) its items and labels, soft and in the same save (staging checkpoints 7 to 10, V15: the
+  entries and items stayed live after the API delete, and a rehearsal's temporary holdings had to be marked deleted by
+  SQL).
 
 **Stage 2, purge** (`POST api/ScrapingSource/rights/removal/purge?sourceId=&apply=&backupTaken=`): on retired,
 not undone recipes only, irreversible, refused unless `backupTaken=true` (take a database backup first). A
 `sourceId` selects the recipes retired from that source's host, whichever of its rows (bare or `www.`) is named. A cut-off
-purge run is resumed only with its own scope, as for the retire. Its dry run lists every table and column and the
-rows it touches. Per recipe it:
+purge run is resumed only with its own scope, as for the retire, and closed as it stands when its source no longer
+qualifies. The purge takes only recipes whose host still qualifies, read again before every batch: a retired
+recipe whose source got a written permission or a lifted class since the retire is skipped and counted ("its source
+no longer qualifies ...: undo the retire by its stamp to put it back"), and a `sourceId` of such a source is
+refused, so the way back for it is the retire's undo, never a purge. Its dry run lists every table and column and
+the rows it touches. Per recipe it:
 
 | table | columns | action |
 |---|---|---|
@@ -475,18 +506,30 @@ run counts, per source, the same household holdings as the retire's dry run (S19
 
 **Never taken again.** URL import, the test scrape, a data import naming the address and the staged import the
 harvester uses refuse an address with a removal that is not undone ("This address was removed: its source HOST
-forbids taking its recipes ..."), compared by `UrlKey` (host without `www.`, path without a trailing slash, any case,
-no query or fragment), even after the source's class is lifted. The source stays forbidden, so nothing is fetched
-from it either.
+forbids taking its recipes ...", or for a permission-needed source "... its source HOST needs a written permission
+to take its recipes and none was recorded ..."), compared by `UrlKey` (host without `www.`, path without a trailing
+slash, any case, no query or fragment), even after the source's class is lifted or a permission is recorded. The
+source keeps its class, so nothing is fetched from it either.
+
+**Every undo after a purge.** `UndoAfterPurgeTests` runs every undo handle of the data order, as a dry run and as an
+apply, after the purge of a forbidden source's recipe and again after the purge of a permission-needed source's
+recipe: none fails, none puts anything of the purged recipe back, and the retention undo names the purged recipe and
+takes back the other.
 
 **Where it shows.** Admin → Scraping Sources, beside the rights report: per removable source "Retire (dry run)",
-"Retire", "Purge (dry run)" and "Purge" (`scraping-sources-taken-*-btn`), "Retire all forbidden" and "Purge all
-retired" with their dry runs, the backup confirmation (`scraping-sources-removal-backup-check`, which the purge
+"Retire", "Purge (dry run)" and "Purge" (`scraping-sources-taken-*-btn`), "Retire all forbidden and
+permission-needed" and "Purge all retired" with their dry runs, the figures per class (sources, taken, retired,
+purged: `scraping-sources-removal-classes`, `-class-item`, from `byClass` of `GET rights/removal`), the backup
+confirmation (`scraping-sources-removal-backup-check`, which the purge
 buttons need), the result with its per-source figures (recipes, approved, approved by a person: a recipe `Approval`
 feedback row by a person other than the system; approver not recorded: curated with no recipe approval row at all,
 such as a curated import or an approval given without notes; edited by a person, in meal plans, favourites, cookbooks and shopping lists) and the purge's tables, the runs with an undo per
 retire run, and an unfinished run (`GET api/ScrapingSource/rights/removal`). Admin → Pipeline, "Source rights":
-retired and purged totals and, per barred source, taken, retired and purged.
+retired and purged totals, per class (`removalByClass` of `GET rights/status`: forbidden and permission-needed, each
+with its qualifying sources, the recipes still taken from them, and the recipes retired and purged under that class;
+`pipeline-rights-removal-class-list`) and, per barred source, taken, retired and purged with the class it is removed
+under (`removalClass`). `ops/forbidden-recipe-holdings.sql` counts, per class and host, the same household holdings
+for an operator with full read (its read-only role cannot read meal plans, cookbooks or shopping lists).
 
 ## Every surface that could show a facts-only recipe's text
 
@@ -579,5 +622,5 @@ facts-only use before its `source-check/4` re-check.
   ten hand records as stale), AI-reserved sources,
   permissions, facts-only approvals, fetchable sources, facts-only recipes withheld and in NOM's words,
   AI-reserved recipes, prose due for reduction and held, recipes with a credit line, recipes taken from
-  barred sources, retired and purged (in total and per barred source), and the last class change. "Recipe sources" also counts the sources the weekly re-check skips
+  barred sources, retired and purged (in total, per class and per barred source), and the last class change. "Recipe sources" also counts the sources the weekly re-check skips
   and the terms-only checks waiting.

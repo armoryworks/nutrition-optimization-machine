@@ -166,7 +166,7 @@ namespace Nom.Api.Tests.Services.MealPlan
             (await db.RecipeDietJudgedHolds.CountAsync()).Should().Be(2);
             (await Service(db).UndoAsync(first.Stamp, apply: true, PersonId)).Undone.Should().Be(1);
             (await db.RecipeDietJudgedHolds.Select(h => h.RecipeId).ToListAsync()).Should().Equal(k.Salad);
-            (await Service(db).UndoAsync(first.Stamp, apply: true, PersonId)).Should().Match<DietJudgedHoldUndoReport>(u => u.Undone == 0 && u.Skipped == 1);
+            (await Service(db).UndoAsync(first.Stamp, apply: true, PersonId)).Should().Match<DietJudgedHoldUndoReport>(u => u.Undone == 0 && u.AlreadyUndone == 1 && u.Skipped == 0);
             db.DietGateWrites.Add(new DietGateWriteEntity { RecipeId = k.Pilaf, WrittenAt = DateTime.UtcNow });
             await db.SaveChangesAsync();
             await builder.RunChangesAsync(db);
@@ -199,6 +199,67 @@ namespace Nom.Api.Tests.Services.MealPlan
 
             (await Service(db).UndoAsync(loaded.Stamp, apply: true, PersonId)).Undone.Should().Be(8);
             (await db.RecipeDietJudgedHolds.CountAsync()).Should().Be(0, "the implied holds are journaled under the load's stamp like the others");
+        }
+
+        [Fact]
+        public async Task Every_pair_of_seeded_restriction_types_sharing_a_name_keeps_out_the_same_foods_and_takes_every_judged_hold_of_that_name()
+        {
+            using var db = NewContext();
+            var restrictionNames = DefaultRestrictionCriteria.ByName.Keys.Concat(SeedRestrictionCriteria.PatternsByType.Keys).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            var types = SeedRestrictionCriteria.References.Where(r => restrictionNames.Contains(r.Value)).ToDictionary(r => r.Key, r => r.Value);
+            db.Set<ReferenceEntity>().AddRange(types.Select(t => new ReferenceEntity { Id = t.Key, Name = t.Value }));
+            db.Set<RestrictionCriterionEntity>().AddRange(SeedRestrictionCriteria.All.Select(c => new RestrictionCriterionEntity
+            {
+                RestrictionTypeId = c.TypeId, IngredientPattern = c.Pattern, Severity = c.Severity, Notes = c.Notes, CreatedDate = DateTime.UtcNow, LastModifiedDate = DateTime.UtcNow,
+            }));
+            var salt = new IngredientEntity { Name = "Salt", CurationStatusId = (long)CurationStatusEnum.Curated };
+            db.Ingredients.Add(salt);
+            await db.SaveChangesAsync();
+            await DefaultRestrictionCriteria.EnsureAsync(db);
+            db.ChangeTracker.Clear();
+            var criteria = (await DietCriteriaMatcher.CriteriaAsync(db, types.Keys.ToList())).GroupBy(c => c.RestrictionTypeId).ToDictionary(g => g.Key, g => g.ToList());
+            var pairs = types.Where(t => criteria.ContainsKey(t.Key)).GroupBy(t => t.Value, StringComparer.OrdinalIgnoreCase).Where(g => g.Count() > 1)
+                .ToDictionary(g => g.Key, g => g.Select(t => t.Key).OrderBy(id => id).ToList(), StringComparer.OrdinalIgnoreCase);
+            pairs.Keys.Should().Contain(new[] { "Egg Allergy", "Fish Allergy", "Shellfish Allergy", "Gluten-Free", "Sesame Allergy" }, "staging checkpoint 10, V2: db/seed.sql ships these names twice");
+            var recipes = pairs.Keys.ToDictionary(name => name, name => Recipe("Salted water for " + name, (salt.Id, "1 pinch salt")), StringComparer.OrdinalIgnoreCase);
+            db.Recipes.AddRange(recipes.Values);
+            await db.SaveChangesAsync();
+            db.ChangeTracker.Clear();
+
+            foreach (var (name, ids) in pairs)
+                foreach (var a in ids)
+                    foreach (var b in ids.Where(b => b != a))
+                        DietTypeCoverage.Covers(criteria[a], criteria[b]).Should().BeTrue($"{name} #{a} keeps out every food {name} #{b} keeps out");
+
+            var loaded = await Service(db).LoadAsync(pairs.Keys.Select(name => Row(recipes[name].Id, name, "the judged food")).ToList(), apply: true, PersonId);
+            loaded.Refused.Should().BeEmpty();
+            var holds = (await db.RecipeDietJudgedHolds.ToListAsync()).Select(h => (h.RecipeId, h.RestrictionTypeId)).ToHashSet();
+            foreach (var (name, ids) in pairs)
+                foreach (var id in ids)
+                    holds.Should().Contain((recipes[name].Id, id), $"a hold judged for {name} holds {name} #{id} too, not only the lowest id of the name");
+            loaded.HeldFor["Shellfish Allergy"].Should().Contain(new[] { "Shellfish Allergy #2016", "Shellfish Allergy #60703" }).And.Contain(l => l.StartsWith("Vegan"), "a diet whose criteria hold every shellfish keeps the shellfish out too");
+            loaded.HeldFor["Gluten-Free"].Should().NotContain("Wheat Allergy", "gluten also comes from barley and rye");
+
+            await new DietGateStoreBuilder().RunAsync(db);
+            foreach (var (name, ids) in pairs)
+                foreach (var id in ids)
+                    (await FlagsAsync(db, id, recipes[name].Id)).Should().NotBeEmpty().And.OnlyContain(f => f.Flag.Reason == DietFlagReason.Judged, $"every set of {name} #{id} holds the recipe");
+        }
+
+        [Fact]
+        public async Task A_repeated_undo_says_already_undone_and_an_undo_of_an_old_load_leaves_the_rows_a_later_load_added()
+        {
+            using var db = NewContext();
+            var k = await SeedAsync(db);
+            var first = await Service(db).LoadAsync(new[] { Row(k.Pilaf, "Celiac Disease") }, apply: true, PersonId);
+            (await Service(db).UndoAsync(first.Stamp, apply: true, PersonId)).Undone.Should().Be(1);
+            (await Service(db).UndoAsync(first.Stamp, apply: false, PersonId)).Should().Match<DietJudgedHoldUndoReport>(u => u.Undone == 0 && u.AlreadyUndone == 1 && u.Skipped == 0,
+                "staging checkpoint 10, V3: a hold the undo took back is not a fault");
+            await Task.Delay(5);
+            var again = await Service(db).LoadAsync(new[] { Row(k.Pilaf, "Celiac Disease") }, apply: true, PersonId);
+            again.Added.Should().Be(1);
+            (await Service(db).UndoAsync(first.Stamp, apply: true, PersonId)).Should().Match<DietJudgedHoldUndoReport>(u => u.Undone == 0 && u.AlreadyUndone == 1);
+            (await db.RecipeDietJudgedHolds.CountAsync()).Should().Be(1, "the later load's hold is its own; only its stamp takes it back");
         }
 
         [Fact]

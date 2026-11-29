@@ -328,6 +328,106 @@ namespace Nom.Api.Tests.Services
         }
 
         [Fact]
+        public async Task Undoing_rebuilds_by_time_resolves_the_holds_they_opened_on_unchanged_recipes_and_reopens_the_holds_they_resolved()
+        {
+            using var db = await SeededAsync();
+            var onions = await FoodAsync(db, "onions");
+            var salt = await FoodAsync(db, "salt");
+            onions.GramsPerItem = 110m;
+            await db.SaveChangesAsync();
+            var steps = new[] { "Boil ten or a dozen onions." };
+            var kept = await RecipeAsync(db, Record("Kept Onions", new[] { "onions", "1 teaspn. salt" }, steps),
+                new[] { new Row(onions, "onions", 12, Piece), new Row(salt, "1 teaspn. salt", 1, Teaspoon, 1) }, steps: steps);
+            var changed = await RecipeAsync(db, Record("Changed Onions", new[] { "onions", "1 teaspn. salt" }, steps),
+                new[] { new Row(onions, "onions", 12, Piece), new Row(salt, "1 teaspn. salt", 1, Piece, 1) }, steps: steps);
+            var before = DateTime.UtcNow.AddMinutes(-5);
+            db.LineGuardHolds.Add(new LineGuardHoldEntity
+            {
+                RecipeId = changed.Id, IngredientId = salt.Id, SortOrder = 1, Origin = LineGuardHoldOrigin.StartupFill, Reason = LineAmountGuard.Reasons.BothGrounded,
+                RawLine = "1 teaspn. salt", RuleVersion = "line-builder/14", HeldAt = before, CreatedDate = before,
+            });
+            await db.SaveChangesAsync();
+            var since = DateTime.UtcNow.AddSeconds(-1);
+
+            var rebuild = await Service(db).RebuildAsync(For(kept.Id, changed.Id), apply: true);
+            rebuild.Results.Select(r => r.Outcome).Should().Equal(RecipeReprocessOutcome.Unchanged, RecipeReprocessOutcome.Rebuilt);
+            (await db.LineGuardHolds.CountAsync(h => h.ResolvedAt == null && h.Origin == LineGuardHoldOrigin.Rebuild)).Should().Be(2);
+            (await db.LineGuardHolds.SingleAsync(h => h.Origin == LineGuardHoldOrigin.StartupFill)).Resolution.Should().Be(LineGuardHolds.Rebuilt);
+            db.ChangeTracker.Clear();
+
+            var dry = await Service(db).UndoAsync(since, null, RecipeReprocessKind.Rebuild);
+            var undone = await Service(db).UndoAsync(since, null, RecipeReprocessKind.Rebuild, apply: true);
+
+            (dry.HoldsUndone, dry.HoldsReopened).Should().Be((2, 1));
+            (undone.HoldsUndone, undone.HoldsReopened).Should().Be((2, 1), "staging checkpoint 10, V10: rebuild holds stayed open on unchanged recipes and a start-up fill hold stayed resolved");
+            db.ChangeTracker.Clear();
+            var holds = await db.LineGuardHolds.AsNoTracking().ToListAsync();
+            holds.Where(h => h.Origin == LineGuardHoldOrigin.Rebuild).Should().HaveCount(2).And.OnlyContain(h => h.Resolution == LineGuardHolds.Undone && h.ResolvedAt != null);
+            holds.Single(h => h.Origin == LineGuardHoldOrigin.StartupFill).Should().Match<LineGuardHoldEntity>(h => h.ResolvedAt == null && h.Resolution == null);
+            (await new LineGuardHoldService(db).CountsAsync()).Open.Should().Be(1, "the register stands as before the rebuild");
+        }
+
+        [Fact]
+        public async Task Undoing_rebuilds_by_time_leaves_the_holds_of_a_rebuild_it_skipped_because_that_rebuild_still_stands()
+        {
+            using var db = await SeededAsync();
+            var onions = await FoodAsync(db, "onions");
+            var salt = await FoodAsync(db, "salt");
+            onions.GramsPerItem = 110m;
+            await db.SaveChangesAsync();
+            var steps = new[] { "Boil ten or a dozen onions." };
+            var changed = await RecipeAsync(db, Record("Changed Onions", new[] { "onions", "1 teaspn. salt" }, steps),
+                new[] { new Row(onions, "onions", 12, Piece), new Row(salt, "1 teaspn. salt", 1, Piece, 1) }, steps: steps);
+            var since = DateTime.UtcNow.AddSeconds(-1);
+
+            var rebuild = await Service(db).RebuildAsync(For(changed.Id), apply: true);
+            rebuild.Results.Single().Outcome.Should().Be(RecipeReprocessOutcome.Rebuilt);
+            db.ChangeTracker.Clear();
+            var edited = await db.RecipeIngredients.SingleAsync(ri => ri.RecipeId == changed.Id && ri.IngredientId == salt.Id && !ri.IsDeleted);
+            edited.Quantity = 2m;
+            await db.SaveChangesAsync();
+            db.ChangeTracker.Clear();
+
+            var dry = await Service(db).UndoAsync(since, null, RecipeReprocessKind.Rebuild);
+            var undone = await Service(db).UndoAsync(since, null, RecipeReprocessKind.Rebuild, apply: true);
+
+            (dry.Skipped, dry.HoldsUndone, dry.HoldsReopened).Should().Be((1, 0, 0));
+            (undone.Skipped, undone.HoldsUndone, undone.HoldsReopened).Should().Be((1, 0, 0), "the lines were edited since, so the rebuild and its hold stand");
+            db.ChangeTracker.Clear();
+            (await db.LineGuardHolds.AsNoTracking().SingleAsync(h => h.Origin == LineGuardHoldOrigin.Rebuild)).Should()
+                .Match<LineGuardHoldEntity>(h => h.ResolvedAt == null && h.Resolution == null);
+        }
+
+        [Fact]
+        public async Task Undoing_one_batch_by_time_leaves_the_holds_another_batch_opened_on_recipes_it_left_unchanged()
+        {
+            using var db = await SeededAsync();
+            var onions = await FoodAsync(db, "onions");
+            var salt = await FoodAsync(db, "salt");
+            onions.GramsPerItem = 110m;
+            await db.SaveChangesAsync();
+            var steps = new[] { "Boil ten or a dozen onions." };
+            var kept = await RecipeAsync(db, Record("Kept Onions", new[] { "onions", "1 teaspn. salt" }, steps),
+                new[] { new Row(onions, "onions", 12, Piece), new Row(salt, "1 teaspn. salt", 1, Teaspoon, 1) }, steps: steps);
+            var changed = await RecipeAsync(db, Record("Changed Onions", new[] { "onions", "1 teaspn. salt" }, steps),
+                new[] { new Row(onions, "onions", 12, Piece), new Row(salt, "1 teaspn. salt", 1, Piece, 1) }, steps: steps);
+            var since = DateTime.UtcNow.AddSeconds(-1);
+
+            var first = await Service(db).RebuildAsync(For(changed.Id), apply: true);
+            var second = await Service(db).RebuildAsync(For(kept.Id), apply: true);
+            second.Results.Single().Outcome.Should().Be(RecipeReprocessOutcome.Unchanged);
+            (await db.LineGuardHolds.CountAsync(h => h.ResolvedAt == null && h.Origin == LineGuardHoldOrigin.Rebuild)).Should().Be(2);
+            db.ChangeTracker.Clear();
+
+            var undone = await Service(db).UndoAsync(since, first.BatchId, RecipeReprocessKind.Rebuild, apply: true);
+
+            (undone.Restored, undone.HoldsUndone, undone.HoldsReopened).Should().Be((1, 1, 0), "an undo narrowed to one batch gives back that batch's holds only");
+            db.ChangeTracker.Clear();
+            (await db.LineGuardHolds.AsNoTracking().SingleAsync(h => h.RecipeId == kept.Id)).Should()
+                .Match<LineGuardHoldEntity>(h => h.ResolvedAt == null && h.Resolution == null);
+        }
+
+        [Fact]
         public async Task An_empty_rebuilt_amount_never_replaces_a_stored_one_and_a_rebuild_with_only_held_lines_still_stores_its_holds()
         {
             using var db = await SeededAsync();

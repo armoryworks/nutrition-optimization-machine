@@ -163,3 +163,5 @@ ck23r-can-after	numbered-can	1 can (No. 303) peas	1	Can	-	*	*	ok	-	rule:construc
 ck23r-referral-composto	referral	composto N. 374	-	-	-	*	*	ok	-	rule:construction	checkpoint 9, U8 (#18564): an Italian preparation named by its number is a referral, never 374 pieces
 ck23r-referral-gelatina	referral	Gelatina di Ribes N. 739	-	-	-	*	*	ok	-	rule:construction	checkpoint 9, U8 (#18881): the currant jelly of recipe 739 is a referral
 ck23r-italian-count	referral	Uova N. 2	2	Piece	-	*	*	ok	-	rule:construction	constructed (U8): an Italian count of a food stays a count
+ck24s-84709	and-a-half	a pound and three quarters of lump sugar	1.75	Pound	-	*	*	ok	-	rule:and-a-half	checkpoint 10 V9, recipe 84709: a measure and its three quarters are one amount; was 1 Pound
+ck24s-two-thirds	and-a-half	a pint and two thirds of milk	3.333	Cup	-	*	*	ok	-	rule:and-a-half	constructed (V9): a measure and its two thirds are one amount

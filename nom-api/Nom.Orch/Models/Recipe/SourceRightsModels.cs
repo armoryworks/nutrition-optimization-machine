@@ -112,7 +112,7 @@ namespace Nom.Orch.Models.Recipe
         public int RecipesShown { get; set; }
         public bool RecipesWithheld { get; set; }
 
-        /// <summary>Every web row of the source's host is forbidden in effect, so its recipes may be retired and purged.</summary>
+        /// <summary>Every web row of the source's host is forbidden or permission-needed in effect (no permission recorded), so its recipes may be retired and purged.</summary>
         public bool Removable { get; set; }
 
         /// <summary>Recipes of the host retired (not undone), the purged ones included.</summary>
@@ -143,13 +143,16 @@ namespace Nom.Orch.Models.Recipe
         public int RecipesWithCredit { get; set; }
         public int TakenFromBarredSources { get; set; }
 
-        /// <summary>Recipes taken from forbidden sources that were retired (not undone), the purged ones included.</summary>
+        /// <summary>Recipes taken from forbidden or permission-needed sources that were retired (not undone), the purged ones included.</summary>
         public int RecipesRetired { get; set; }
 
         public int RecipesPurged { get; set; }
 
         /// <summary>Per barred source the recipes taken, retired and purged.</summary>
         public List<RecipeRemovalFiguresModel> RemovalBySource { get; set; } = new();
+
+        /// <summary>For forbidden and for permission-needed sources: the recipes taken, retired and purged.</summary>
+        public List<RecipeRemovalClassFiguresModel> RemovalByClass { get; set; } = new();
 
         public DateTime? LastChangeUtc { get; set; }
         public int ChangesLast7d { get; set; }

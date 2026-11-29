@@ -20,7 +20,8 @@ namespace Nom.Orch.Services
     /// recipe so the label counts only the alcohol that stays, and its energy only that alcohol's
     /// calories (alcohol design A7). Every changed line gets an AlcoholRetention journal entry with
     /// its old and new factor and basis; <see cref="UndoAsync"/> gives them back by time, skipping a
-    /// line read again since and a recipe rebuilt since. A run writes only where the reading
+    /// line read again since and a recipe rebuilt since, and giving them back on the lines of a recipe a retire took that no
+    /// purge has deleted yet (they are still there, deleted with their recipe). A run writes only where the reading
     /// changes, so it can run again after steps or lines change. An apply writes in batches of
     /// <see cref="Chunk"/> recipes, each in its own transaction with its lines, their journal
     /// entries (stamped with the batch's time), its recipes' labels and a batch mark under the
@@ -316,8 +317,16 @@ namespace Nom.Orch.Services
             var result = new AlcoholRetentionUndoResult { Applied = apply, Entries = entries.Count };
             var restored = new Dictionary<(long RecipeId, long IngredientId, int SortOrder), (decimal? Factor, string? Basis)>();
             var purged = new HashSet<long>();
+            var retired = new Dictionary<long, DateTime>();
             foreach (var chunk in entries.Select(e => e.EntityId).Distinct().Chunk(5000))
+            {
                 purged.UnionWith(await _db.RecipeRemovals.AsNoTracking().Where(r => chunk.Contains(r.RecipeId) && r.PurgedAtUtc != null).Select(r => r.RecipeId).ToListAsync(cancellationToken));
+                foreach (var removal in await _db.RecipeRemovals.AsNoTracking()
+                    .Where(r => chunk.Contains(r.RecipeId) && r.PurgedAtUtc == null && r.UndoneAtUtc == null)
+                    .Select(r => new { r.RecipeId, r.RetiredAtUtc })
+                    .ToListAsync(cancellationToken))
+                    retired[removal.RecipeId] = removal.RetiredAtUtc;
+            }
 
             foreach (var chunk in entries.Chunk(500))
             {
@@ -326,7 +335,8 @@ namespace Nom.Orch.Services
                 var recipeIds = chunk.Select(e => e.EntityId).Distinct().ToList();
                 var rebuilt = await RecipeReprocessService.RebuiltAtAsync(_db, recipeIds);
                 var trail = await RecipeOrderTrail.LoadAsync(_db, recipeIds);
-                var rows = (await _db.RecipeIngredients.Where(ri => recipeIds.Contains(ri.RecipeId) && !ri.IsDeleted).ToListAsync(cancellationToken))
+                var rows = (await _db.RecipeIngredients.IgnoreQueryFilters().Where(ri => recipeIds.Contains(ri.RecipeId)).ToListAsync(cancellationToken))
+                    .Where(ri => !ri.IsDeleted || (retired.TryGetValue(ri.RecipeId, out var retiredAt) && ri.DeletedAt == retiredAt))
                     .GroupBy(ri => (ri.RecipeId, ri.IngredientId, ri.SortOrder))
                     .ToDictionary(g => g.Key, g => g.First());
                 var touched = new HashSet<long>();
@@ -355,18 +365,23 @@ namespace Nom.Orch.Services
                     if (key == null || trail.Follow(entry.EntityId, key.Value.IngredientId, key.Value.SortOrder, entry.Timestamp) is not { } at
                         || !rows.TryGetValue((entry.EntityId, key.Value.IngredientId, at), out var row))
                     {
-                        result.Skipped++;
+                        Skip(result, LineGoneSkip, entry.EntityId);
                         continue;
                     }
                     var lineKey = (entry.EntityId, key.Value.IngredientId, at);
                     var (currentFactor, currentBasis) = restored.TryGetValue(lineKey, out var earlier) ? earlier : (row.AlcoholRetention, row.AlcoholRetentionBasis);
                     if (currentFactor != newFactor || currentBasis != newBasis)
                     {
-                        result.Skipped++;
+                        Skip(result, ChangedSkip, entry.EntityId);
                         continue;
                     }
 
                     result.Restored++;
+                    if (row.IsDeleted)
+                    {
+                        result.RestoredOnRetired++;
+                        if (!result.RetiredRecipeIds.Contains(entry.EntityId) && result.RetiredRecipeIds.Count < 500) result.RetiredRecipeIds.Add(entry.EntityId);
+                    }
                     var (oldFactor, oldBasis) = earlierValue;
                     restored[lineKey] = (oldFactor, oldBasis);
                     trail.Carry(entry.EntityId, entry.Timestamp, key.Value.IngredientId, key.Value.SortOrder, r => r with { AlcoholRetention = oldFactor, AlcoholRetentionBasis = oldBasis });
@@ -376,7 +391,7 @@ namespace Nom.Orch.Services
                     row.LastModifiedDate = now;
                     row.LastModifiedByPersonId = SystemConstants.SystemPersonId;
                     taken.Add(entry.Id);
-                    touched.Add(entry.EntityId);
+                    if (!row.IsDeleted) touched.Add(entry.EntityId);
                 }
 
                 if (apply)
@@ -412,6 +427,12 @@ namespace Nom.Orch.Services
 
         /// <summary>Why an entry whose old or new value another step rewrote into something that is no retention is skipped.</summary>
         public const string UnreadableSkip = "its journal value was rewritten by another step";
+
+        /// <summary>Why an entry whose line is no longer there (removed, or moved to another food since) is skipped.</summary>
+        public const string LineGoneSkip = "its line is no longer there or is on another food";
+
+        /// <summary>Why an entry whose line carries another retention than the run wrote (read again since) is skipped.</summary>
+        public const string ChangedSkip = "its line's retention was written again after the run";
 
         private static bool IsPurgedValue(string? value) => value != null && value.StartsWith(RecipeRemovalService.PurgedValuePrefix, StringComparison.Ordinal);
 

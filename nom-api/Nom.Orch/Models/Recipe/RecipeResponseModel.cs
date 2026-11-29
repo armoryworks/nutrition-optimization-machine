@@ -45,7 +45,7 @@ namespace Nom.Orch.Models.Recipe
         /// <summary>True while the recipe's own description and steps are withheld (they failed the prose check); <see cref="KeyFacts"/> and <see cref="SourceUrl"/> stand in for the method.</summary>
         public bool ProseWithheld { get; set; }
 
-        /// <summary>The recipe was removed (taken from a forbidden source) and is served only as an entry a household still holds: its title, <see cref="SourceUrl"/> and <see cref="RemovedNote"/>.</summary>
+        /// <summary>The recipe was removed (taken from a forbidden or permission-needed source) and is served only as an entry a household still holds: its title, <see cref="SourceUrl"/> and <see cref="RemovedNote"/>.</summary>
         public bool Removed { get; set; }
 
         public string? RemovedNote { get; set; }

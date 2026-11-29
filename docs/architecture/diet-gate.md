@@ -947,7 +947,7 @@ now diffs standalone sequences, functions and triggers, so `apply.sh` and `--che
 |---|---|---|
 | `recipe."RecipeIngredient"` | insert, delete; an update that changes a line's food, order, text, amount, unit, kind, retention or liveness (a `LastModifiedDate`-only update does not) | the line's recipe (`DietRecipeState`) |
 | `recipe."Recipe"` | an update of `Servings`, `RecipeServings`, `IsDeleted`, or the title and source a book recipe is read by (`Name`, `SourceUrl`, `ScrapedAtUtc`), or its book (`SourceAttribution`, which the consommé hold compares with the books that clarify their consommé with egg white: review ck17dpr-2) | the recipe |
-| `recipe."RecipeStep"` | insert, delete; an update of a step's text, number or liveness, on a recipe with a scrape time (a book recipe's method is read, `DietRecipeText`) | the recipe |
+| `recipe."RecipeStep"` | insert, delete; an update of a step's text, number or liveness, on a recipe with a scrape time (a book recipe's method is read, `DietRecipeText`), and on every recipe while `diet-second-reader-gate` or `diet-allergy-tier` is on (both read every recipe's method: the reader text's fingerprint, and the tier's completeness; since the review of `cleanup2/ck26-allergy-tier`) | the recipe |
 | `recipe."Ingredient"` | delete; an update of name, liveness, USDA category or data type, or a weight | the food (`DietFoodState`); every recipe with a line on it is held through the write log (since `cleanup2/ck16-diet-store-moves`, see "Catalog-wide writes") |
 | `recipe."IngredientAlias"` | insert, update, delete | the food; its recipes held through the write log |
 | `nutrient."IngredientNutrient"` | a row of a nutrient some criterion reads | the food; its recipes held through the write log |
@@ -1096,6 +1096,13 @@ is: a type with no severe criterion reads its previous set until the set of the 
 and a severe type holds every recipe until then (lead answer to CK19SM-3, wave 31). The
 branded consensus is a file, not a table: it reaches the reading through the build's version. The wording rejections
 are not read by the reading.
+
+**Measured at staging checkpoint 10 (v0.3.135):** the w02 load took about 1.4 s and held about 5.5 % of recipes (6,790
+of 122,580) for 2 to 4 minutes, until the cycle that read every recipe again decided them; the load's `recipesHeld` (97)
+counts the writer's own holds only, not the recipes its trigger's name part holds (V1). The 17
+`DietGateStorePostgresTests` take about 50 minutes on a throwaway `postgres:16`. The read-only role needs
+`GRANT SELECT ON plan."RecipeDietReading"` and `GRANT SELECT ON plan."RecipeDietJudgedHold"` beside `ro-grant.sql`,
+whose `plan."Diet%"` loop misses both.
 
 **A wording batch write (staging checkpoint 9, U1 and U11; `cleanup2/ck23-store-undo`).** The trigger held every recipe
 with a line on any food of a written row that carries an applied model pick (Salt, Sugar, Flour, Eggs ...), once per
@@ -1270,22 +1277,175 @@ judge or evidence holds nothing.
 **The load** (`IDietJudgedHoldService`, `POST /api/DietAdmin/judged-holds?apply=`, `GET` lists, `POST .../undo?stamp=`):
 a dry run unless `apply=true`; a type that is no restriction type, a recipe that is not live, a missing or long food word,
 judge, date or evidence, and a row given twice are refused; a recipe and type already held is left as it is, so the same
-file loads twice to the same table. A food judged for one type is held as well for every type that keeps out what that type
-keeps out (`DietJudgedHoldService.Implied`): a wheat food holds gluten, so a Wheat Allergy hold also holds Celiac Disease,
-Gluten Sensitivity and Gluten-Free, and a hold of one gluten type holds the others; its evidence reads "...; implied by
-Wheat Allergy", and the report counts it under `implied`. Nothing implies Wheat Allergy, since gluten also comes from barley
-and rye: a gluten food that is wheat is given for Wheat Allergy in the file. Every added row, implied or not, is a
+file loads twice to the same table. The file names the judged type by its name; the hold is added for **every restriction
+type of that name and every type whose criteria cover one of them** (`DietTypeCoverage`, since `cleanup2/ck24-diet-gate`;
+staging checkpoint 10, V2: Egg Allergy, Fish Allergy, Shellfish Allergy and Gluten-Free are each two types with stored sets,
+2013/60701, 2015/60702, 2016/60703, 2000/60085, and the loader that took the name's lowest id left the 6 Egg, 2 Fish and 1
+Shellfish judged recipes shown to households on 60701, 60702 and 60703). A type covers another when each of the other's
+criteria is one of its own (the same pattern, word pattern or nutrient row) or a name pattern of its own names that
+pattern's food, read as the line "1 cup <food>" with its own exceptions (Vegan's `%anchov%` names Milk Allergy's composite
+`%anchovy sauce%`). So what a type restricts decides where a hold lands, never its name: a wheat food holds the gluten types
+(their criteria hold every wheat pattern), a gluten hold holds every gluten type and Grain-Free, Paleo and Whole30, a milk
+hold Dairy-Free and the vegan diets, a shellfish hold Kosher; nothing holds Wheat Allergy for a gluten food, since gluten
+also comes from barley and rye, so a gluten food that is wheat is given for Wheat Allergy in the file. A hold for a type
+not named in the file carries the evidence "...; implied by <name>" and is counted under `implied`; the report's `heldFor`
+lists, for each name the file gives, the types its holds are added for (a name two types share is shown with its id,
+"Egg Allergy #60701"), and `GET` and `byType` use the same labels. Every added row, implied or not, is a
 `DietJudgedHoldLoad` entry in `audit."AuditLogEntry"` under the load's stamp, written in the same save as the rows (a load cut
 off while journaling stores no hold the undo could not find), and the undo by that stamp deletes the rows that load added
-that are unchanged since.
+that are unchanged since and still carry that load's stamp; a row a later load added again is that load's. An entry an
+earlier undo already took back is counted as `alreadyUndone`, apart from `skipped` (V3: a repeated undo dry run answered
+"undone 0, skipped 195"). `DietJudgedHoldTests` walks every pair of types sharing a name in `db/seed.sql`: each covers the
+other, and a hold judged for the name holds every set of both.
 `ops/diet-judged-holds.py` sends a judged-holds TSV (recipe, type, food, judged_by, judged_at, evidence) in batches of
 5,000. The judged files hold web recipe text and stay in the evidence folder outside the repo;
 `ops/diet-judged-holds/judged-misses.tsv` holds ids, types, food words and file names only: every judged hidden-food miss
 of checkpoints 6 to 8, the ck16 measuring rows, draws 6 to 24 and the ck20 measuring set (78 recipe and type rows; the food
 words were taken from the judges' notes), and a Wheat Allergy row for each of the 20 Celiac misses whose judged food is made
-of wheat (bread, toast, cake, crust, pasta, flour, a flour-thickened sauce or gravy, wheat gluten), 98 rows in all. Sixteen referral misses whose judge named no food of the type (a recipe made "as
+of wheat (bread, toast, cake, crust, pasta, flour, a flour-thickened sauce or gravy, wheat gluten), 98 rows, and checkpoint 10's Celiac miss 88718 (toast) with its Wheat Allergy row: 100 rows in all. Sixteen referral misses whose judge named no food of the type (a recipe made "as
 the last", "finish same as peaches") are not in it: their content is unknown, not judged to contain the food, and the
 referral rules hold them as unknown already.
+
+## Covering types, served-on foods and the cycle after a wording write (`cleanup2/ck24-diet-gate`)
+
+Staging checkpoint 10's findings V1, V4 and V14, in store version `diet-store/2` with `recipe-text/10` (a whole store
+build beside the active one).
+
+**A diet takes the unknown holds of the allergies its criteria cover (V14).** A set that is not severe takes, from each
+severe set of another type in the same build whose criteria it covers (`DietTypeCoverage`, as for judged holds above), every
+food that set holds as of unknown contents (contents marked not known, brands split on the class, made products whose brands
+were never read) where it has no fact of its own or only an alias match, as a fact of source `covered`
+(`DietGateStoreBuilder.TakesFrom`). The diets are found by their criteria, never by name. Checkpoint 10 found the Vegan set
+without the Milk set's unknowns: Semi-Sweet Chocolate Chips (brands split on milk, 52 of 78) held 186 recipes for Milk
+Allergy and none for Vegan; of the 4,764 recipes held for Milk as unknown food, 1,311 (274 Approved) were shown to Vegan.
+On the staging copy after checkpoint 10 (read-only, the active build's flags) the recipes each diet newly holds, of those it
+showed: Vegan, Ethical Vegan and Raw Vegan 1,442 (286 Approved), Plant-Based 1,549 (311), Dairy-Free 4,094 (692), Hindu
+Vegetarian 2,889 (654), Jain 1,904 (448), Gluten-Free 1,505 (308), Low-FODMAP 1,889 (414; it covers the cashew and pistachio
+allergies), Grain-Free 1,029 (236), Paleo 476 (103), Whole30 379 (94), Vegetarian 19 (6), Buddhist Vegetarian 7 (4);
+Pescatarian, Kosher, Halal and Nightshade-Free 0. A household holds a set's unknowns only where the set is severe or a member
+holds the type at severity 4 or 5 (`DietGateStore.SetsAsync`), as for every unknown hold of a diet; a Vegan held at severity 3
+still sees them.
+
+**What a dish is served on, in or with is read (V4).** A book recipe's serving clause that offers a choice ("Serve on toast
+with their own gravy, or use as a garnish" under 88718 Fresh mushrooms saute in butter; "Serve one or two on a slice of toast or
+fried bread" under 113768) was dropped whole, as a clause that names what the dish goes with ("serve with cold meat or
+fish"). The bread, toast, crackers, biscuits, crust, paste or pastry, noodles, pasta, rice, tortillas, muffins, wafers, rolls
+or sauce by name that such a clause gives as what the dish itself is served on, in or with (after its first "on", "in",
+"with", "over" ...) is now read as a sentence of the method of its own (`DietRecipeText.ServedOn`); the rest of the clause is
+still not read, and an accompaniment's own clause (a recipe titled for a sauce) is not read at all. Measured on the staging
+copy (read-only, the rules over every recipe and the eleven severe types, judged holds left out): 748 type and recipe pairs on
+265 book recipes move from shown to held (727) or between holds (21), none is released; of the 115 judged misses (hidden-food and referral)
+of the checkpoint and draw files, 14 were still shown by the rules alone and 11 are now (88718 for Celiac, 113768 for Celiac
+and Wheat held); of the 905 judged-safe rows, 742 shown, none is newly held. Forty of the new holds, drawn at random and read
+whole: 31 right (toast, crackers, wafers, croutons, white, butter, anchovy, caper, Bechamel and wine sauces, a vinaigrette, a
+Hollandaise for Egg and Milk), 1 already held before, 8 over-holds, every one a sauce by name (Hollandaise, Robert, cullis,
+Americaine, "any piquant sauce") that no table measures, which the method reader holds for every severe type, as it does a
+sauce a method step names; no bread, toast, cracker or crust hold was an over-hold.
+
+**The cycle after a wording write reads only what the write moves (V1).** A recipe's fingerprint took the signature of the
+whole of the cycle's words, so a wording write that changed a category row or an unproven link changed every recipe's
+fingerprint and the next cycle read all of them (122,580 in about two minutes) while 5.5 % were held. The fingerprint now
+takes the vocabulary and clarifiers every reading depends on (`Words.Base`) and, per line, only what the rows give it: its
+group's key and classes over the sets, and whether it sits on an unproven link (`DietGateStoreBuilder.WordsPrint`). A cycle
+over the changes whose base is unchanged adds to its scope the recipes on the foods named like a wording whose group or
+classes moved and on the foods whose unproven links moved (`WordsMovedFoodsAsync`), and reads those; a changed base still
+reads all. A full cycle afterwards finds nothing moved.
+
+## The two severe tiers and the allergy tier (`cleanup2/ck26-allergy-tier`)
+
+The owner's bars of 2026-11-29: a severe type that is not an allergy (Celiac Disease, Sulfite Sensitivity, Gluten
+Sensitivity, Pancreatitis, ...) may show at most 1 recipe in 1,000 that hides the restricted food, proven by sampling; a
+severe allergy (Wheat, Milk, Egg, Peanut, Tree Nut, Soy, Sesame, Fish, Shellfish and every other allergy type) at most 1 in
+10,000, met by construction. Rollout is staged: both tiers sit behind platform settings that are off by default.
+
+**Which types are allergies** is read from the type's own data, never from its name: `reference."Reference"."RestrictionKind"`
+(`ReferenceEntity.RestrictionKind`, `RestrictionKinds`): `allergy`, `intolerance`, `condition`, `diet`, `practice` or
+`preference`. `db/seed.sql` classes every restriction type it ships (by id, in its closing updates), and
+`db/fix-restriction-kinds.sql` classes them on a database seeded before. The two reference groups do not tell the tiers apart
+(Allergies & Intolerances holds Lactose Intolerance and Sulfite Sensitivity; Restriction Types holds both Egg Allergy and
+Vegan), so the column was added. A severe type (a criterion of severity 4 or 5) is of the **allergy tier** when its kind is
+`allergy` or not set yet (a type an admin creates later is served by the stricter tier until it is classed;
+`GET /api/DietAdmin/allergy-tier` lists such types under `unclassed`), otherwise of the **severe tier**
+(`DietAllergyTier.Of`). `DietAllergyTierTests` holds that every severe type `db/seed.sql` ships has a kind and is in exactly
+one tier, with the owner's names where the owner put them, and that the gate, the report and the import read the tiers alike.
+A kind is read every cycle (`DietGateStoreBuilder.Spec.Allergy`); the trigger on `reference."Reference"` logs a new kind as a
+criteria write, and a changed set of allergy types makes the cycle over the changes a whole one.
+
+**The severe tier** is the gate as it stands: the rules, the judged holds and, under the setting `diet-second-reader-gate`
+(`DietSecondGate`), both second readings. No third reading.
+
+**The allergy tier**, setting `diet-allergy-tier` (`DietAllergyTier.FeatureKey`, off by default). While it is on, a severe
+set of an allergy type shows a recipe only when, after the rules find it clear (a rule's own hold keeps its reason), every
+condition holds; the first that fails is the set's flag, each its own reason, held as unknown (so a household with the
+allergy does not see it) and named on the recipe page in plain words:
+
+| Condition | Fails when | Reason (flag) | Recipe page |
+|---|---|---|---|
+| (a) read by catalog foods | a line of it is read by its words: it sits on a food that is not curated and live (a wording or category row, an uncurated food) or on an unproven link. A curated food with unknown or split contents is held by the rules already. A line on an unproven link is held whatever its words (review CK26-1: the rules read such a line by its words only when none of them is known, so "1 cup Zestora basil blend" on Basil by a model's pick passed) | `AllergyWords` (16) | "Not every ingredient is a checked food" |
+| (b) complete | a line refers elsewhere (the rules hold it first), people judged it to hide a food for any type (a judged hold), the book reader finds a lost base, dough, flour, dish or nut, or its title or method names a word no line carries that is, for the set, a food it flags or reads by its own rule, a food the corpus names that no curated food holds, or (in the method) a dish (`DietGateStoreBuilder.Named`, `NamesUncarried`) | `AllergyIncomplete` (17) | "Recipe not complete" |
+| (c) both second readings clearly free | the reader reads no answer for the type and no type it reads covers it (`AllergyNotSecondRead`, 18); a model of the pair has no current reading (`SecondUnread`, 13); a current reading is not free (`SecondReader`, 14) | 18, 13, 14 | "Not read by the second reader for this allergy", "Not yet read by the second reader", "Not clearly free to the second reader" |
+| (d) a current third reading calls it clear | no third reading of the recipe's current text for the type (`ThirdUnread`, 19); one that is not clear (`ThirdReader`, 20) | 19, 20 | "Not yet read by the third reader", "Not clearly free to the third reader" |
+
+(c) is required whether or not `diet-second-reader-gate` is on. An allergy type the second reader does not read is read by the
+answer of a type it reads whose criteria cover it (`DietGateStoreBuilder.CoverSecond`, `DietTypeCoverage`: free of tree nuts is
+free of almonds, cashews and the other single nuts; Soy covers Soybean; the shellfish kinds are covered by Shellfish). A type
+no read type covers (Corn, Mustard, Celery, Coconut, Kiwi, Lupin, Buckwheat, the fruit allergies, Alpha-Gal Syndrome, and
+Nut Allergy, which needs Peanut and Tree Nut together) is never shown under the tier. For (b) a word known only on plain foods
+the set leaves clear, and a word no food holds ("mix", "bake", "time"), is not a lost food; the title's own dish ("pudding" in
+"Chocolate Pudding") is the recipe itself. The tier reads web recipes' methods too, which the rules do not.
+
+**The third reading** (`plan."RecipeDietThirdReading"`, `RecipeDietThirdReadingEntity`): one row per recipe and allergy type:
+the fingerprint of the text read (`DietSecondGate.Fingerprint` of `DietSecondGate.ReaderText`, the text the second reader is
+shown), the reader's name and version, the date, clear or not with a short food word, the evidence file, the import's stamp
+and person. A reading is current only while the recipe's text has that fingerprint, so a changed line, title or method makes
+it stale and the recipe waits on the third reader again. No service of the product calls a model for it: the readings are
+made outside (the lead's agents read each recipe, as a curator would) and imported. `IDietThirdReadingService`:
+
+- `GET /api/DietAdmin/third-reader/work?page=` (`ops/diet-third-readings.py work --out DIR`): the work list in files of 200,
+  Approved first, then the recipes waiting for approval, by id: those an allergy set holds as `SecondUnread` or `ThirdUnread`
+  (the conditions are decided in order, so these passed (a) and (b), and (c) where readings exist), each with its reader text
+  and fingerprint and the allergy types it waits on. Only recipes whose wording may be served
+  (`DietSecondReaderLaneService.Served`) are given; the others are counted in `notServed` (their third reading cannot be made
+  outside). It is read from the stored flags, so it exists only while the tier is on; on staging the operator turns it on to
+  take the list.
+- `POST /api/DietAdmin/third-reader/readings/import?apply=` (at most 5,000; `ops/diet-third-readings.py import FILE`): a dry run
+  unless `apply=true`. A reading is taken only for a live recipe of the second reader's scope, an allergy type (by id, or a
+  name standing for every allergy type of that name, which must cover each other), a fingerprint equal to the recipe's text
+  now, with reader, version, date and evidence, and a food word when not clear; given twice or already read so is skipped.
+  Every row taken is a `DietThirdReadingImport` entry in `audit."AuditLogEntry"` with the row before and after, saved with the
+  rows. `POST .../import/undo?stamp=&apply=` puts back the row before (or removes the row) where it is unchanged since; an entry
+  an earlier undo took back counts as `alreadyUndone`. `GET .../readings?after=` exports the stored readings
+  (`ops/diet-third-readings.py export`) to import into another copy of the same recipes.
+
+**Triggers and the store version.** `plan."DietGateThirdReadingsWritten"` (insert, delete, and an update of recipe, type,
+fingerprint or verdict; only while `diet-allergy-tier` is on) holds the recipe through the write log; the second readings'
+trigger now also fires while the tier is on; the steps' trigger holds a step written to any recipe, scraped or not, while
+either setting is on (review CK26-2: a method changed by hand in SQL on a recipe not scraped was not logged, so a stale third
+reading kept showing it); the platform-feature trigger logs a cycle when either setting's row moves; the existing trigger on
+`reference."Reference"` logs a kind change. While the tier is on, each recipe's fingerprint carries the
+allergy types, its text's fingerprint, the pair's summary and its current third readings, so a reading, a text change or a new
+kind decides it again. `DietGateStore.Version` carries `DietAllergyTier.StoreEntry` (`allergy-tier/1`), so the deploy starts a
+whole store build beside the active one. With the setting off nothing is read and every flag and fingerprint is what it was
+(`DietAllergyTierTests.With_the_setting_off_...`).
+
+**Approval.** None of the tier's holds keeps a recipe from auto-approval (`DietApprovalHolds`): a recipe is approved and stays
+held for the allergy types until read. `GET /api/Pipeline/auto-approve/waiting` counts, of the recipes it would approve,
+`awaitingThirdReader`: those an allergy set holds as not yet read by the third reader (while the tier is on), or that an allergy
+set shows with no current third reading for its type (while it is off), with sample ids under "approved, but held for allergy
+types until the third reader has read it".
+
+**Figures.** `GET /api/DietAdmin/allergy-tier`: both settings, the types of each tier, the unclassed severe types, the third
+readings stored and current, the work list's size, and per allergy type of the active build what the approved pool shows and
+holds by the rules and by each condition. The admin's diet categories page shows them (`nom-diet-allergy-tier`); the settings
+are switched in Platform features, which now lists both.
+
+**Measured on the staging copy** (read-only, the rules of this branch over the 21,713 Approved and 16,409 waiting recipes,
+kinds as `db/fix-restriction-kinds.sql` gives them, the 1,195 stored second readings re-signed where their text is unchanged
+in reader order, judged holds as loaded; build report `build/ck26-allergy-tier.md`): of the Approved pool, for Peanut 14,558
+pass (a), 11,110 pass (a) and (b), 224 of those have both second readings, which clear 190; Milk 4,541, 3,532, 101, 84; Wheat
+7,544, 5,985, 158, 126. With the tier on before any third reading exists an allergy household sees no recipe; once the
+third reader has read the work list it sees at most the recipes that pass (a) to (c), which grows as the second reader's full
+pass lands. The work list holds 16,202 recipes (11,360 Approved), 14,673 of them servable (74 files of 200).
 
 ## Golden set
 
@@ -1644,3 +1804,46 @@ staging, first:
    `./ops/diet-readings.py import readings.jsonl` (dry run: the counts by reason) and `--apply` on the other; the offline
    scorer's answers files the same way (an older file with `--model`, `--prompt` and `--set`). Undo by the stamp.
 5. `GET /api/Pipeline/auto-approve/waiting` gives the waiting reasons the checkpoint 9 harness gave, without a harness.
+
+### Covering types, served-on foods, judged holds by what a type restricts (since `cleanup2/ck24-diet-gate`)
+
+No schema change. The store version moves to `diet-store/2` (with `recipe-text/10`): a whole store build beside the active
+one, as for every version move. The reader's prompt is unchanged (version 1, `27de91bd21cc1e9f`); its text signature is
+`reader-text/2`, so the readings stored before are not current until they are read or imported again
+(`diet-second-reader.md`).
+
+1. Judged holds: `./ops/diet-judged-holds.py ops/diet-judged-holds/judged-misses.tsv` (100 rows) as a dry run. On a copy where
+   the file was loaded before, the dry run adds the rows of the types the earlier loader missed: the second id of Egg
+   Allergy, Fish Allergy, Shellfish Allergy and Gluten-Free, and every diet whose criteria cover a judged type (`heldFor` in
+   the answer lists them; on the staging copy after checkpoint 10: 441 added, 432 of them implied, 98 already held). Then
+   `--apply`; keep the stamp. Check `recipesJudged` in `gate-counts` for **every** set of each judged type name, 60701,
+   60702, 60703 and 60085 included. A repeated undo dry run of a stamp already undone answers `alreadyUndone`, not `skipped`.
+2. After the build: `/diet` of 88718 for Celiac Disease shows it held ("Named in the method"), and of the Approved recipe 24047
+   (chocolate chips) for a Vegan at severity 4 held as "Ingredients not known".
+
+### The two severe tiers and the allergy tier (since `cleanup2/ck26-allergy-tier`)
+
+Staging first; production only in the one rollout, and both settings stay off there until the second reader's full pass, the
+third reader's pass and the proof are done (owner's answer of 2026-11-29, second part).
+
+1. `./db/apply.sh --dry-run`: one column `reference."Reference"."RestrictionKind"` (varchar 32, null), one table
+   `plan."RecipeDietThirdReading"` (identity, key, a unique index on recipe and type, an index on the import's stamp), one
+   function `plan."DietGateThirdReadingsWritten"` with three triggers, and the changed bodies of `plan."DietGateReadingsWritten"`
+   and `plan."DietGateFeaturesWritten"`. Apply, then `psql -f db/fix-restriction-kinds.sql` (it prints the count per kind;
+   the update is logged as one criteria write). Grant the read-only role `SELECT` on `plan."RecipeDietThirdReading"`.
+2. Deploy. The store version moves (`allergy-tier/1`): a whole store build beside the active one. Nothing a household sees
+   changes while `diet-allergy-tier` is off; `GET /api/DietAdmin/allergy-tier` lists no unclassed type.
+3. Re-sign the second readings first (`ck24-diet-gate` step 4) so (c) reads them.
+4. On staging only: turn `diet-allergy-tier` on in Platform features, wait for the whole cycle, read
+   `GET /api/DietAdmin/allergy-tier` (per allergy type: shown 0, the holds by condition) and walk `/diet` of a recipe for a
+   Milk Allergy household: "Not yet read by the third reader". `ops/diet-third-readings.py work --out DIR` writes the work list
+   (about 74 files of 200 on the staging copy). Keep the files outside the repo: they hold recipe text.
+5. The third reader reads each file and writes a readings TSV (recipe, type, text, verdict, food, reader, reader_version,
+   read_at, evidence). `ops/diet-third-readings.py import FILE` as a dry run (expect `text signature differs` only for recipes
+   changed since the list was taken), then `--apply`; keep the stamp. Undo: `undo STAMP --apply`.
+6. Measure the tier on staging as the owner's bar asks (by construction: the work list's recipes, each read), then
+   `ops/diet-third-readings.py export --out readings.tsv` on staging and `import readings.tsv` (dry run, then `--apply`) on
+   production after the rollout: a reading is taken only where the production recipe's text is the one read.
+7. Production, when the pass and the proof are done: turn `diet-second-reader-gate` on (the severe tier) and `diet-allergy-tier`
+   on (the allergy tier) in Platform features, each with its own whole cycle; check `allergy-tier` and `gate-counts`. Turning
+   either off is the undo; the readings stay.

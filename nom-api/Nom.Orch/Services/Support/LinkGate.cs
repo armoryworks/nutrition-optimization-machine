@@ -52,7 +52,15 @@ namespace Nom.Orch.Services.Support
         bool NameMatch = false,
         bool ModelPick = false,
         bool ReadersAgreed = false,
-        IReadOnlyList<GateLine>? Lines = null);
+        IReadOnlyList<GateLine>? Lines = null,
+        bool OldBook = false,
+        IReadOnlyList<GateWordSense>? Senses = null);
+
+    /// <summary>
+    /// One food the corpus's lines of a word sit on (<see cref="LinkGate.PeriodWord"/>): its name, whether it is curated, its
+    /// USDA category and how many live lines that carry the word are on it.
+    /// </summary>
+    public sealed record GateWordSense(string Food, bool Curated, int? CategoryId, int Lines);
 
     /// <summary>What a pair's shared drink sense gives as identity evidence: none, credit for a food of the sense's table after its first ready one, or full credit for that first ready food.</summary>
     internal enum SenseCredit
@@ -170,7 +178,7 @@ namespace Nom.Orch.Services.Support
     /// </summary>
     public static class LinkGate
     {
-        public const string Version = "link-gate/15";
+        public const string Version = "link-gate/16";
 
         public const string Heading = "heading";
         public const string Compound = "compound";
@@ -204,6 +212,7 @@ namespace Nom.Orch.Services.Support
         public const string AlcoholDrink = "alcohol-drink";
         public const string AlcoholNoFood = "alcohol-no-food";
         public const string AlcoholNotDrink = "alcohol-not-drink";
+        public const string PeriodSense = "period-sense";
 
         public const int ShortlistSize = 12;
         public const int MinimumNutrientRows = 20;
@@ -462,6 +471,16 @@ namespace Nom.Orch.Services.Support
         {
             "red", "green", "yellow", "orange", "purple", "golden", "white", "black", "brown", "pink",
         };
+
+        /// <summary>Words that describe a food's kind or fat, not the food: a wording of one food word and these has that one food word (<see cref="PeriodWord"/>).</summary>
+        private static readonly HashSet<string> Descriptors = new(StringComparer.Ordinal) { "fat", "fatty", "lean" };
+
+        /// <summary>Of all the corpus's lines of a word, the share on unrelated foods that makes the word ambiguous.</summary>
+        private const double UnrelatedShare = 0.25;
+
+        private const int SenseLines = 3;
+
+        private const string PeriodSenseRule = "a book's one food word whose lines in the corpus sit on unrelated foods";
 
         private static readonly HashSet<string> EntryWords = new(StringComparer.Ordinal)
         {
@@ -727,6 +746,10 @@ namespace Nom.Orch.Services.Support
                 && Words(target.Name).Select(Fold).LastOrDefault() != groupWord)
                 Add(Group, "group word against the USDA category", $"{groupWord}: category {targetCategory}");
 
+            if (pair.OldBook && !pair.ReadersAgreed && !senseIdentity && !headDefault && pair.Senses is { Count: > 0 } senses
+                && PeriodWord(identity) is { } periodWord && OtherSense(periodWord, senses, target, foodWords) is { } otherSense)
+                Add(PeriodSense, PeriodSenseRule, $"{periodWord}: {otherSense}");
+
             if (pair.Lines is { Count: > 0 } lines)
             {
                 var weighed = lines.Count(l => l.Grams != null) / (double)lines.Count;
@@ -741,6 +764,60 @@ namespace Nom.Orch.Services.Support
             }
 
             return holds;
+        }
+
+        /// <summary>
+        /// The one food word of a wording: its identity words without colours and the words of fat or leanness ("pine", "gum",
+        /// "fat beef", "yellow beans" each have one); null when it has none or more than one.
+        /// </summary>
+        internal static string? PeriodWord(string wording) => PeriodWord(IdentityWords(IngredientNameNormalizer.Normalize(AsNamed(wording ?? string.Empty))));
+
+        private static string? PeriodWord(IReadOnlyList<string> identity)
+        {
+            var food = identity.Where(w => !Colours.Contains(w) && !Descriptors.Contains(w)).Distinct(StringComparer.Ordinal).ToList();
+            return food.Count == 1 ? food[0] : null;
+        }
+
+        /// <summary>
+        /// The tokens a line may spell the folded word with (<paramref name="word"/>, plurals in s, es and ies), as the corpus
+        /// read that gathers a word's senses looks for them.
+        /// </summary>
+        internal static IReadOnlyList<string> SpellingsOf(string word)
+        {
+            var forms = new List<string> { word, word + "s", word + "es" };
+            if (word.Length > 2 && word.EndsWith('y')) forms.Add(word[..^1] + "ies");
+            return forms.Distinct(StringComparer.Ordinal).ToList();
+        }
+
+        /// <summary>The folded word a corpus token spells, as <see cref="SpellingsOf"/> gives it.</summary>
+        internal static string FoldToken(string token) => Fold(token.ToLowerInvariant());
+
+        /// <summary>
+        /// A food the corpus's lines of a book's one food word sit on that is unrelated to the target, when enough of them
+        /// do that the word has another sense (staging checkpoint 10, V5: "pine" in a dish of fruit is a pineapple, "gum" for
+        /// jujubes is gum arabic, "fat beef" for a bouillon is fatty beef and "yellow beans" in a vegetable salad are wax beans,
+        /// and each was accepted for the modern food on the word alone). A line sits on an unrelated food when the food's name,
+        /// without the word and the words that name no food (forms, states, notes, filler), still names something and none of
+        /// it is a word of the target, and the food is uncurated or curated in another USDA category than the target's
+        /// ("pine-apple" for Pine Nuts, "gum arabic" for guar gum, Beef Broth for Beef Fat, Green Beans for dry yellow beans;
+        /// not Clarified Butter for Butter, nor piñon nuts for pine nuts). The word has another sense when at least
+        /// <see cref="SenseLines"/> of its lines, and a quarter of them, sit on unrelated foods. Null when it has none.
+        /// </summary>
+        private static string? OtherSense(string word, IReadOnlyList<GateWordSense> senses, GateFood target, IReadOnlySet<string> targetWords)
+        {
+            bool Named(GateWordSense sense)
+            {
+                var left = Words(sense.Food).Where(w => !Filler.Contains(w) && !FoodNameMatcher.Noise.Contains(w) && !Forms.ContainsKey(w) && !States.ContainsKey(w)
+                        && !FreshWords.Contains(w) && !Descriptors.Contains(w) && !LinkAutoApplyGuard.Notes.Contains(w))
+                    .Select(Fold).Where(w => w != word).ToList();
+                return left.Count > 0 && !left.Any(targetWords.Contains);
+            }
+
+            var unrelated = senses.Where(x => (!x.Curated || (target.CategoryId is { } category && x.CategoryId != category)) && Named(x)).ToList();
+            var lines = unrelated.Sum(x => x.Lines);
+            return lines >= SenseLines && lines >= UnrelatedShare * senses.Sum(x => x.Lines)
+                ? unrelated.OrderByDescending(x => x.Lines).ThenBy(x => x.Food, StringComparer.Ordinal).First().Food
+                : null;
         }
 
         /// <summary>
@@ -1450,6 +1527,7 @@ namespace Nom.Orch.Services.Support
             Table("patterns", new[] { Word, Parenthetical, Slash, PercentPattern, HeadingPattern, SaltAddedPattern, PodBeanPattern, ShelledPattern, NumberToken, BonePattern, AlternativeSplit, WithWord, Hyphened }.Select(r => r.ToString()));
             Table("herb-leads", HerbLeads.Concat(FreshWordCues.Select(w => "fresh-word=" + w)).Concat(GrindWords.Select(w => "grind=" + w)).Concat(MeasureCues.Select(w => "measure-cue=" + w)).Append("peppercorn=pepper:black,white").Append("bone-part=" + BonePattern));
             Table("leaf-foods", LeafFoods);
+            Table("period-sense", Descriptors.Append("unrelated=" + UnrelatedShare.ToString(CultureInfo.InvariantCulture)).Append("lines=" + SenseLines.ToString(CultureInfo.InvariantCulture)));
             Table("guard-prep", LinkAutoApplyGuard.PrepWords.Concat(LinkAutoApplyGuard.OneFoodNames.Select(n => "one-food=" + n)));
             Table("guard-joiners", LinkAutoApplyGuard.Joiners);
             Table("alcohol-context", new[] { AlcoholLineContext.SignatureSource() });

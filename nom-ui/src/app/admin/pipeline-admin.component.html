@@ -732,9 +732,20 @@
           <div><dt>Reductions held for undo</dt><dd data-testid="pipeline-metric-rights-retention-held">{{ sr.retentionHeld | number }}</dd></div>
           <div><dt>Recipes with a credit line</dt><dd data-testid="pipeline-metric-rights-credits">{{ sr.recipesWithCredit | number }}</dd></div>
           <div><dt>Taken from barred sources</dt><dd data-testid="pipeline-metric-rights-taken">{{ sr.takenFromBarredSources | number }}</dd></div>
-          <div><dt>Retired (forbidden sources)</dt><dd data-testid="pipeline-metric-rights-retired">{{ sr.recipesRetired ?? 0 | number }}</dd></div>
-          <div><dt>Purged (forbidden sources)</dt><dd data-testid="pipeline-metric-rights-purged">{{ sr.recipesPurged ?? 0 | number }}</dd></div>
+          <div><dt>Retired (forbidden and permission-needed sources)</dt><dd data-testid="pipeline-metric-rights-retired">{{ sr.recipesRetired ?? 0 | number }}</dd></div>
+          <div><dt>Purged (forbidden and permission-needed sources)</dt><dd data-testid="pipeline-metric-rights-purged">{{ sr.recipesPurged ?? 0 | number }}</dd></div>
         </dl>
+        @if (sr.removalByClass?.length) {
+          <h3 class="nom-pipeline__subheading">Recipes taken, retired and purged, by class</h3>
+          <ul class="nom-pipeline__list" data-testid="pipeline-rights-removal-class-list">
+            @for (c of sr.removalByClass; track c.rightsClass) {
+              <li class="nom-pipeline__list-item" data-testid="pipeline-rights-removal-class-item">
+                <span>{{ c.rightsClass }} <span class="nom-pipeline__muted">{{ c.sources | number }} source(s)</span></span>
+                <span>{{ c.taken | number }} taken · {{ c.retired | number }} retired · {{ c.purged | number }} purged</span>
+              </li>
+            }
+          </ul>
+        }
         @if (sr.removalBySource?.length) {
           <h3 class="nom-pipeline__subheading">Recipes taken, retired and purged, by barred source</h3>
           <ul class="nom-pipeline__list" data-testid="pipeline-rights-removal-list">
@@ -762,7 +773,8 @@
         <a routerLink="/admin/scraping-sources" class="nom-pipeline__link" data-testid="pipeline-source-rights-link">Open source rights</a>
         <p class="nom-pipeline__hint">
           Classes come from each source's stored check by rule; the weekly re-check derives them again and journals a change. Recipes
-          taken from forbidden sources are retired and then purged from Admin → Scraping Sources; those of permission-needed sources are kept.
+          taken from forbidden sources, and from permission-needed sources with no permission recorded, are retired and then purged from
+          Admin → Scraping Sources.
         </p>
       } @else {
         <p class="nom-pipeline__hint" data-testid="pipeline-source-rights-error">The source rights engine did not report.</p>

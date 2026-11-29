@@ -25,7 +25,7 @@ namespace Nom.Orch.Services.Support
     /// </summary>
     public static class DietRecipeText
     {
-        public const string Version = "recipe-text/9";
+        public const string Version = "recipe-text/10";
 
         /// <summary>The terms the method is not read for: words a method uses as a verb, a shape, a meat's juices or a word for what a line already names more often than as the food ("roll it in a cloth", "make into little flat cakes", "the pig's own gravy", "a smooth batter of rice", "a dough of peanut butter", "mix the nuts" of walnut meats).</summary>
         public static readonly IReadOnlyList<string> MethodSkips = new[] { "roll", "cake", "gravy", "batter", "dough", "paste", "nut", "sandwich" };
@@ -361,7 +361,8 @@ namespace Nom.Orch.Services.Support
         /// toast") is read as part of the dish, except where the recipe is itself an accompaniment (its title names a sauce, a
         /// dressing, a butter, a jelly ...: "Maître d'Hôtel Sauce ... serve with hot fish", "Banana Sauce ... serve with the
         /// fritters") or the clause leaves the choice open ("serve with cold meat or fish"): then it names what the recipe goes
-        /// with, not what it is made of (proof draws 1 to 3 of ck11); what an accompaniment's title says it is for is not read in its method ("pour over the fish" under
+        /// with, not what it is made of (proof draws 1 to 3 of ck11), except, in a clause that offers a choice, the bread,
+        /// toast, crust, noodles, rice or named sauce the dish itself is served on, in or with (<see cref="ServedOn"/>); what an accompaniment's title says it is for is not read in its method ("pour over the fish" under
         /// Sauce for Fish, "spread on meat pies" under Potato Crust for Meat Pies: proof draw 6; "pour around Baked Lake Trout" under Sauce à l'Italienne: proof draw 16). What a sentence leaves out, sends elsewhere or only compares with is not read ("instead of adding the oysters", "as in the
         /// recipe for tripe and oysters": proof draw 6; "as you do flower on frying fish": proof draw 15). Where the title names a shellfish and no line says fish, "the fish" is that
         /// shellfish ("preparing the fish as for potted shrimps" under Potted Shrimps, Diable: proof draw 17).
@@ -380,14 +381,39 @@ namespace Nom.Orch.Services.Support
                 if (s.Length == 0) continue;
                 s = Simile.Replace(Without.Replace(s, " "), " ").Trim();
                 var serving = Serving.Match(s);
-                if (serving.Success && (accompaniment || serving.Value.Contains(" or ", StringComparison.OrdinalIgnoreCase))) s = s[..serving.Index].Trim();
+                var servedOn = Array.Empty<string>();
+                if (serving.Success && (accompaniment || serving.Value.Contains(" or ", StringComparison.OrdinalIgnoreCase)))
+                {
+                    if (!accompaniment) servedOn = ServedOn(serving.Value).ToArray();
+                    s = s[..serving.Index].Trim();
+                }
                 if (accompaniment && PourAround.Match(s) is { Success: true } around) s = s[..around.Index].Trim();
                 if (accompaniment && PourOver.Match(s) is { Success: true } over) s = s[..over.Index].Trim();
                 if (servedWith != null) s = servedWith.Replace(s, " ").Trim();
                 s = Elsewise.Replace(s, " ").Trim();
                 if (shellfish) s = TheFish.Replace(s, "the shellfish");
                 if (s.Length > 0) yield return s;
+                foreach (var served in servedOn) yield return served;
             }
+        }
+
+        private static readonly Regex ServedFrom = new(@"(?<![\p{L}])(?:on|upon|in|into|over|with|between|inside)\s", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled);
+
+        private static readonly Regex ServedBase = new(@"(?<![\p{L}])(?<food>(?:(?!(?:of|or|and|a|an|the|on|upon|in|into|over|with|some|any|their|its|his|her|own|each|one|two)[\s-])[\p{L}'’]+[\s-]+)?(?:toasts?|bread|breads|sippets?|croutons?|crackers?|biscuits?|crusts?|pastry|pastries|paste|patty[\s-]+shells|noodles?|macaroni|spaghetti|vermicelli|pasta|rice|tortillas?|muffins?|waffles?|buns|rolls|wafers?)|(?!(?:of|or|and|a|an|the|with|their|its|own)\s)[\p{L}'’]+\s+sauce|sauce\s+(?!(?:boats?|pans?|tureens?|separately)(?![\p{L}]))[\p{L}'’]+)(?![\p{L}])", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled);
+
+        /// <summary>
+        /// What a serving clause that offers a choice names as what the dish itself is served on, in or with: a bread, a toast,
+        /// crackers, a crust or paste, noodles, rice, or a sauce by name ("Serve on toast with their own gravy, or use as a
+        /// garnish" under 88718 Fresh mushrooms saute in butter; "Serve one or two on a slice of toast or fried bread" under
+        /// 113768 Eggs Poached in Tomato: staging checkpoint 10, V4), each read as a food the method names as used, since
+        /// whichever the cook picks, it is eaten with the dish; the rest of such a clause ("with cold meat or fish") names what
+        /// the dish goes with and is not read.
+        /// </summary>
+        public static IEnumerable<string> ServedOn(string clause)
+        {
+            var from = ServedFrom.Match(clause);
+            if (!from.Success) return Array.Empty<string>();
+            return ServedBase.Matches(clause, from.Index).Select(m => m.Groups["food"].Value.Trim()).Where(f => f.Length > 0).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
         }
 
         private static readonly Regex ServedIn = new(@"^.*\p{L}.*(?<![\p{L}])(?:with|in|on)\s+(?:[\p{L}'’-]+\s+){0,3}(?:sauces?|dressings?|butters?|gravy|gravies|relish(?:es)?|jell(?:y|ies))\W*$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled);

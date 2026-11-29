@@ -1,13 +1,14 @@
 \pset footer off
 BEGIN READ ONLY;
 WITH host AS (
-    SELECT regexp_replace(lower(s."Domain"), '^www\.', '') AS bare
+    SELECT regexp_replace(lower(s."Domain"), '^www\.', '') AS bare,
+           CASE WHEN bool_or(s."RightsClass" = 'forbidden') THEN 'forbidden' ELSE 'permission-needed' END AS class
     FROM recipe."ScrapingSource" s
     WHERE s."Kind" = 'web' AND s."IsDeleted" = false
     GROUP BY regexp_replace(lower(s."Domain"), '^www\.', '')
-    HAVING bool_and(s."RightsClass" = 'forbidden' AND s."PermissionRecordedAtUtc" IS NULL)
+    HAVING bool_and(coalesce(s."RightsClass" IN ('forbidden', 'permission-needed') AND s."PermissionRecordedAtUtc" IS NULL, false))
 ), taken AS (
-    SELECT h.bare, r."Id", r."IsDeleted", r."CurationStatusId"
+    SELECT h.class, h.bare, r."Id", r."IsDeleted", r."CurationStatusId"
     FROM host h
     JOIN recipe."Recipe" r
       ON r."SourceUrl" LIKE 'https://' || h.bare || '/%' OR r."SourceUrl" LIKE 'http://' || h.bare || '/%'
@@ -19,7 +20,7 @@ WITH host AS (
     JOIN reference."Reference" ft ON ft."Id" = f."FeedbackTypeId" AND ft."Name" = 'Approval' AND NOT ft."IsDeleted"
     WHERE NOT f."IsDeleted"
 )
-SELECT t.bare AS host,
+SELECT t.class, t.bare AS host,
        count(*) AS recipes,
        count(*) FILTER (WHERE t."IsDeleted") AS already_deleted,
        count(*) FILTER (WHERE EXISTS (SELECT 1 FROM recipe."RecipeRemoval" x WHERE x."RecipeId" = t."Id" AND x."UndoneAtUtc" IS NULL)) AS removed,
@@ -36,6 +37,6 @@ SELECT t.bare AS host,
        count(*) FILTER (WHERE t."CurationStatusId" = 9003
                         AND NOT EXISTS (SELECT 1 FROM approval f WHERE f."EntityId" = t."Id")) AS approved_unrecorded
 FROM taken t
-GROUP BY ROLLUP (t.bare)
-ORDER BY t.bare NULLS LAST;
+GROUP BY ROLLUP (t.class, t.bare)
+ORDER BY t.class NULLS LAST, t.bare NULLS LAST;
 ROLLBACK;

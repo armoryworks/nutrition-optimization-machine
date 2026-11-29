@@ -16,6 +16,7 @@ public class ReferenceEntityConfiguration : IEntityTypeConfiguration<ReferenceEn
 
         // Properties
         builder.Property(e => e.Name).IsRequired();
+        builder.Property(e => e.RestrictionKind).HasMaxLength(32);
 
         // Many-to-many: Reference <-> ReferenceGroup via join table ReferenceIndex
         builder.HasMany(r => r.Groups)

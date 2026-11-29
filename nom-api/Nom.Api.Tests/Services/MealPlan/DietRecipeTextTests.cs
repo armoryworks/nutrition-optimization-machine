@@ -122,6 +122,20 @@ namespace Nom.Api.Tests.Services.MealPlan
         }
 
         [Fact]
+        public void What_a_serving_clause_that_offers_a_choice_names_as_the_dishs_bread_crust_or_sauce_is_read()
+        {
+            DietRecipeText.Sentences("Saute slowly for about ten minutes. Serve on toast with their own gravy, or use as a garnish for entrees, stews, etc.", "Fresh mushrooms saute in butter")
+                .Should().Contain("toast", "88718, staging checkpoint 10, V4: the toast is eaten with the dish whichever use the cook picks");
+            DietRecipeText.Sentences("Serve one or two on a slice of toast or fried bread.", "Eggs Poached in Tomato").Should().Contain(new[] { "toast", "fried bread" }, "113768");
+            DietRecipeText.Sentences("Serve on thin crackers, hot shredded-wheat or granose biscuit, or on bread toasted on but one side.").Should().Contain(new[] { "thin crackers", "granose biscuit", "bread" });
+            DietRecipeText.Sentences("Serve with lobster, anchovy, or shrimp sauce and melted butter.").Should().Contain("shrimp sauce");
+            DietRecipeText.Sentences("Serve with cold meat or fish.").Should().BeEmpty("the clause names what the dish goes with, which is no bread, crust or sauce");
+            DietRecipeText.Sentences("Serve on toast or with fritters.", "Banana Sauce").Should().BeEmpty("a sauce is what the dish it is served on goes with");
+            DietRecipeText.ServedOn("serve in a boat or in cups").Should().BeEmpty();
+            DietRecipeText.ServedOn("serve with gravy in the pan, or with sauce Robert").Should().Equal("sauce Robert");
+        }
+
+        [Fact]
         public void A_recipe_whose_lines_are_not_the_whole_recipe_has_its_title_read()
         {
             DietRecipeText.RefersElsewhere(new[] { "mixture as for marbles", "chopped tomatoes" }).Should().BeTrue();

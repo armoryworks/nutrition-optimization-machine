@@ -1,0 +1,103 @@
+@use 'variables' as vars;
+
+.nom-diet-tier {
+  margin-bottom: vars.$spacing-6;
+  padding: vars.$spacing-4;
+  border: 1px solid var(--mat-sys-outline-variant);
+  border-radius: 8px;
+}
+
+.nom-diet-tier__head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: vars.$spacing-3;
+
+  h2 {
+    font-size: vars.$font-size-lg;
+    font-weight: vars.$font-weight-semibold;
+    margin: 0;
+  }
+
+  p {
+    margin: vars.$spacing-1 0 0;
+    font-size: vars.$font-size-xs;
+    color: var(--mat-sys-on-surface-variant);
+  }
+}
+
+.nom-diet-tier__loading {
+  display: flex;
+  justify-content: center;
+  padding: vars.$spacing-4;
+}
+
+.nom-diet-tier__settings {
+  display: flex;
+  flex-wrap: wrap;
+  gap: vars.$spacing-2;
+  margin: vars.$spacing-3 0;
+}
+
+.nom-diet-tier__setting {
+  padding: vars.$spacing-1 vars.$spacing-2;
+  border-radius: 999px;
+  font-size: vars.$font-size-xs;
+  background: var(--mat-sys-surface-container);
+  color: var(--mat-sys-on-surface-variant);
+
+  &--on {
+    background: var(--mat-sys-primary-container);
+    color: var(--mat-sys-on-primary-container);
+  }
+}
+
+.nom-diet-tier__figures {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+  gap: vars.$spacing-2;
+  margin: 0 0 vars.$spacing-3;
+
+  dt {
+    font-size: vars.$font-size-xs;
+    color: var(--mat-sys-on-surface-variant);
+  }
+
+  dd {
+    margin: 0;
+    font-weight: vars.$font-weight-semibold;
+  }
+}
+
+.nom-diet-tier__warning {
+  font-size: vars.$font-size-xs;
+  color: var(--mat-sys-error);
+}
+
+.nom-diet-tier__empty {
+  font-size: vars.$font-size-xs;
+  color: var(--mat-sys-on-surface-variant);
+}
+
+.nom-diet-tier__table-wrap {
+  overflow-x: auto;
+}
+
+.nom-diet-tier__table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: vars.$font-size-xs;
+
+  th,
+  td {
+    padding: vars.$spacing-1 vars.$spacing-2;
+    text-align: right;
+    white-space: nowrap;
+    border-bottom: 1px solid var(--mat-sys-outline-variant);
+  }
+
+  th[scope='row'],
+  thead th:first-child {
+    text-align: left;
+  }
+}

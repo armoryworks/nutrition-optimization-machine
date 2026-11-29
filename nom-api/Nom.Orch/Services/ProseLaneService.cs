@@ -225,7 +225,7 @@ namespace Nom.Orch.Services
                 .ThenBy(r => r.ProseRewriteAttemptedAt)
                 .ThenBy(r => r.Id);
 
-        /// <summary>The source classes whose recipes the lane never takes: they stay withheld until the owner decides those sources (staging checkpoint 8).</summary>
+        /// <summary>The source classes whose recipes the lane never takes: they stay withheld until they are retired (staging checkpoint 8; owner's answers of 2026-11-24 and 2026-11-29).</summary>
         public static readonly string[] KeptOutClasses = { SourceRightsRule.PermissionNeeded, SourceRightsRule.Forbidden };
 
         /// <summary>

@@ -4,7 +4,8 @@ using System.Collections.Generic;
 namespace Nom.Orch.Models.Recipe
 {
     /// <summary>
-    /// What a removal stage did, or, as a dry run, would do: the retire of recipes taken from forbidden sources, its undo
+    /// What a removal stage did, or, as a dry run, would do: the retire of recipes taken from forbidden sources and from
+    /// permission-needed sources with no permission recorded, its undo
     /// by stamp, or the purge of their stored source wording. A dry run and its apply give the same figures.
     /// </summary>
     public class RecipeRemovalReportModel
@@ -99,9 +100,25 @@ namespace Nom.Orch.Models.Recipe
         public string Domain { get; set; } = string.Empty;
         public string? RightsClass { get; set; }
 
-        /// <summary>The source's effective class is forbidden on every row of its host, so its recipes may be removed.</summary>
+        /// <summary>The class its recipes are removed under (forbidden or permission-needed), or null when the host does not qualify.</summary>
+        public string? RemovalClass { get; set; }
+
+        /// <summary>Every row of the source's host is forbidden or permission-needed in effect (no permission recorded), so its recipes may be removed.</summary>
         public bool Removable { get; set; }
 
+        public int Taken { get; set; }
+        public int Retired { get; set; }
+        public int Purged { get; set; }
+    }
+
+    /// <summary>
+    /// Per removed class: the qualifying sources and the recipes still taken from them, and the recipes retired (not undone,
+    /// the purged ones included) and purged under that class.
+    /// </summary>
+    public class RecipeRemovalClassFiguresModel
+    {
+        public string RightsClass { get; set; } = string.Empty;
+        public int Sources { get; set; }
         public int Taken { get; set; }
         public int Retired { get; set; }
         public int Purged { get; set; }
@@ -112,6 +129,9 @@ namespace Nom.Orch.Models.Recipe
         public int Retired { get; set; }
         public int Purged { get; set; }
         public List<RecipeRemovalFiguresModel> BySource { get; set; } = new();
+
+        /// <summary>The figures for forbidden and for permission-needed sources, in that order.</summary>
+        public List<RecipeRemovalClassFiguresModel> ByClass { get; set; } = new();
         public List<RecipeRemovalRunModel> Runs { get; set; } = new();
         public RecipeRemovalRunModel? Unfinished { get; set; }
     }

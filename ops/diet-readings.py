@@ -20,7 +20,15 @@ RULES
    none, so --model and --prompt (from the run's report, e.g. 27de91bd21cc1e9f) must be given and
    --set names the scorer's set (its diet-second-reader.tsv, or a folder holding such files): the
    recipe's title, lines and method there are sent as the text, and nom-api signs them as the lane
-   does. A line whose text cannot be found is not sent.
+   does. A line whose text cannot be found is not sent. Where a set holds the recipe, its text is
+   sent beside any signature, and nom-api decides by the text; the signature takes the lines in
+   text order, so a set that listed lines sharing a place in another order still matches.
+4. sets PICKS --out DIR makes the scorer's sets from the text the lane reads (GET
+   /api/DietAdmin/second-reader/texts: one function builds the text the lane, the gate and the sets
+   read), 30 recipes a folder (cNN/diet-second-reader.tsv with model-lanes.json), and DIR/texts.jsonl
+   with each recipe's signature. PICKS has one recipe id a line, optionally a tab and the type the
+   row is scored for. A recipe whose text holds the set's separator " ¦ " is not written, nor one
+   nom-api does not give (withheld, copied or facts-only wording is read on the server only).
 3. Nothing is fetched but nom-api, authenticated as a curation admin (X-Api-Key or Bearer). A dry
    run unless --apply; every reading taken is journaled (DietReadingImport) under the stamp nom-api
    returns, one stamp per batch of 5,000. undo STAMP takes a batch back (a dry run unless --apply);
@@ -32,6 +40,7 @@ USAGE
     ./ops/diet-readings.py export --out readings.jsonl
     ./ops/diet-readings.py import readings.jsonl [--apply]
     ./ops/diet-readings.py import ans/mistral-small_24b.c00.jsonl --model mistral-small:24b --prompt 27de91bd21cc1e9f --set sets/ [--apply]
+    ./ops/diet-readings.py sets picks.tsv --out sets/
     ./ops/diet-readings.py undo 2026-11-28T10:00:00.000Z [--apply]
 """
 
@@ -49,10 +58,15 @@ import urllib.request
 EXPORT_PATH = "/api/DietAdmin/second-reader/readings"
 IMPORT_PATH = "/api/DietAdmin/second-reader/readings/import"
 UNDO_PATH = "/api/DietAdmin/second-reader/readings/import/undo"
+TEXTS_PATH = "/api/DietAdmin/second-reader/texts"
 USER_AGENT = "nom-ops-diet-readings/1"
 SET_FILE = "diet-second-reader.tsv"
+SET_COLUMNS = ("id", "recipe", "type", "title", "lines", "method", "truth", "rules", "kind", "weight", "frame", "status", "source", "note")
+DEFAULT_TYPE = "Celiac Disease"
+DEFAULT_LANES = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "nom-api", "Nom.Api.Tests", "Fixtures", "Golden", "model-lanes.json")
 STEP_SEPARATOR = " ¦ "
 BATCH = 5000
+TEXT_BATCH = 500
 
 
 class NomApi:
@@ -133,13 +147,76 @@ def items_of(path: str, model: str | None, prompt: str | None, texts: dict[int, 
                 continue
             if entry.get("text"):
                 item["textSignature"] = entry["text"]
-            elif recipe in texts:
+            if recipe in texts:
                 item["text"] = texts[recipe]
-            else:
+            if "text" not in item and "textSignature" not in item:
                 problems.append(f"{label}: recipe {recipe} has no text signature and is in no --set")
                 continue
             items.append(item)
     return items, problems
+
+
+def read_picks(path: str) -> tuple[list[tuple[int, str]], list[str]]:
+    """The recipes of a picks file: one per line, the recipe id and optionally a tab and the restriction type the row is scored for."""
+    picks: list[tuple[int, str]] = []
+    problems: list[str] = []
+    seen: set[int] = set()
+    with open(path, encoding="utf-8") as handle:
+        for number, line in enumerate(handle, start=1):
+            cells = line.rstrip("\n").split("\t")
+            if not cells[0].strip() or cells[0].startswith("#"):
+                continue
+            if not cells[0].strip().isdigit():
+                problems.append(f"{path}:{number}: no recipe id")
+                continue
+            recipe = int(cells[0])
+            if recipe in seen:
+                continue
+            seen.add(recipe)
+            picks.append((recipe, cells[1].strip() if len(cells) > 1 and cells[1].strip() else DEFAULT_TYPE))
+    return picks, problems
+
+
+def cell(values: list[str]) -> str | None:
+    """A set cell of lines or steps as the scorer reads it (split on " ¦ "); None where a value holds the separator or a tab, which would change the text."""
+    if any(STEP_SEPARATOR.strip() in v or "\t" in v for v in values):
+        return None
+    return STEP_SEPARATOR.join(" ".join(v.split()) for v in values) if values else "-"
+
+
+def write_sets(texts: list[dict], picks: list[tuple[int, str]], out: str, size: int, lanes: str) -> tuple[int, list[str]]:
+    """Writes the scorer's sets (out/cNN/diet-second-reader.tsv with model-lanes.json) of the texts nom-api gave, in pick order."""
+    by_id = {t["recipeId"]: t for t in texts}
+    problems: list[str] = []
+    rows: list[str] = []
+    signatures: list[str] = []
+    for recipe, kind in picks:
+        text = by_id.get(recipe)
+        if text is None:
+            problems.append(f"recipe {recipe}: not given: retired, outside the lane's scope, or its wording is not served (the lane reads it on the server only)")
+            continue
+        lines, method = cell(text["lines"]), cell(text["method"])
+        title = " ".join((text["title"] or "").split())
+        if lines is None or method is None or STEP_SEPARATOR.strip() in title:
+            problems.append(f"recipe {recipe}: its text holds the set's separator, so a set cannot carry it unchanged")
+            continue
+        rows.append("\t".join([f"set-{recipe}", str(recipe), kind, title, lines, method, "doubtful", "shown", "pending", "", "", "agent", "ops/diet-readings.py sets", "pair reading only"]))
+        signatures.append(json.dumps({"recipe": recipe, "text": text["textSignature"]}))
+    count = 0
+    for start in range(0, len(rows), size):
+        folder = os.path.join(out, f"c{start // size:02d}")
+        os.makedirs(folder, exist_ok=True)
+        with open(os.path.join(folder, SET_FILE), "w", encoding="utf-8", newline="") as handle:
+            handle.write("\t".join(SET_COLUMNS) + "\n")
+            for row in rows[start:start + size]:
+                handle.write(row + "\n")
+        with open(lanes, encoding="utf-8") as src, open(os.path.join(folder, "model-lanes.json"), "w", encoding="utf-8") as dst:
+            dst.write(src.read())
+        count += 1
+    with open(os.path.join(out, "texts.jsonl"), "w", encoding="utf-8") as handle:
+        for line in signatures:
+            handle.write(line + "\n")
+    return count, problems
 
 
 def merge(reports: list[dict]) -> dict:
@@ -165,6 +242,11 @@ def main(argv: list[str] | None = None, call=None) -> int:
     im.add_argument("--prompt")
     im.add_argument("--set", action="append", default=[], help="the scorer's diet-second-reader.tsv, or a folder of them")
     im.add_argument("--apply", action="store_true")
+    st = sub.add_parser("sets", help="make the offline scorer's sets of recipes from the text the lane reads")
+    st.add_argument("picks", help="one recipe id a line, optionally a tab and the restriction type the row is scored for")
+    st.add_argument("--out", required=True)
+    st.add_argument("--size", type=int, default=30)
+    st.add_argument("--lanes", default=DEFAULT_LANES, help="the model-lanes.json copied into each set")
     un = sub.add_parser("undo", help="take back an import batch by its stamp; a dry run unless --apply")
     un.add_argument("stamp")
     un.add_argument("--apply", action="store_true")
@@ -203,6 +285,17 @@ def main(argv: list[str] | None = None, call=None) -> int:
     if args.command == "undo":
         print(json.dumps(call("POST", UNDO_PATH, {"stamp": args.stamp, "apply": str(args.apply).lower()}), indent=2))
         return 0
+    if args.command == "sets":
+        picks, problems = read_picks(args.picks)
+        texts: list[dict] = []
+        ids = [p[0] for p in picks]
+        for i in range(0, len(ids), TEXT_BATCH):
+            texts.extend(call("GET", TEXTS_PATH, {"recipes": ",".join(str(r) for r in ids[i:i + TEXT_BATCH])}) or [])
+        sets, left = write_sets(texts, picks, args.out, max(1, args.size), args.lanes)
+        for problem in problems + left:
+            print(problem, file=sys.stderr)
+        print(json.dumps({"recipes": len(picks) - len(left), "notWritten": len(problems) + len(left), "sets": sets, "out": args.out}), file=sys.stderr)
+        return 0 if not problems and not left else 2
 
     after = 0
     written = 0

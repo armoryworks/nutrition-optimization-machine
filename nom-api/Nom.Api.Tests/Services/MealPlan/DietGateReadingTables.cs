@@ -146,8 +146,10 @@ namespace Nom.Api.Tests.Services.MealPlan
             var punch = Recipe("Punch", (brandy.Id, "1 cup brandy"), (fish.Id, "1 cod"));
             db.Recipes.AddRange(bread, consomme, soupRecipe, hash, punch);
             db.PlatformFeatures.Add(new Nom.Data.Platform.PlatformFeatureEntity { Key = DietSecondGate.FeatureKey, IsEnabled = true });
+            db.PlatformFeatures.Add(new Nom.Data.Platform.PlatformFeatureEntity { Key = DietAllergyTier.FeatureKey, IsEnabled = true });
             await db.SaveChangesAsync();
             db.RecipeDietReadings.Add(new RecipeDietReadingEntity { RecipeId = bread.Id, Model = DietSecondGate.Pair[0], PromptSignature = Nom.Orch.Services.OllamaDietSecondReader.Signature, TextSignature = "t", StoreVersion = DietSecondGate.Version, Readable = true, Verdicts = "fffffffffff", ReadAt = DateTime.UtcNow });
+            db.RecipeDietThirdReadings.Add(new RecipeDietThirdReadingEntity { RecipeId = bread.Id, RestrictionTypeId = 1, TextSignature = "t", Reader = "r", ReaderVersion = "1", ReadAt = DateTime.UtcNow, Clear = true, Evidence = "e", ImportedAt = DateTime.UtcNow });
             await db.SaveChangesAsync();
             await DefaultRestrictionCriteria.EnsureAsync(db);
         }

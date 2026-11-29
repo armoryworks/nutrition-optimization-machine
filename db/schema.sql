@@ -2,7 +2,7 @@
 -- PostgreSQL database dump
 --
 
-\restrict EFuImgenWVSPYYCpr8p0lP90bRUKDiaik7SZ34MC31pDrQjnCHK2zb3ph6aQMqd
+\restrict FkXAkkv3Jm2U1ufiGqEkO9B1y1fwDsoFUhNm68ttwwq1AZwdaE9HS0NjXUE1pzj
 
 -- Dumped from database version 16.15 (Debian 16.15-1.pgdg13+2)
 -- Dumped by pg_dump version 16.15 (Ubuntu 16.15-0ubuntu0.24.04.1)
@@ -208,12 +208,12 @@ DECLARE
     moved boolean;
 BEGIN
     IF TG_OP = 'INSERT' THEN
-        moved := EXISTS (SELECT 1 FROM new_rows n WHERE n."Key" = 'diet-second-reader-gate');
+        moved := EXISTS (SELECT 1 FROM new_rows n WHERE n."Key" IN ('diet-second-reader-gate', 'diet-allergy-tier'));
     ELSIF TG_OP = 'DELETE' THEN
-        moved := EXISTS (SELECT 1 FROM old_rows o WHERE o."Key" = 'diet-second-reader-gate');
+        moved := EXISTS (SELECT 1 FROM old_rows o WHERE o."Key" IN ('diet-second-reader-gate', 'diet-allergy-tier'));
     ELSE
         moved := EXISTS (SELECT 1 FROM new_rows n FULL JOIN old_rows o ON o."Id" = n."Id"
-                         WHERE 'diet-second-reader-gate' IN (n."Key", o."Key")
+                         WHERE (n."Key" IN ('diet-second-reader-gate', 'diet-allergy-tier') OR o."Key" IN ('diet-second-reader-gate', 'diet-allergy-tier'))
                            AND (o."Key", o."IsEnabled", o."IsDeleted") IS DISTINCT FROM (n."Key", n."IsEnabled", n."IsDeleted"));
     END IF;
     IF moved THEN
@@ -391,7 +391,7 @@ CREATE FUNCTION plan."DietGateReadingsWritten"() RETURNS trigger
     AS $$
 BEGIN
     IF NOT EXISTS (SELECT 1 FROM auth."PlatformFeature" f
-                   WHERE f."Key" = 'diet-second-reader-gate' AND f."IsEnabled" AND NOT f."IsDeleted") THEN
+                   WHERE f."Key" IN ('diet-second-reader-gate', 'diet-allergy-tier') AND f."IsEnabled" AND NOT f."IsDeleted") THEN
         RETURN NULL;
     END IF;
     IF TG_OP = 'INSERT' THEN
@@ -462,13 +462,16 @@ $$;
 CREATE FUNCTION plan."DietGateStepsWritten"() RETURNS trigger
     LANGUAGE plpgsql
     AS $$
+DECLARE
+    wide boolean := EXISTS (SELECT 1 FROM auth."PlatformFeature" f
+                            WHERE f."Key" IN ('diet-second-reader-gate', 'diet-allergy-tier') AND f."IsEnabled" AND NOT f."IsDeleted");
 BEGIN
     IF TG_OP = 'INSERT' THEN
         PERFORM plan."DietGateClearRecipes"(ARRAY(
-            SELECT DISTINCT n."RecipeId" FROM new_rows n JOIN recipe."Recipe" r ON r."Id" = n."RecipeId" WHERE r."ScrapedAtUtc" IS NOT NULL));
+            SELECT DISTINCT n."RecipeId" FROM new_rows n JOIN recipe."Recipe" r ON r."Id" = n."RecipeId" WHERE wide OR r."ScrapedAtUtc" IS NOT NULL));
     ELSIF TG_OP = 'DELETE' THEN
         PERFORM plan."DietGateClearRecipes"(ARRAY(
-            SELECT DISTINCT o."RecipeId" FROM old_rows o JOIN recipe."Recipe" r ON r."Id" = o."RecipeId" WHERE r."ScrapedAtUtc" IS NOT NULL));
+            SELECT DISTINCT o."RecipeId" FROM old_rows o JOIN recipe."Recipe" r ON r."Id" = o."RecipeId" WHERE wide OR r."ScrapedAtUtc" IS NOT NULL));
     ELSE
         PERFORM plan."DietGateClearRecipes"(ARRAY(
             SELECT DISTINCT x."RecipeId" FROM (
@@ -479,7 +482,36 @@ BEGIN
                 UNION
                 SELECT o."RecipeId" FROM old_rows o
                 WHERE NOT EXISTS (SELECT 1 FROM new_rows n WHERE n."RecipeId" = o."RecipeId" AND n."StepNumber" = o."StepNumber")) x
-            JOIN recipe."Recipe" r ON r."Id" = x."RecipeId" WHERE r."ScrapedAtUtc" IS NOT NULL));
+            JOIN recipe."Recipe" r ON r."Id" = x."RecipeId" WHERE wide OR r."ScrapedAtUtc" IS NOT NULL));
+    END IF;
+    RETURN NULL;
+END;
+$$;
+
+
+--
+-- Name: DietGateThirdReadingsWritten(); Type: FUNCTION; Schema: plan; Owner: -
+--
+
+CREATE FUNCTION plan."DietGateThirdReadingsWritten"() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+    IF NOT EXISTS (SELECT 1 FROM auth."PlatformFeature" f
+                   WHERE f."Key" = 'diet-allergy-tier' AND f."IsEnabled" AND NOT f."IsDeleted") THEN
+        RETURN NULL;
+    END IF;
+    IF TG_OP = 'INSERT' THEN
+        PERFORM plan."DietGateHoldRecipes"(ARRAY(SELECT n."RecipeId" FROM new_rows n));
+    ELSIF TG_OP = 'DELETE' THEN
+        PERFORM plan."DietGateHoldRecipes"(ARRAY(SELECT o."RecipeId" FROM old_rows o));
+    ELSE
+        PERFORM plan."DietGateHoldRecipes"(ARRAY(
+            SELECT n."RecipeId" FROM new_rows n JOIN old_rows o ON o."Id" = n."Id"
+            WHERE (o."RecipeId", o."RestrictionTypeId", o."TextSignature", o."Clear") IS DISTINCT FROM (n."RecipeId", n."RestrictionTypeId", n."TextSignature", n."Clear")
+            UNION
+            SELECT o."RecipeId" FROM new_rows n JOIN old_rows o ON o."Id" = n."Id"
+            WHERE (o."RecipeId", o."RestrictionTypeId", o."TextSignature", o."Clear") IS DISTINCT FROM (n."RecipeId", n."RestrictionTypeId", n."TextSignature", n."Clear")));
     END IF;
     RETURN NULL;
 END;
@@ -2677,6 +2709,40 @@ CREATE TABLE plan."RecipeDietReading" (
     "Answer" jsonb,
     "Seconds" double precision NOT NULL,
     "ReadAt" timestamp with time zone NOT NULL
+);
+
+
+--
+-- Name: RecipeDietThirdReading; Type: TABLE; Schema: plan; Owner: -
+--
+
+CREATE TABLE plan."RecipeDietThirdReading" (
+    "Id" bigint NOT NULL,
+    "RecipeId" bigint NOT NULL,
+    "RestrictionTypeId" bigint NOT NULL,
+    "TextSignature" character varying(32) NOT NULL,
+    "Reader" character varying(100) NOT NULL,
+    "ReaderVersion" character varying(100) NOT NULL,
+    "ReadAt" timestamp with time zone NOT NULL,
+    "Clear" boolean NOT NULL,
+    "Food" character varying(100),
+    "Evidence" character varying(255) NOT NULL,
+    "ImportedAt" timestamp with time zone NOT NULL,
+    "ImportedByPersonId" bigint NOT NULL
+);
+
+
+--
+-- Name: RecipeDietThirdReading_Id_seq; Type: SEQUENCE; Schema: plan; Owner: -
+--
+
+ALTER TABLE plan."RecipeDietThirdReading" ALTER COLUMN "Id" ADD GENERATED BY DEFAULT AS IDENTITY (
+    SEQUENCE NAME plan."RecipeDietThirdReading_Id_seq"
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1
 );
 
 
@@ -5028,6 +5094,7 @@ CREATE TABLE reference."Reference" (
     "Id" bigint NOT NULL,
     "Name" text NOT NULL,
     "Description" text,
+    "RestrictionKind" character varying(32),
     "CreatedDate" timestamp with time zone NOT NULL,
     "CreatedByPersonId" bigint,
     "LastModifiedDate" timestamp with time zone,
@@ -6153,6 +6220,14 @@ ALTER TABLE ONLY plan."RecipeDietJudgedHold"
 
 ALTER TABLE ONLY plan."RecipeDietReading"
     ADD CONSTRAINT "PK_RecipeDietReading" PRIMARY KEY ("RecipeId", "Model");
+
+
+--
+-- Name: RecipeDietThirdReading PK_RecipeDietThirdReading; Type: CONSTRAINT; Schema: plan; Owner: -
+--
+
+ALTER TABLE ONLY plan."RecipeDietThirdReading"
+    ADD CONSTRAINT "PK_RecipeDietThirdReading" PRIMARY KEY ("Id");
 
 
 --
@@ -7706,6 +7781,20 @@ CREATE INDEX "IX_RecipeDietReading_ReadAt" ON plan."RecipeDietReading" USING btr
 
 
 --
+-- Name: IX_RecipeDietThirdReading_ImportedAt; Type: INDEX; Schema: plan; Owner: -
+--
+
+CREATE INDEX "IX_RecipeDietThirdReading_ImportedAt" ON plan."RecipeDietThirdReading" USING btree ("ImportedAt");
+
+
+--
+-- Name: IX_RecipeDietThirdReading_RecipeId_RestrictionTypeId; Type: INDEX; Schema: plan; Owner: -
+--
+
+CREATE UNIQUE INDEX "IX_RecipeDietThirdReading_RecipeId_RestrictionTypeId" ON plan."RecipeDietThirdReading" USING btree ("RecipeId", "RestrictionTypeId");
+
+
+--
 -- Name: IX_RestrictionCriterion_IngredientId; Type: INDEX; Schema: plan; Owner: -
 --
 
@@ -8998,6 +9087,27 @@ CREATE TRIGGER "DietGateReadingsInserted" AFTER INSERT ON plan."RecipeDietReadin
 --
 
 CREATE TRIGGER "DietGateReadingsUpdated" AFTER UPDATE ON plan."RecipeDietReading" REFERENCING OLD TABLE AS old_rows NEW TABLE AS new_rows FOR EACH STATEMENT EXECUTE FUNCTION plan."DietGateReadingsWritten"();
+
+
+--
+-- Name: RecipeDietThirdReading DietGateThirdReadingsDeleted; Type: TRIGGER; Schema: plan; Owner: -
+--
+
+CREATE TRIGGER "DietGateThirdReadingsDeleted" AFTER DELETE ON plan."RecipeDietThirdReading" REFERENCING OLD TABLE AS old_rows FOR EACH STATEMENT EXECUTE FUNCTION plan."DietGateThirdReadingsWritten"();
+
+
+--
+-- Name: RecipeDietThirdReading DietGateThirdReadingsInserted; Type: TRIGGER; Schema: plan; Owner: -
+--
+
+CREATE TRIGGER "DietGateThirdReadingsInserted" AFTER INSERT ON plan."RecipeDietThirdReading" REFERENCING NEW TABLE AS new_rows FOR EACH STATEMENT EXECUTE FUNCTION plan."DietGateThirdReadingsWritten"();
+
+
+--
+-- Name: RecipeDietThirdReading DietGateThirdReadingsUpdated; Type: TRIGGER; Schema: plan; Owner: -
+--
+
+CREATE TRIGGER "DietGateThirdReadingsUpdated" AFTER UPDATE ON plan."RecipeDietThirdReading" REFERENCING OLD TABLE AS old_rows NEW TABLE AS new_rows FOR EACH STATEMENT EXECUTE FUNCTION plan."DietGateThirdReadingsWritten"();
 
 
 --
@@ -10992,5 +11102,5 @@ ALTER TABLE ONLY shopping."ShoppingTrip"
 -- PostgreSQL database dump complete
 --
 
-\unrestrict EFuImgenWVSPYYCpr8p0lP90bRUKDiaik7SZ34MC31pDrQjnCHK2zb3ph6aQMqd
+\unrestrict FkXAkkv3Jm2U1ufiGqEkO9B1y1fwDsoFUhNm68ttwwq1AZwdaE9HS0NjXUE1pzj
 

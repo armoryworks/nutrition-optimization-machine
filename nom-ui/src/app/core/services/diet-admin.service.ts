@@ -3,6 +3,7 @@ import { HttpClient } from '@angular/common/http';
 import { Observable } from 'rxjs';
 import { environment } from '../../../environments/environment';
 import {
+  DietAllergyTierReport,
   RestrictionGroupModel,
   RestrictionCategoryModel,
   RestrictionCriterionModel,
@@ -40,5 +41,9 @@ export class DietAdminService {
 
   deleteCriterion(criterionId: number): Observable<void> {
     return this.http.delete<void>(`${this.apiUrl}/criteria/${criterionId}`);
+  }
+
+  getAllergyTier(): Observable<DietAllergyTierReport> {
+    return this.http.get<DietAllergyTierReport>(`${this.apiUrl}/allergy-tier`);
   }
 }

@@ -91,13 +91,16 @@ $$;
 
 CREATE OR REPLACE FUNCTION plan."DietGateStepsWritten"() RETURNS trigger
     LANGUAGE plpgsql AS $$
+DECLARE
+    wide boolean := EXISTS (SELECT 1 FROM auth."PlatformFeature" f
+                            WHERE f."Key" IN ('diet-second-reader-gate', 'diet-allergy-tier') AND f."IsEnabled" AND NOT f."IsDeleted");
 BEGIN
     IF TG_OP = 'INSERT' THEN
         PERFORM plan."DietGateClearRecipes"(ARRAY(
-            SELECT DISTINCT n."RecipeId" FROM new_rows n JOIN recipe."Recipe" r ON r."Id" = n."RecipeId" WHERE r."ScrapedAtUtc" IS NOT NULL));
+            SELECT DISTINCT n."RecipeId" FROM new_rows n JOIN recipe."Recipe" r ON r."Id" = n."RecipeId" WHERE wide OR r."ScrapedAtUtc" IS NOT NULL));
     ELSIF TG_OP = 'DELETE' THEN
         PERFORM plan."DietGateClearRecipes"(ARRAY(
-            SELECT DISTINCT o."RecipeId" FROM old_rows o JOIN recipe."Recipe" r ON r."Id" = o."RecipeId" WHERE r."ScrapedAtUtc" IS NOT NULL));
+            SELECT DISTINCT o."RecipeId" FROM old_rows o JOIN recipe."Recipe" r ON r."Id" = o."RecipeId" WHERE wide OR r."ScrapedAtUtc" IS NOT NULL));
     ELSE
         PERFORM plan."DietGateClearRecipes"(ARRAY(
             SELECT DISTINCT x."RecipeId" FROM (
@@ -108,7 +111,7 @@ BEGIN
                 UNION
                 SELECT o."RecipeId" FROM old_rows o
                 WHERE NOT EXISTS (SELECT 1 FROM new_rows n WHERE n."RecipeId" = o."RecipeId" AND n."StepNumber" = o."StepNumber")) x
-            JOIN recipe."Recipe" r ON r."Id" = x."RecipeId" WHERE r."ScrapedAtUtc" IS NOT NULL));
+            JOIN recipe."Recipe" r ON r."Id" = x."RecipeId" WHERE wide OR r."ScrapedAtUtc" IS NOT NULL));
     END IF;
     RETURN NULL;
 END;
@@ -287,7 +290,7 @@ CREATE OR REPLACE FUNCTION plan."DietGateReadingsWritten"() RETURNS trigger
     LANGUAGE plpgsql AS $$
 BEGIN
     IF NOT EXISTS (SELECT 1 FROM auth."PlatformFeature" f
-                   WHERE f."Key" = 'diet-second-reader-gate' AND f."IsEnabled" AND NOT f."IsDeleted") THEN
+                   WHERE f."Key" IN ('diet-second-reader-gate', 'diet-allergy-tier') AND f."IsEnabled" AND NOT f."IsDeleted") THEN
         RETURN NULL;
     END IF;
     IF TG_OP = 'INSERT' THEN
@@ -329,18 +332,41 @@ BEGIN
 END;
 $$;
 
+CREATE OR REPLACE FUNCTION plan."DietGateThirdReadingsWritten"() RETURNS trigger
+    LANGUAGE plpgsql AS $$
+BEGIN
+    IF NOT EXISTS (SELECT 1 FROM auth."PlatformFeature" f
+                   WHERE f."Key" = 'diet-allergy-tier' AND f."IsEnabled" AND NOT f."IsDeleted") THEN
+        RETURN NULL;
+    END IF;
+    IF TG_OP = 'INSERT' THEN
+        PERFORM plan."DietGateHoldRecipes"(ARRAY(SELECT n."RecipeId" FROM new_rows n));
+    ELSIF TG_OP = 'DELETE' THEN
+        PERFORM plan."DietGateHoldRecipes"(ARRAY(SELECT o."RecipeId" FROM old_rows o));
+    ELSE
+        PERFORM plan."DietGateHoldRecipes"(ARRAY(
+            SELECT n."RecipeId" FROM new_rows n JOIN old_rows o ON o."Id" = n."Id"
+            WHERE (o."RecipeId", o."RestrictionTypeId", o."TextSignature", o."Clear") IS DISTINCT FROM (n."RecipeId", n."RestrictionTypeId", n."TextSignature", n."Clear")
+            UNION
+            SELECT o."RecipeId" FROM new_rows n JOIN old_rows o ON o."Id" = n."Id"
+            WHERE (o."RecipeId", o."RestrictionTypeId", o."TextSignature", o."Clear") IS DISTINCT FROM (n."RecipeId", n."RestrictionTypeId", n."TextSignature", n."Clear")));
+    END IF;
+    RETURN NULL;
+END;
+$$;
+
 CREATE OR REPLACE FUNCTION plan."DietGateFeaturesWritten"() RETURNS trigger
     LANGUAGE plpgsql AS $$
 DECLARE
     moved boolean;
 BEGIN
     IF TG_OP = 'INSERT' THEN
-        moved := EXISTS (SELECT 1 FROM new_rows n WHERE n."Key" = 'diet-second-reader-gate');
+        moved := EXISTS (SELECT 1 FROM new_rows n WHERE n."Key" IN ('diet-second-reader-gate', 'diet-allergy-tier'));
     ELSIF TG_OP = 'DELETE' THEN
-        moved := EXISTS (SELECT 1 FROM old_rows o WHERE o."Key" = 'diet-second-reader-gate');
+        moved := EXISTS (SELECT 1 FROM old_rows o WHERE o."Key" IN ('diet-second-reader-gate', 'diet-allergy-tier'));
     ELSE
         moved := EXISTS (SELECT 1 FROM new_rows n FULL JOIN old_rows o ON o."Id" = n."Id"
-                         WHERE 'diet-second-reader-gate' IN (n."Key", o."Key")
+                         WHERE (n."Key" IN ('diet-second-reader-gate', 'diet-allergy-tier') OR o."Key" IN ('diet-second-reader-gate', 'diet-allergy-tier'))
                            AND (o."Key", o."IsEnabled", o."IsDeleted") IS DISTINCT FROM (n."Key", n."IsEnabled", n."IsDeleted"));
     END IF;
     IF moved THEN
@@ -501,3 +527,13 @@ CREATE TRIGGER "DietGateJudgedHoldsUpdated" AFTER UPDATE ON plan."RecipeDietJudg
 DROP TRIGGER IF EXISTS "DietGateJudgedHoldsDeleted" ON plan."RecipeDietJudgedHold";
 CREATE TRIGGER "DietGateJudgedHoldsDeleted" AFTER DELETE ON plan."RecipeDietJudgedHold"
     REFERENCING OLD TABLE AS old_rows FOR EACH STATEMENT EXECUTE FUNCTION plan."DietGateJudgedHoldsWritten"();
+
+DROP TRIGGER IF EXISTS "DietGateThirdReadingsInserted" ON plan."RecipeDietThirdReading";
+CREATE TRIGGER "DietGateThirdReadingsInserted" AFTER INSERT ON plan."RecipeDietThirdReading"
+    REFERENCING NEW TABLE AS new_rows FOR EACH STATEMENT EXECUTE FUNCTION plan."DietGateThirdReadingsWritten"();
+DROP TRIGGER IF EXISTS "DietGateThirdReadingsUpdated" ON plan."RecipeDietThirdReading";
+CREATE TRIGGER "DietGateThirdReadingsUpdated" AFTER UPDATE ON plan."RecipeDietThirdReading"
+    REFERENCING OLD TABLE AS old_rows NEW TABLE AS new_rows FOR EACH STATEMENT EXECUTE FUNCTION plan."DietGateThirdReadingsWritten"();
+DROP TRIGGER IF EXISTS "DietGateThirdReadingsDeleted" ON plan."RecipeDietThirdReading";
+CREATE TRIGGER "DietGateThirdReadingsDeleted" AFTER DELETE ON plan."RecipeDietThirdReading"
+    REFERENCING OLD TABLE AS old_rows FOR EACH STATEMENT EXECUTE FUNCTION plan."DietGateThirdReadingsWritten"();

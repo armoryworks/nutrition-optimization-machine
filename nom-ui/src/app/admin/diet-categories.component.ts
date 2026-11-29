@@ -12,6 +12,7 @@ import {
   ConfirmDeleteDialogData,
 } from '../shared/confirm-delete-dialog/confirm-delete-dialog.component';
 import { DietAdminService } from '../core/services/diet-admin.service';
+import { DietAllergyTier } from './diet-allergy-tier.component';
 import {
   RestrictionGroupModel,
   RestrictionCategoryModel,
@@ -33,6 +34,7 @@ import {
     MatDialogModule,
     MatSnackBarModule,
     ErrorBanner,
+    DietAllergyTier,
   ],
   templateUrl: './diet-categories.component.html',
   styleUrl: './diet-categories.component.scss',

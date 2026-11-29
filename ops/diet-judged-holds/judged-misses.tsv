@@ -40,6 +40,8 @@ recipe	type	food	judged_by	judged_at	evidence
 85722	Wheat Allergy	Madeira sauce	agent-ck23-second-reader-review	2026-11-28	ck23-second-reader.md
 86455	Egg Allergy	eggs	agent-checkpoint6-op1	2026-11-24	checkpoint6-log.md
 88465	Fish Allergy	salmon	agent-checkpoint6-op1	2026-11-24	checkpoint6-log.md
+88718	Celiac Disease	toast	agent-checkpoint10-op1	2026-11-28	ck10-op1-diet-reading-shown330-verdicts.tsv
+88718	Wheat Allergy	toast	agent-ck24-diet-gate	2026-11-28	ck24-diet-gate.md
 92138	Celiac Disease	melted butter sauce	agent-ck17-diet-proof	2026-11-25	ck17-diet-proof.draws.tsv
 92138	Wheat Allergy	melted butter sauce	agent-ck23-second-reader-review	2026-11-28	ck23-second-reader.md
 95285	Celiac Disease	flour	agent-checkpoint7-op1	2026-11-25	checkpoint7-log.md

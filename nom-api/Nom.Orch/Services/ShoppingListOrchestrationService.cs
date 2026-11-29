@@ -190,6 +190,14 @@ namespace Nom.Orch.Services
             if (shoppingList == null || !await CanAccessListAsync(shoppingList, personId))
                 return false;
 
+            var items = await _context.ShoppingListItems
+                .Where(i => i.ShoppingListId == id)
+                .ToListAsync();
+            var labels = await _context.ShoppingListLabels
+                .Where(l => l.ShoppingListId == id)
+                .ToListAsync();
+            _context.ShoppingListItems.RemoveRange(items);
+            _context.ShoppingListLabels.RemoveRange(labels);
             _context.ShoppingLists.Remove(shoppingList);
             await _context.SaveChangesAsync();
             return true;

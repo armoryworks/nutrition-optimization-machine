@@ -157,3 +157,70 @@ taken again where it matches exactly instead of spending the hours twice:
 
 A reading carries verdict words and food words only, never a nutrition number, and an imported reading is decided by the
 gate as the lane's own would be: only while `diet-second-reader-gate` is on.
+
+## One text for every reader, its fingerprint, the scope (staging checkpoint 10, `cleanup2/ck24-diet-gate`)
+
+**One function builds the text (V6).** Checkpoint 10 refused 86 to 90 % of every offline answers file on import as "text
+signature differs" although the recipes had not changed: the set makers listed a recipe's lines by sort order only, most
+old-book lines share sort order 0, and the lane signed them in sort order, then food. `DietSecondGate.ReaderText` now builds
+the text every reader is shown (the title, every live line by sort order then food, its own text or its food's name, and the
+method steps that hold text), and the lane, the stored gate (`SecondReads`), the auto-approval's check (`DietApprovalHolds`)
+and the offline scorer's sets all read it: `GET /api/DietAdmin/second-reader/texts?recipes=` gives it with its signature for
+up to 5,000 recipes of the lane's scope, and `ops/diet-readings.py sets PICKS --out DIR` writes the scorer's sets from it (30
+recipes a folder, `cNN/diet-second-reader.tsv` with `model-lanes.json`, and `DIR/texts.jsonl`). The endpoint gives no recipe
+whose wording may not be served word for word (`DietSecondReaderLaneService.Served`: prose withheld or copied from the
+source, or a facts-only source, as `ProseWithholding` rules, and `ProseWithheldEndpointTests` walks it); the lane reads those
+on the server only, so they are never in an offline set (review CK24-R1). Its fingerprint
+(`DietSecondGate.Fingerprint`, signature version `reader-text/2`) is what a reading is stored under and what an import
+compares: the title, the lines and the method with all white space folded, the lines taken in text order whatever order they
+were shown in, since what a recipe holds does not depend on the order of its lines (a set that listed lines sharing a place
+in another order, or an order-only pass that moved them, signs alike). An import decides by the text where it is sent
+(`ops/diet-readings.py import --set` now sends a set's text beside any signature); a reading that carries only a signature
+of the first version (`LegacyTextSignature`: an export made before, checkpoint 10's answers) is taken where the recipe's text,
+in the reader's order, signs alike under that version, and is stored under the current one. On the staging copy after
+checkpoint 10 (read-only, a dry run of this code): ck22's `pair24` answers with the texts their sets were made of
+(`draw24.recipes.jsonl`) take 540 of 550 per model (the other 10 recipes were retired with the forbidden sources), where
+v0.3.135 took 45 of 360 and 41 of 330; checkpoint 10's own answers, which carry only a first-version signature and whose
+sets were not kept, take 84 of 330 per model (8 retired, 238 whose lines the order-only pass and the rebuild moved since);
+they take the rest only with their text (`--set`), which no file holds. The change voids the readings stored under the first
+signature (on staging the 1,195 of checkpoint 10) until they are signed again: `ops/diet-readings.py export --out` and then
+`import` of that file on the same copy takes every reading whose recipe's text, in the reader's order, still signs alike
+under the first version, and stores it under the current one (journaled, with an undo); the offline answers files with
+their sets are imported again with `--set`.
+
+**The scope (V7).** The lane leaves out the recipes of a source classed forbidden or permission-needed
+(`DietSecondReaderLaneService.KeptOutClasses`), retired or not: both classes are removed (owner's answer of 2026-11-29 for the
+permission-needed sources), so their recipes will never be shown. On a copy where the sources are not classed yet (the after-rollout snapshot), class them (order
+step 30) before the lane is started, or it reads their recipes (about 10 host-hours for the six forbidden hosts' 1,014
+approved recipes at checkpoint 10).
+
+**A sharper instruction to read the method, measured and not kept (V8).** Draw 24's 101944 Scrambled Eggs (Milk; "When it
+hisses, pour in the eggs", the butter lost with the book's sentence before) escaped both readers. Three rounds of the
+instruction were measured with the offline scorer on the working half of the judged Approved rows (by recipe-id hash: 8 of
+the 12 judged Approved hidden-food misses, 491 judged-safe shown picks of draw 24 and checkpoints 9 and 10), set from the
+staging copy's current text through the set maker above, mistral-small:24b then phi4, one job at a time on the model host,
+inference only; "before" is the stored version 1 answers of those picks (pair24, checkpoint 9, checkpoint 10; ck21's seven
+misses were held by version 1 by its report):
+
+| Prompt | Working-half misses escaping the pair | Safe picks held |
+|---|---|---|
+| version 1 (stored) | 1 of 8 (101944) | 81 of 491 (16.5 %) |
+| version 2: read every sentence for a food no line lists, the fat a pan is heated with, what a dish is served on; an example | 3 of 8 (101944, 29073 the crust's butter, 130715 the brownies' walnuts) | 65 of 491 (13.2 %) |
+| version 3: version 2, and every unlisted part checked against each restriction (misses only) | 1 of 8 (130715) | not run |
+| version 4: version 3, and nuts in brownies, fudge, fruit cakes (misses only) | 1 of 8 (130715) | not run |
+
+Both readers now named the hissing fat as "usually butter" and still answered Milk "free" in version 2; version 3 held
+101944 but let 130715 through. No round made the escapes fall, so by the rule set for the item the prompt stays at version
+1 (`27de91bd21cc1e9f`), no reading is voided by a prompt change, and the held-out half was not run. 101944 and 130715 stay
+held by their judged holds. Answers, the case list and the analysis are in the evidence folder (`build/ck24-diet-gate-v8/`).
+
+## The two severe tiers (`cleanup2/ck26-allergy-tier`)
+
+Since the owner's answers of 2026-11-29 the setting `diet-second-reader-gate` is the gate of the **severe tier** only in
+effect: the severe types that are not allergies (Celiac Disease, Sulfite Sensitivity) are proven by sampling to at most 1 in
+1,000 with the rules, the judged holds and both readings. The allergies are served by the **allergy tier** (setting
+`diet-allergy-tier`, `docs/architecture/diet-gate.md`, "The two severe tiers and the allergy tier"), which needs both readings
+whether or not this setting is on, reads an allergy type the reader has no answer for by the answer of a type that covers it
+(Tree Nut for the single nuts, Soy for Soybean, Shellfish for its kinds), and then a third reading made outside the product
+of the same text (`DietSecondGate.ReaderText`, its fingerprint) for each allergy type. A changed prompt voids the second
+readings as before; a changed text voids both readings and the third. The readings' trigger fires while either setting is on.

@@ -519,10 +519,11 @@
         <p class="nom-scraping-sources__hint" data-testid="scraping-sources-taken-empty">No forbidden or permission-needed source without a permission.</p>
       } @else {
         <p class="nom-scraping-sources__hint" data-testid="scraping-sources-taken-hint">
-          Recipes of a forbidden source are removed in two stages, each with a dry run. Retire takes them off every page, plan picker,
-          search and lane; a household keeps its plan entries, favourites, cookbook entries and shopping items with the title, the
-          source link and a note that the recipe is no longer available here. A retire is undone by its stamp. Purge then deletes the
-          source's wording for good and cannot be undone. Permission-needed sources are not touched.
+          Recipes of a forbidden source, and of a permission-needed source with no permission recorded, are removed in two stages,
+          each with a dry run. Retire takes them off every page, plan picker, search and lane; a household keeps its plan entries,
+          favourites, cookbook entries and shopping items with the title, the source link and a note that the recipe is no longer
+          available here. A retire is undone by its stamp. Purge then deletes the source's wording for good and cannot be undone.
+          A source with a recorded permission, or whose class was lifted, is never removed.
         </p>
         <ul class="nom-scraping-sources__plain-list" data-testid="scraping-sources-taken-list">
           @for (t of taken(); track t.sourceId) {
@@ -545,8 +546,8 @@
         </ul>
       }
       <div class="nom-scraping-sources__actions" data-testid="scraping-sources-removal">
-        <button mat-button (click)="retire(null, false)" [disabled]="processing()" data-testid="scraping-sources-removal-retire-dry-btn">Retire all forbidden (dry run)</button>
-        <button mat-flat-button (click)="retire(null, true)" [disabled]="processing()" data-testid="scraping-sources-removal-retire-btn">Retire all forbidden</button>
+        <button mat-button (click)="retire(null, false)" [disabled]="processing()" data-testid="scraping-sources-removal-retire-dry-btn">Retire all forbidden and permission-needed (dry run)</button>
+        <button mat-flat-button (click)="retire(null, true)" [disabled]="processing()" data-testid="scraping-sources-removal-retire-btn">Retire all forbidden and permission-needed</button>
         <button mat-button (click)="purge(null, false)" [disabled]="processing()" data-testid="scraping-sources-removal-purge-dry-btn">Purge all retired (dry run)</button>
         <label class="nom-scraping-sources__hint" data-testid="scraping-sources-removal-backup">
           <input type="checkbox" [formControl]="backupTaken" data-testid="scraping-sources-removal-backup-check" />
@@ -555,6 +556,15 @@
         <button mat-button color="warn" (click)="purge(null, true)" [disabled]="processing() || !backupTaken.value" data-testid="scraping-sources-removal-purge-btn">Purge all retired</button>
       </div>
       @if (removal(); as rm) {
+        @if (rm.byClass?.length) {
+          <ul class="nom-scraping-sources__plain-list" data-testid="scraping-sources-removal-classes">
+            @for (c of rm.byClass; track c.rightsClass) {
+              <li data-testid="scraping-sources-removal-class-item">
+                <strong>{{ c.rightsClass }}</strong>: {{ c.sources | number }} source(s) · {{ c.taken | number }} taken · {{ c.retired | number }} retired · {{ c.purged | number }} purged
+              </li>
+            }
+          </ul>
+        }
         @if (rm.unfinished; as u) {
           <p class="nom-scraping-sources__warn" data-testid="scraping-sources-removal-unfinished">
             Run {{ u.id }} ({{ u.kind }}) was cut off after {{ u.done | number }} of {{ u.planned | number }}. Resume it with its own scope

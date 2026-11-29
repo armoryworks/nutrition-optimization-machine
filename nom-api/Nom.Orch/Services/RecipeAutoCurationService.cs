@@ -76,7 +76,7 @@ namespace Nom.Orch.Services
             var refused = new Dictionary<string, int>();
             var waiting = new Dictionary<string, int>();
             var samples = new Dictionary<string, List<long>>();
-            int candidates = 0, passing = 0, approve = 0;
+            int candidates = 0, passing = 0, approve = 0, awaitingThird = 0;
             void Count(Dictionary<string, int> tally, string key, long id)
             {
                 Tally(tally, key);
@@ -106,6 +106,7 @@ namespace Nom.Orch.Services
                 }
                 passing += passed.Count;
                 var holds = await DietApprovalHolds.ReasonsAsync(_db, passed, _options, cancellationToken);
+                var third = await DietApprovalHolds.ThirdAwaitingAsync(_db, passed.Where(r => !holds.ContainsKey(r.Id)).ToList(), cancellationToken);
                 foreach (var recipe in passed)
                 {
                     if (holds.TryGetValue(recipe.Id, out var hold)) Count(waiting, hold, recipe.Id);
@@ -114,13 +115,17 @@ namespace Nom.Orch.Services
                         approve++;
                         if (!samples.TryGetValue(WouldApproveKey, out var ids)) samples[WouldApproveKey] = ids = new List<long>();
                         if (ids.Count < sample) ids.Add(recipe.Id);
+                        if (!third.Contains(recipe.Id)) continue;
+                        awaitingThird++;
+                        if (!samples.TryGetValue(DietApprovalHolds.ThirdAwaitingKey, out var thirdIds)) samples[DietApprovalHolds.ThirdAwaitingKey] = thirdIds = new List<long>();
+                        if (thirdIds.Count < sample) thirdIds.Add(recipe.Id);
                     }
                 }
                 _db.ChangeTracker.Clear();
             }
             return new AutoApproveWaitingReport(candidates, refused.Values.Sum(), refused, passing, waiting.Values.Sum(), waiting, approve,
                 samples.ToDictionary(p => p.Key, p => (IReadOnlyList<long>)p.Value), _options.MaxUnquantifiedLines, _options.RequireOwnImageForUnknownLicense,
-                _options.RequireDietUnderstood, _options.RequireSecondReading);
+                _options.RequireDietUnderstood, _options.RequireSecondReading, awaitingThird);
         }
 
         /// <summary>The key of the sample of recipes the sweep would approve now, in <see cref="AutoApproveWaitingReport.Samples"/>.</summary>

@@ -536,6 +536,69 @@ class PageLayoutTests(unittest.TestCase):
         self.assertEqual((pages[0]["method"], pages[0]["imageRefused"], pages[0]["text"]), ("loc-ocr", "columns", garbled))
         self.assertTrue(pages[0]["needsImage"])
 
+    def test_an_index_number_off_its_row_or_off_its_column_of_numbers_is_marked(self):
+        words = [word(900, "INDEX.", top=40)]
+        rows = [("Mutton", "Chops", "20", 1100, 0), ("Roast", "Pork", "30", 1100, 0), ("Kidney", "Stew", "31", 1100, 0), ("Bean", "Soup", "33", 700, 0),
+                ("Fish", "Pie", "40", 1100, 0), ("Veal", "Loaf", "41", 1100, 0)]
+        rights = [("Waffles", "Batter", "16"), ("Crab", "Apple", "91"), ("Corn", "Bread", "17"), ("Graham", "Gems", "18"), ("Rice", "Cakes", "19"),
+                  ("Lemon", "Pie", "92")]
+        for i, (a, b, n, x, dy) in enumerate(rows):
+            top = 100 + 60 * i
+            words += [word(250, a, top=top), word(420, b, top=top), word(x, n, top=top + (18 if i == 0 else dy))]
+        for i, (a, b, n) in enumerate(rights):
+            top = 112 + 60 * i
+            words += [word(1450, a, top=top), word(1650, b, top=top), word(2200, n, top=top)]
+        lines = [line for line in hand.table_text(words, dictionary=WORDS).split("\n") if line.strip()]
+        mutton = next(line for line in lines if "Mutton" in line)
+        bean = next(line for line in lines if "Bean" in line)
+        self.assertNotIn("20", mutton, "staging checkpoint 10, V19: p. 127 kept 'Mutton Chops.. 20' unmarked where the book prints 26")
+        self.assertIn(hand.cookbook.UNREAD, mutton)
+        self.assertNotIn("33", bean, "a number left of the column's numbers is not placed in it")
+        self.assertTrue(any("Roast Pork" in line and "30" in line for line in lines), lines)
+        self.assertTrue(any("Crab Apple" in line and "91" in line for line in lines), lines)
+
+    @staticmethod
+    def sectioned_words():
+        words = [word(1387, "INDEX.", top=40)]
+        top = 100
+        for head, gutter, left, right in (
+                (None, 1300, [("Mutton", "Chops", "26"), ("Roast", "Pork", "30"), ("Kidney", "Stew", "31"), ("Bean", "Soup", "33")],
+                 [("Waffles", "Batter", "16"), ("Corn", "Bread", "17"), ("Graham", "Gems", "18"), ("Rice", "Cakes", "19")]),
+                ("JELLIES.", 1700, [("Crab", "Apple", "91"), ("Grape", "Jelly", "92"), ("Quince", "Honey", "95"), ("Plum", "Butter", "96")],
+                 [("Orange", "Marmalade", "104"), ("Peach", "Jam", "105"), ("Currant", "Jelly", "106"), ("Lemon", "Curd", "107")]),
+                ("PICKLES.", 1350, [("Chow", "Chow", "110"), ("Piccalilli", "Relish", "111"), ("Sweet", "Pickle", "112"), ("Beet", "Pickle", "113")],
+                 [("Green", "Tomato", "120"), ("Mixed", "Pickle", "121"), ("Onion", "Pickle", "122"), ("Walnut", "Catsup", "123")])):
+            if head:
+                words.append(word(1462 - 25 * len(head) // 2, head, top=top))
+                top += 70
+            for i in range(4):
+                a, b, n = left[i]
+                start = 250 + 25 * (len(a) + len(b)) + 90
+                words += [word(250, a, top=top), word(250 + 25 * len(a) + 30, b, top=top), word(start, "." * ((gutter - 230 - start) // 25), 30, top=top),
+                          word(gutter - 200, n, top=top)]
+                c, d, m = right[i]
+                start = gutter + 150 + 25 * (len(c) + len(d)) + 90
+                words += [word(gutter + 150, c, top=top), word(gutter + 150 + 25 * len(c) + 30, d, top=top),
+                          word(start, "." * ((2570 - start) // 25), 30, top=top), word(2600, m, top=top)]
+                top += 60
+            top += 30
+        return words
+
+    def test_a_page_of_sections_set_in_columns_of_their_own_is_read_section_by_section(self):
+        text = hand.table_text(self.sectioned_words(), dictionary=WORDS)
+        lines = [line for line in text.split("\n") if line.strip()]
+        crab = [line for line in lines if "Crab" in line]
+        self.assertTrue(crab and "91" in crab[0] and "104" not in crab[0], f"staging checkpoint 10, V19: p. 130 kept 'Crab Apple Jelly ... 104' for 91: {lines}")
+        for name, number in (("Mutton", "26"), ("Waffles", "16"), ("Orange", "104"), ("Chow", "110"), ("Walnut", "123")):
+            self.assertTrue(any(name in line and number in line for line in lines), (name, lines))
+        self.assertLess(lines.index(next(l for l in lines if "Bean" in l)), lines.index(next(l for l in lines if "JELLIES" in l)))
+        self.assertLess(lines.index(next(l for l in lines if "Rice" in l)), lines.index(next(l for l in lines if "JELLIES" in l)),
+                        "a section is read whole, both its columns, before the next section")
+
+    def test_a_section_whose_rows_cannot_be_assigned_to_one_column_refuses_the_page(self):
+        words = self.sectioned_words() + [word(1400, "Fritters-and-Sauce-Pudding", top=440)]
+        self.assertEqual(hand.table_text(words, dictionary=WORDS), hand.COLUMNS_REFUSED + "\n")
+
     def test_a_table_with_its_amounts_on_the_right_is_one_column(self):
         words = []
         for i, (name, amount) in enumerate([("Flour", "2"), ("Sugar", "1"), ("Butter", "3"), ("Milk", "1")]):

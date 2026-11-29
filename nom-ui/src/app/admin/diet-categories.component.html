@@ -1,4 +1,6 @@
 <div class="nom-diet-cats" data-testid="diet-categories">
+  <nom-diet-allergy-tier />
+
   @if (errorMessage()) {
     <nom-error-banner [message]="errorMessage()" data-testid="diet-categories-error" />
   }

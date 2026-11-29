@@ -63,6 +63,8 @@ namespace Nom.Orch.Models.Curation
         /// <summary>Retracted pairs written again with overrideRejections, whose rejection memory rows are lifted.</summary>
         public int RejectionsLifted { get; set; }
         public List<VerifiedWordingProblem> Problems { get; set; } = new();
+        /// <summary>Rows written back exactly as an unload of the batch took them although a new row would now be refused, each with the refusal it is let through (a food since made a prepared food): a reload restores what its unload took.</summary>
+        public List<VerifiedWordingProblem> RestoredAsUnloaded { get; set; } = new();
         /// <summary>The foods receiving the most wordings in this load, most first.</summary>
         public List<VerifiedWordingFood> BusiestFoods { get; set; } = new();
         /// <summary>The batches of <see cref="Nom.Orch.Services.VerifiedWordingService.Chunk"/> rows the apply writes, each in its own transaction with its own journal time.</summary>

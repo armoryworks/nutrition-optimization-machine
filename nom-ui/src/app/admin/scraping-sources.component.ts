@@ -184,7 +184,7 @@ export class ScrapingSources implements OnInit {
   }
 
   runLabel(run: RecipeRemovalRun): string {
-    const scope = run.sourceId != null ? `source ${run.sourceId}` : 'every forbidden source';
+    const scope = run.sourceId != null ? `source ${run.sourceId}` : 'every forbidden or permission-needed source';
     return `${run.kind} · ${scope} · ${run.done} of ${run.planned}${run.finishedAtUtc ? '' : ' · unfinished'}`;
   }
 

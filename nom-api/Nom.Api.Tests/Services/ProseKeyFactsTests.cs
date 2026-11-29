@@ -65,6 +65,20 @@ namespace Nom.Api.Tests.Services
         }
 
         [Fact]
+        public void A_time_takes_the_verb_of_its_clause_not_of_a_stirring_beside_it_or_of_a_covered_pan()
+        {
+            ProseKeyFacts.Build(Method("Put in the onions and cook, stirring now and then, until soft and turning brown, about 8 minutes."))
+                .Should().Equal(new[] { "cook 8 min" }, "staging checkpoint 10, V17: 'mix 6 min' for a cooking time with a stirring beside it");
+            ProseKeyFacts.Build(Method("Stir in the spices and fry covered for 3 minutes, stirring once."))
+                .Should().Equal(new[] { "fry 3 min" }, "staging checkpoint 10, V17: 'cover 2 min' for a heat with the lid on");
+            ProseKeyFacts.Build(Method("Pour in the stock and simmer uncovered for 5-6 minutes more."))
+                .Should().Equal(new[] { "simmer 5 to 6 min" });
+            ProseKeyFacts.Build(Method("Keep covered for 10 minutes.")).Should().Equal(new[] { "cover 10 min" }, "a lid with no heat named keeps its own verb");
+            ProseKeyFacts.Build(Method("Whisking constantly, add the milk over 2 minutes."))
+                .Should().ContainSingle().Which.Should().EndWith("2 min");
+        }
+
+        [Fact]
         public void How_long_the_dish_keeps_is_no_step()
         {
             ProseKeyFacts.Build(Method("Bake for 25 minutes.", "Cover and chill up to 4 days.", "Leftovers keep in the fridge for 2 weeks."))

@@ -92,6 +92,10 @@ namespace Nom.Orch.Services
             var entity = await _db.HouseholdCookbooks.FindAsync(id);
             if (entity == null) return false;
 
+            var entries = await _db.HouseholdCookbookRecipes
+                .Where(cr => cr.HouseholdCookbookId == id)
+                .ToListAsync();
+            _db.HouseholdCookbookRecipes.RemoveRange(entries);
             _db.HouseholdCookbooks.Remove(entity);
             await _db.SaveChangesAsync();
             return true;

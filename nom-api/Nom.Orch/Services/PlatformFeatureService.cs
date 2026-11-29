@@ -38,6 +38,17 @@ namespace Nom.Orch.Services
                 + "(the recipe stays listed and usable; its method is replaced by key facts and the source link); a run already going keeps none of the batch it is about to save. "
                 + "Turn it on, and wait for the paused log line, before releasing withheld recipes with the re-check undo, or the next run withholds them again. "
                 + "It is not a model lane, so the AI pause switches do not hold it."),
+            [IPlatformFeatureService.Keys.DietSecondReaderGate] = (
+                "Diet gate: second reader",
+                "Off by default. While on, a recipe is shown to a household with a severe restriction the second diet reader reads (Celiac Disease, Sulfite Sensitivity and the "
+                + "allergies) only when the rules find it clear and both stored second readings call it clearly free; until then it is held as not yet read. "
+                + "Turning it on or off makes the diet check decide every recipe again in its next cycle. Proven for the severe types that are not allergies by sampling, to at most 1 recipe in 1,000."),
+            [IPlatformFeatureService.Keys.DietAllergyTier] = (
+                "Diet gate: allergy tier",
+                "Off by default. While on, a recipe is shown to a household with a severe allergy only when the rules find it clear, every ingredient line is a checked catalog food whose "
+                + "contents are known, the recipe is complete, both second readings call it clearly free and a third reader has read it and calls it clear; each missing condition holds it "
+                + "with its own reason. Far fewer recipes are shown, and none for an allergy before the third readings are imported. It never holds a recipe from approval. "
+                + "Turning it on or off makes the diet check decide every recipe again in its next cycle."),
         });
 
         private static Dictionary<string, (string Label, string Description)> AiPauseSwitches(Dictionary<string, (string Label, string Description)> features)

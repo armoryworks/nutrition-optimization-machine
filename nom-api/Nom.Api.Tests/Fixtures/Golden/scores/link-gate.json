@@ -1,10 +1,10 @@
 {
   "lane": "link-gate",
-  "model": "link-gate/15",
+  "model": "link-gate/16",
   "checkModel": null,
   "host": "none",
-  "signature": "25d922302a6191af",
-  "scoredAtUtc": "2026-11-28T10:07:52.4384725Z",
+  "signature": "25fc7cb8f37089e0",
+  "scoredAtUtc": "2026-11-29T02:57:35.8447555Z",
   "caseSet": "dad78edacf55fcb6",
   "cases": 7664,
   "passed": 3744,

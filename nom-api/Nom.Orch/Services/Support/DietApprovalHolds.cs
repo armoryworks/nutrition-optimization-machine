@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
@@ -50,9 +51,10 @@ namespace Nom.Orch.Services.Support
                         .ToListAsync(cancellationToken))
                     .ToHashSet();
                 var severe = db.DietGateSets.AsNoTracking().Where(s => s.BuildId == build && s.Severe && s.State == DietGateStore.Complete).Select(s => s.Id);
+                var tier = DietAllergyTier.Reasons.ToList();
                 var unknown = (await db.DietRecipeFlags.AsNoTracking()
                         .Where(f => ids.Contains(f.RecipeId) && severe.Contains(f.SetId) && f.Verdict == DietVerdict.Unknown
-                            && f.Reason != DietFlagReason.SecondUnread && f.Reason != DietFlagReason.SecondReader)
+                            && f.Reason != DietFlagReason.SecondUnread && f.Reason != DietFlagReason.SecondReader && !tier.Contains(f.Reason))
                         .Select(f => f.RecipeId)
                         .Distinct()
                         .ToListAsync(cancellationToken))
@@ -72,11 +74,45 @@ namespace Nom.Orch.Services.Support
             return result;
         }
 
+        public const string ThirdAwaitingKey = "approved, but held for allergy types until the third reader has read it";
+
+        /// <summary>
+        /// Of the given loaded recipes, those the stored gate would show to an allergy type but for the third reading
+        /// (<see cref="DietAllergyTier"/>): while the setting diet-allergy-tier is on, those an allergy set holds as not yet
+        /// read by the third reader (<see cref="DietFlagReason.ThirdUnread"/>); while it is off, those an allergy set shows and
+        /// that have no current third reading for its type. This never keeps a recipe waiting: an approved recipe simply stays
+        /// held for the allergy types until it is read.
+        /// </summary>
+        public static async Task<HashSet<long>> ThirdAwaitingAsync(ApplicationDbContext db, IReadOnlyList<RecipeEntity> recipes, CancellationToken cancellationToken = default)
+        {
+            var result = new HashSet<long>();
+            if (recipes.Count == 0 || !await DietGateStore.InUseAsync(db) || await DietGateStore.ActiveBuildAsync(db) is not { } build) return result;
+            var sets = await db.DietGateSets.AsNoTracking().Where(s => s.BuildId == build && s.Severe && s.State == DietGateStore.Complete).Select(s => new { s.Id, s.RestrictionTypeId }).ToListAsync(cancellationToken);
+            var kinds = await DietAllergyTier.KindsAsync(db, sets.Select(s => s.RestrictionTypeId).Distinct().ToList(), cancellationToken);
+            var allergy = sets.Where(s => DietAllergyTier.IsAllergy(kinds.GetValueOrDefault(s.RestrictionTypeId))).ToList();
+            if (allergy.Count == 0) return result;
+            var setIds = allergy.Select(s => s.Id).ToList();
+            var ids = recipes.Select(r => r.Id).ToList();
+            var flags = await db.DietRecipeFlags.AsNoTracking().Where(f => ids.Contains(f.RecipeId) && setIds.Contains(f.SetId)).Select(f => new { f.RecipeId, f.SetId, f.Reason }).ToListAsync(cancellationToken);
+            if (await DietAllergyTier.OnAsync(db, cancellationToken))
+            {
+                result.UnionWith(flags.Where(f => f.Reason == DietFlagReason.ThirdUnread).Select(f => f.RecipeId));
+                return result;
+            }
+            var flagged = flags.Select(f => (f.RecipeId, f.SetId)).ToHashSet();
+            var thirds = await DietAllergyTier.LoadAsync(db, ids, cancellationToken);
+            foreach (var recipe in recipes)
+            {
+                var (read, _) = DietAllergyTier.Summary(thirds.GetValueOrDefault(recipe.Id), TextSignature(recipe));
+                if (allergy.Any(s => !flagged.Contains((recipe.Id, s.Id)) && Array.BinarySearch(read, s.RestrictionTypeId) < 0)) result.Add(recipe.Id);
+            }
+            return result;
+        }
+
         /// <summary>The signature of a loaded recipe's text as the second reader is shown it (<see cref="DietSecondGate.TextSignature"/>).</summary>
         public static string TextSignature(RecipeEntity recipe) =>
-            DietSecondGate.TextSignature(recipe.Name,
-                (recipe.RecipeIngredients ?? new List<RecipeIngredientEntity>()).Where(ri => !ri.IsDeleted).OrderBy(ri => ri.SortOrder).ThenBy(ri => ri.IngredientId)
-                    .Select(ri => DietSecondGate.LineText(ri.RawLine, ri.Ingredient?.Name)),
-                (recipe.RecipeSteps ?? new List<RecipeStepEntity>()).Where(s => !s.IsDeleted).OrderBy(s => s.StepNumber).Select(s => s.Description));
+            DietSecondGate.Fingerprint(DietSecondGate.ReaderText(recipe.Name,
+                (recipe.RecipeIngredients ?? new List<RecipeIngredientEntity>()).Where(ri => !ri.IsDeleted).Select(ri => new DietSecondGate.ReaderLine(ri.SortOrder, ri.IngredientId, ri.RawLine, ri.Ingredient?.Name)),
+                (recipe.RecipeSteps ?? new List<RecipeStepEntity>()).Where(s => !s.IsDeleted).OrderBy(s => s.StepNumber).Select(s => s.Description)));
     }
 }

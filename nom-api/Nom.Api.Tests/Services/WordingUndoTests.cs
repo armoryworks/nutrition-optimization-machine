@@ -427,7 +427,7 @@ namespace Nom.Api.Tests.Services
         }
 
         [Fact]
-        public async Task An_unload_leaves_withdrawn_a_pick_of_a_prepared_food_so_a_reload_that_refuses_the_row_gives_the_picks_back_as_they_were()
+        public async Task An_unload_leaves_withdrawn_a_pick_of_a_prepared_food_and_a_reload_restores_the_row_and_its_withdrawals_as_before_the_unload()
         {
             using var db = NewContext();
             var sauce = CuratedFood("Spaghetti in tomato sauce, canned");
@@ -456,11 +456,13 @@ namespace Nom.Api.Tests.Services
 
             (unloaded.Lines!.ProposalWithdrawals, unloaded.Lines.PickWithdrawals).Should().Be((1, 1),
                 "staging checkpoint 4, P14: a pick of a prepared food was reopened and the reload never withdrew it again");
-            reloaded.Rejected.Should().Be(1, "the row's food is a prepared food now");
+            reloaded.Rejected.Should().Be(0, "staging checkpoint 10, V12: a reload restores exactly the row its unload took, although its food is a prepared food now");
+            reloaded.RestoredAsUnloaded.Should().ContainSingle(p => p.Reason == VerifiedWordingService.TargetPrepared);
             db.ChangeTracker.Clear();
             var deleted = await db.FoodCatalogProposals.IgnoreQueryFilters().ToDictionaryAsync(p => p.Id, p => p.IsDeleted);
             (deleted[prepared.Id], deleted[queued.Id]).Should().Be((true, true));
-            (deleted[ordinary.Id], deleted[queuedOrdinary.Id]).Should().Be((false, false), "a pick of a food that may be a link target is reopened as before");
+            (await db.IngredientWordings.SingleAsync()).IngredientId.Should().Be(sauce.Id);
+            (deleted[ordinary.Id], deleted[queuedOrdinary.Id]).Should().Be((true, true), "the restored row contradicts them again, so all four are withdrawn as before the unload");
         }
 
         [Fact]
