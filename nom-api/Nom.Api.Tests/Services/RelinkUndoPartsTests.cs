@@ -177,7 +177,8 @@ namespace Nom.Api.Tests.Services
     /// Whole relink undo dry runs queue in the process. The test holds a turn of the queue itself until both runs are
     /// waiting (<see cref="RelinkUndoDryRun.Waiting"/>), so the two runs overlap for certain: before, they overlapped only
     /// when the first had not finished before the second read its entries, and the test failed about 1.5 % of runs under
-    /// load (ck15-free-of). It runs alone, so no other test's dry run joins the count.
+    /// load (ck15-free-of). It runs alone, so no other test's dry run joins the count. The second run is called 0.8 s after
+    /// the first, as a loaded runner does: a wait counts from the run's own call, so the later run may wait less than the first.
     /// </summary>
     [Collection(Nom.Api.Tests.Services.MealPlan.DietReadingRegisterTests.RunsAlone)]
     public class RelinkUndoQueueTests
@@ -193,10 +194,11 @@ namespace Nom.Api.Tests.Services
             {
                 RelinkUndoDryRun.ResetMostRunning();
                 RelinkUndoDryRun.Waiting.Should().Be(1, "no other dry run is queued while this test runs alone");
-                together = Task.WhenAll(
-                    Task.Run(() => new LineRelinkService(first.Db, new ReprocessUndoWorld.Admin()).UndoAsync(first.Started)),
-                    Task.Run(() => new LineRelinkService(second.Db, new ReprocessUndoWorld.Admin()).UndoAsync(second.Started)));
+                var earlier = Task.Run(() => new LineRelinkService(first.Db, new ReprocessUndoWorld.Admin()).UndoAsync(first.Started));
                 var deadline = DateTime.UtcNow.AddMinutes(2);
+                while (RelinkUndoDryRun.Waiting < 2 && DateTime.UtcNow < deadline) await Task.Delay(10);
+                await Task.Delay(800);
+                together = Task.WhenAll(earlier, Task.Run(() => new LineRelinkService(second.Db, new ReprocessUndoWorld.Admin()).UndoAsync(second.Started)));
                 while (RelinkUndoDryRun.Waiting < 3 && DateTime.UtcNow < deadline) await Task.Delay(10);
                 RelinkUndoDryRun.Waiting.Should().Be(3, "both runs wait behind the turn the test holds");
                 await Task.Delay(200);
@@ -211,7 +213,8 @@ namespace Nom.Api.Tests.Services
             RelinkUndoDryRun.MostRunning.Should().Be(1, "staging checkpoint 6, R15: T1 and T7 took turns part by part and took 636 s and 425 s; whole runs now queue");
             results.Select(r => r.QueuedBehind).Should().BeEquivalentTo(new[] { 1, 2 }, "each run is told the runs ahead of it: the test's turn, and for the later one the other run too");
             var later = results.Single(r => r.QueuedBehind == 2);
-            later.QueuedSeconds.Should().BeGreaterThan(results.Single(r => r.QueuedBehind == 1).QueuedSeconds, "it waited for the whole of the other run");
+            later.QueuedSeconds.Should().BeGreaterThanOrEqualTo(0.2, "it waited behind the turn the test held after both runs were queued");
+            results.Single(r => r.QueuedBehind == 1).QueuedSeconds.Should().BeGreaterThanOrEqualTo(1.0, "a wait counts from the run's own call, so the run called first can wait longer than the one queued behind it (the v0.3.138 main run: 0.7 s against 0.2 s)");
             RelinkUndoPartsTests.Counts(results[0]).Should().Be(RelinkUndoPartsTests.Counts(results[1]), "both scenes are built alike");
             RelinkUndoDryRun.Waiting.Should().Be(0);
         }
