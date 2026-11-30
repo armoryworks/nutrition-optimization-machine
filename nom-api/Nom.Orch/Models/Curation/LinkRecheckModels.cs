@@ -93,6 +93,8 @@ namespace Nom.Orch.Models.Curation
         public int LinesMoved { get; set; }
         public int LinesUnlinked { get; set; }
         public int LinesSkipped { get; set; }
+        /// <summary>Lines that ask for the dried form and stay on the dried food while the fresh-herb rule takes, or would take, their wording's other lines off it (staging checkpoint 12, X12).</summary>
+        public int DriedLinesKept { get; set; }
         public int NoHome { get; set; }
         /// <summary>Groups taken back to a wording food of unknown contents because the take-back would lower a flag its words do not account for (staging checkpoint 7, S15); counted in UnlinkGroups too.</summary>
         public int UnknownGroups { get; set; }

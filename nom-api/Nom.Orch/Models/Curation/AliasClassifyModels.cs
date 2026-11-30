@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 
 namespace Nom.Orch.Models.Curation
@@ -29,12 +30,24 @@ namespace Nom.Orch.Models.Curation
         public int Unchanged { get; set; }
         /// <summary>Up to the sample size for each rule, in food order.</summary>
         public List<AliasClassifySample> Samples { get; set; } = new();
+        /// <summary>The statements the marks take, in whole foods; a dry run gives the apply's count.</summary>
+        public int Batches { get; set; }
+        /// <summary>Marks an apply left because their alias changed between the reading and the write.</summary>
+        public int Skipped { get; set; }
+        /// <summary>The journal stamp of each batch an apply wrote, in order; each one alone is undone by the undo's stamp.</summary>
+        public List<DateTime> Stamps { get; set; } = new();
     }
 
     public class AliasClassifyUndoResult
     {
+        /// <summary>False for a dry run, whose figures are the apply's.</summary>
+        public bool Applied { get; set; }
         public int Restored { get; set; }
         /// <summary>Journal entries whose alias has since gone or been given another context.</summary>
         public int Skipped { get; set; }
+        /// <summary>The statements the restores take, in whole foods.</summary>
+        public int Batches { get; set; }
+        /// <summary>The journal stamps of the entries read.</summary>
+        public List<DateTime> Stamps { get; set; } = new();
     }
 }

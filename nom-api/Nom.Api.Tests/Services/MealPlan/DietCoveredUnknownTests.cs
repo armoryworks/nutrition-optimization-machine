@@ -85,6 +85,44 @@ namespace Nom.Api.Tests.Services.MealPlan
         }
 
         [Fact]
+        public async Task The_recipe_page_and_search_hold_a_diets_covered_unknowns_for_a_person_at_severity_four_as_the_plan_does()
+        {
+            using var db = NewContext();
+            db.Set<ReferenceEntity>().AddRange(new ReferenceEntity { Id = MilkRef, Name = "Milk Allergy" }, new ReferenceEntity { Id = VeganRef, Name = "Vegan" },
+                new ReferenceEntity { Id = DairyFreeRef, Name = "Dairy-Free" }, new ReferenceEntity { Id = VegetarianRef, Name = "Vegetarian" });
+            db.HouseholdMembers.Add(new HouseholdMemberEntity { HouseholdId = 7, PersonId = 70, IsActive = true });
+            db.Restrictions.Add(new RestrictionEntity { PersonId = 70, Name = "Vegan", RestrictionTypeId = VeganRef, Severity = 4 });
+            db.Restrictions.Add(new RestrictionEntity { PersonId = 90, Name = "Vegan", RestrictionTypeId = VeganRef, Severity = 3 });
+            var chips = Curated("Semi-Sweet Chocolate Chips", 19, "Candies, semisweet chocolate", "170271");
+            var oats = Curated("Oats", 20, "Oats");
+            db.Ingredients.AddRange(chips, oats);
+            await db.SaveChangesAsync();
+            var bars = Recipe("Easy Chocolate Fudge Bars", (chips.Id, "8 oz chocolate chips"), (oats.Id, "2 cups oats"));
+            var porridge = Recipe("Porridge", (oats.Id, "2 cups oats"));
+            db.Recipes.AddRange(bars, porridge);
+            await db.SaveChangesAsync();
+            await DefaultRestrictionCriteria.EnsureAsync(db);
+            await new DietGateStoreBuilder().RunAsync(db);
+            (await db.Set<RestrictionCriterionEntity>().Where(c => c.RestrictionTypeId == VeganRef).MaxAsync(c => c.Severity)).Should().BeLessThan(4, "Vegan's criteria are not severe; only the person's restriction is");
+
+            var plan = (await db.Recipes.WithoutHeld(db, await new HouseholdRestrictionResolver(db).ResolveAsync(7)).Select(r => r.Id).ToListAsync()).ToHashSet();
+            var search = await new HouseholdRestrictionResolver(db).ResolveSevereForPersonAsync(70);
+            var searched = (await db.Recipes.WithoutHeld(db, search).Select(r => r.Id).ToListAsync()).ToHashSet();
+            searched.Should().BeEquivalentTo(plan, "staging checkpoint 11, W1: search showed 24047 to a Vegan at severity 4 that the plan holds");
+            searched.Should().NotContain(bars.Id).And.Contain(porridge.Id);
+
+            var recipes = new RecipeOrchestrationService(db, new HttpContextAccessor(), Moq.Mock.Of<Nom.Orch.Interfaces.ICurrentUserService>(),
+                Moq.Mock.Of<Nom.Orch.UtilityInterfaces.IMediaStorageService>(), Moq.Mock.Of<Nom.Orch.Interfaces.IRecipeNutritionService>());
+            var page = await recipes.GetDietMatchesAsync(bars.Id, 70);
+            page.Should().Contain(m => m.RestrictionType == "Vegan" && m.IngredientName == RecipeOrchestrationService.DietUnknownName && m.Severity == 4,
+                "the recipe page of 24047 showed no Vegan entry for a person at severity 4");
+            (await recipes.GetSevereDietConflictsAsync(new[] { bars.Id, porridge.Id }, 70)).Keys.Should().Equal(bars.Id);
+            (await recipes.GetDietMatchesAsync(bars.Id, 90)).Should().NotContain(m => m.IngredientName == RecipeOrchestrationService.DietUnknownName,
+                "at severity 3 Vegan is not severe, so its unknowns are not held");
+            (await new HouseholdRestrictionResolver(db).ResolveSevereForPersonAsync(90)).HasSevere.Should().BeFalse();
+        }
+
+        [Fact]
         public void Vegan_covers_the_milk_egg_fish_and_shellfish_allergies_by_their_criteria_and_no_allergy_covers_vegan()
         {
             DietDataCriterion[] Of(string type, long typeId) => DefaultRestrictionCriteria.ByName[type].Patterns

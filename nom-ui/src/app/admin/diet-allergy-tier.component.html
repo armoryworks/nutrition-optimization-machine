@@ -2,7 +2,7 @@
   <header class="nom-diet-tier__head">
     <div>
       <h2>Severe diet tiers</h2>
-      <p>Severe allergies are shown a recipe only when every ingredient is a checked food, the recipe is complete, both second readings and the third reading find it clearly free. The other severe types use the rules, judged holds and the second readings. Both settings are switched in Platform features.</p>
+      <p>Severe allergies are shown a recipe only when every ingredient is a checked food (an unconfirmed match counts only when the line's own words read clearly free), the recipe is complete, both second readings (where an answer covers the allergy) and the third reading find it clearly free. The other severe types use the rules, judged holds and the second readings. Both settings are switched in Platform features.</p>
     </div>
     <button mat-stroked-button type="button" (click)="load()" [disabled]="loading()" data-testid="diet-allergy-tier-refresh-btn">
       <mat-icon>refresh</mat-icon>
@@ -64,23 +64,27 @@
               <th scope="col" data-testid="diet-allergy-tier-col-shown">Shown</th>
               <th scope="col" data-testid="diet-allergy-tier-col-rules">Rules</th>
               <th scope="col" data-testid="diet-allergy-tier-col-words">Words</th>
+              <th scope="col" data-testid="diet-allergy-tier-col-link-words">Unconfirmed match</th>
               <th scope="col" data-testid="diet-allergy-tier-col-incomplete">Incomplete</th>
+              <th scope="col" data-testid="diet-allergy-tier-col-second-by">Second reader answers</th>
               <th scope="col" data-testid="diet-allergy-tier-col-second">Second</th>
               <th scope="col" data-testid="diet-allergy-tier-col-third-unread">Third unread</th>
               <th scope="col" data-testid="diet-allergy-tier-col-third-not-clear">Third not clear</th>
             </tr>
           </thead>
           <tbody>
-            @for (t of r.types; track t.typeId) {
-              <tr [attr.data-testid]="'diet-allergy-tier-item-' + t.typeId">
-                <th scope="row" [attr.data-testid]="'diet-allergy-tier-name-' + t.typeId">{{ t.name }}</th>
-                <td [attr.data-testid]="'diet-allergy-tier-shown-' + t.typeId">{{ t.shown | number }} of {{ t.approved | number }}</td>
-                <td [attr.data-testid]="'diet-allergy-tier-rules-' + t.typeId">{{ t.heldByRules | number }}</td>
-                <td [attr.data-testid]="'diet-allergy-tier-words-' + t.typeId">{{ t.heldByWords | number }}</td>
-                <td [attr.data-testid]="'diet-allergy-tier-incomplete-' + t.typeId">{{ t.heldIncomplete | number }}</td>
-                <td [attr.data-testid]="'diet-allergy-tier-second-' + t.typeId">{{ t.heldNotSecondRead + t.heldSecondUnread + t.heldBySecondReader | number }}</td>
-                <td [attr.data-testid]="'diet-allergy-tier-third-unread-' + t.typeId">{{ t.heldThirdUnread | number }}</td>
-                <td [attr.data-testid]="'diet-allergy-tier-third-not-clear-' + t.typeId">{{ t.heldByThirdReader | number }}</td>
+            @for (t of r.types; track rowId(t)) {
+              <tr [attr.data-testid]="'diet-allergy-tier-item-' + rowId(t)">
+                <th scope="row" [attr.data-testid]="'diet-allergy-tier-name-' + rowId(t)">{{ t.name }}@if (t.minimumSeverity) { (severity {{ t.minimumSeverity }} and up) }</th>
+                <td [attr.data-testid]="'diet-allergy-tier-shown-' + rowId(t)">{{ t.shown | number }} of {{ t.approved | number }}</td>
+                <td [attr.data-testid]="'diet-allergy-tier-rules-' + rowId(t)">{{ t.heldByRules | number }}</td>
+                <td [attr.data-testid]="'diet-allergy-tier-words-' + rowId(t)">{{ t.heldByWords | number }}</td>
+                <td [attr.data-testid]="'diet-allergy-tier-link-words-' + rowId(t)">{{ t.heldByLinkWords ?? 0 | number }}</td>
+                <td [attr.data-testid]="'diet-allergy-tier-incomplete-' + rowId(t)">{{ t.heldIncomplete | number }}</td>
+                <td [attr.data-testid]="'diet-allergy-tier-second-by-' + rowId(t)">{{ t.secondReadBy?.length ? t.secondReadBy.join(' + ') : 'none (not applicable)' }}</td>
+                <td [attr.data-testid]="'diet-allergy-tier-second-' + rowId(t)">{{ t.heldNotSecondRead + t.heldSecondUnread + t.heldBySecondReader | number }}</td>
+                <td [attr.data-testid]="'diet-allergy-tier-third-unread-' + rowId(t)">{{ t.heldThirdUnread | number }}</td>
+                <td [attr.data-testid]="'diet-allergy-tier-third-not-clear-' + rowId(t)">{{ t.heldByThirdReader | number }}</td>
               </tr>
             }
           </tbody>

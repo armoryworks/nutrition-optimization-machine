@@ -178,7 +178,7 @@ namespace Nom.Orch.Services.Support
     /// </summary>
     public static class LinkGate
     {
-        public const string Version = "link-gate/16";
+        public const string Version = "link-gate/17";
 
         public const string Heading = "heading";
         public const string Compound = "compound";
@@ -213,6 +213,8 @@ namespace Nom.Orch.Services.Support
         public const string AlcoholNoFood = "alcohol-no-food";
         public const string AlcoholNotDrink = "alcohol-not-drink";
         public const string PeriodSense = "period-sense";
+        public const string MadeProduct = "made-product";
+        public const string Addition = "addition";
 
         public const int ShortlistSize = 12;
         public const int MinimumNutrientRows = 20;
@@ -355,6 +357,9 @@ namespace Nom.Orch.Services.Support
             @"\b(?:beaten|beat|whipped|whip|whisked|whisk|patted|pat|wiped|squeezed|blotted|pressed|rubbed|shaken|spun|towel(?:l?ed)?)\s+(?:very\s+|quite\s+|until\s+|till\s+|nearly\s+|perfectly\s+|thoroughly\s+)?(?:dry|stiff|firm)\b",
             RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled);
 
+        /// <summary>The text without the states a recipe brings a food to after its verb ("patted dry", "beaten stiff"), which name no form of the food.</summary>
+        internal static string WithoutReachedState(string text) => ReachedState.Replace(text, " ");
+
         private static readonly HashSet<string> DriedCues = new(StringComparer.Ordinal) { "dried", "dry", "ground", "grated", "grate", "grates", "grating", "powdered", "powder" };
 
         private static readonly HashSet<string> HerbLeads = new(StringComparer.Ordinal)
@@ -481,6 +486,23 @@ namespace Nom.Orch.Services.Support
         private const int SenseLines = 3;
 
         private const string PeriodSenseRule = "a book's one food word whose lines in the corpus sit on unrelated foods";
+
+        private const string PreparationRule = "a preparation of a food is not the made product it is prepared for";
+
+        private const string MixPartRule = "a food of the wording is only one of the foods the target is a mix of";
+
+        private const string AdditionRule = "a dish with a named addition is not the plain dish";
+
+        /// <summary>A phrase that names what a food is prepared for ("apple prepared as for apple pie", "apples for pies"): the made product after it is the use, not the food.</summary>
+        private static readonly Regex PurposePhrase = new(
+            @"\b(?:as\s+for|for(?:\s+(?:a|an|the|making|use\s+in))?)\s+(?:\p{L}+[\s-]+){0,2}?(?<product>" + string.Join("|", ProductLeads.OrderBy(w => w, StringComparer.Ordinal)) + @")s?\b",
+            RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled);
+
+        /// <summary>Words before "with" that make what follows a medium of preparation, not an addition ("prepared with equal volume water").</summary>
+        private static readonly HashSet<string> PreparedWith = new(StringComparer.Ordinal) { "prepared", "made", "diluted", "reconstituted", "cooked", "packed" };
+
+        /// <summary>Foods a dish is made or served with that set no dish apart from the plain one.</summary>
+        private static readonly HashSet<string> AdditionNeutral = new(StringComparer.Ordinal) { "salt", "water", "added", "vitamin", "calcium", "iron", "sugar" };
 
         private static readonly HashSet<string> EntryWords = new(StringComparer.Ordinal)
         {
@@ -666,6 +688,10 @@ namespace Nom.Orch.Services.Support
                     && catalog.Siblings.TryGetValue(head, out var own) && own.Any(f => f.Id != target.Id))
                     Add(HeadLead, "a food made from the wording's head noun, which leads foods of its own", $"{lead} of {head}; {head} leads {own.Count} foods");
             }
+
+            if (!senseIdentity && MadeOnlyAsUse(original, target) is { } use) Add(MadeProduct, PreparationRule, use);
+            if (!senseIdentity && holds.All(h => h.Code != MadeProduct) && OnePartOfMix(identity, target, text, lead) is { } mixPart) Add(MadeProduct, MixPartRule, mixPart);
+            if (!senseIdentity && NamedAddition(text, lead, folded, catalog) is { } addition) Add(Addition, AdditionRule, addition);
 
             if (lexical && !headDefault && !string.Equals(target.Name.Trim(), text.Trim(), StringComparison.OrdinalIgnoreCase)
                 && Words(target.Name).Select(Fold).LastOrDefault() is { } nameHead
@@ -1272,6 +1298,72 @@ namespace Nom.Orch.Services.Support
         }
 
         /// <summary>
+        /// The made product a wording names only as the use its food is prepared for, when the target is that product
+        /// ("apple prepared as for apple pie" on Apple Pie: the apples, not the pie; staging checkpoint 11, W5), or null. The target
+        /// is the product when its own name ends in the product word or its entry's lead is the product word alone ("Pie, apple"),
+        /// not a part of it ("Pie crust": "crust as for pies" is the crust). A wording that names no food before the phrase is a
+        /// reference to the product ("recipe for short cake"), not a food prepared for it.
+        /// </summary>
+        private static string? MadeOnlyAsUse(string wording, GateFood target)
+        {
+            var match = PurposePhrase.Match(wording);
+            if (!match.Success) return null;
+            var product = Fold(match.Groups["product"].Value.ToLowerInvariant());
+            var before = IdentityWords(wording[..match.Index]).Where(w => !ReferenceWords.Contains(w)).ToList();
+            if (before.Count == 0 || before.Contains(product)) return null;
+            var leadSegment = LeadSegment(target.Text).Lead;
+            var isProduct = Words(target.Name).Select(Fold).LastOrDefault() == product || (leadSegment.Count == 1 && leadSegment[0] == product);
+            return isProduct ? product + ": named only as what the food is prepared for" : null;
+        }
+
+        /// <summary>Words that make a purpose phrase a reference to the product, not a food prepared for it ("recipe for short cake").</summary>
+        private static readonly HashSet<string> ReferenceWords = new(StringComparer.Ordinal) { "recipe", "receipt", "quantity", "batch", "portion", "prepared", "made" };
+
+        /// <summary>
+        /// A food word of the wording that the target's entry names only as one item of a list of three or more foods it is a
+        /// mix of ("sugar" of "sugar syrup, hot" on "Syrups, table blends, corn, refiner, and sugar": a syrup a cook makes of
+        /// sugar is not the blend; staging checkpoint 11, W5), or null. The list is the one-word segments that end in a segment
+        /// "and ...", after the lead segment; a word the entry or the food's own name also gives elsewhere is no part only.
+        /// </summary>
+        private static string? OnePartOfMix(IReadOnlyList<string> identity, GateFood target, string text, string? lead)
+        {
+            var segments = Plain(text).Split(',').Select(s => Words(s).Select(Fold).ToList()).ToList();
+            var last = segments.FindLastIndex(s => s.Count == 2 && s[0] == "and");
+            if (last < 2) return null;
+            var first = last;
+            while (first - 1 >= 1 && segments[first - 1].Count == 1) first--;
+            var items = segments.Skip(first).Take(last - first + 1).Select(s => s[^1]).ToList();
+            if (items.Count < 3) return null;
+            var elsewhere = segments.Where((s, i) => i < first || i > last).SelectMany(s => s)
+                .Concat(string.Equals(target.Name.Trim(), text.Trim(), StringComparison.OrdinalIgnoreCase) ? Enumerable.Empty<string>() : Words(target.Name).Select(Fold))
+                .ToHashSet(StringComparer.Ordinal);
+            var part = identity.FirstOrDefault(w => w != lead && items.Contains(w) && !elsewhere.Contains(w));
+            return part == null ? null : $"{part}: one of {string.Join(", ", items)}";
+        }
+
+        /// <summary>
+        /// The food a made dish's entry adds after "with" that the wording does not name ("Soup, lentil with ham" for "lentil
+        /// soup": a dish with a named addition is not the plain dish; staging checkpoint 11, W5), or null. Read only for a target
+        /// led by a made product (<see cref="ProductLeads"/>), for a word that leads foods of its own in the catalog; a medium of
+        /// preparation ("prepared with equal volume water"), an added nutrient and salt, water or sugar set no dish apart.
+        /// </summary>
+        private static string? NamedAddition(string text, string? lead, IReadOnlySet<string> folded, GateCatalog catalog)
+        {
+            if (lead == null || !ProductLeads.Contains(lead)) return null;
+            foreach (var segment in Plain(text).Split(','))
+            {
+                var words = Words(segment);
+                var with = words.IndexOf("with");
+                if (with < 0 || (with > 0 && PreparedWith.Contains(words[with - 1]))) continue;
+                var added = words.Skip(with + 1).Select(Fold).Where(w => !Connectives.Contains(w)).ToList();
+                if (added.Count == 0 || AdditionNeutral.Contains(added[0])) continue;
+                var food = added.FirstOrDefault(w => !AdditionNeutral.Contains(w) && !NotDistinguishing(w) && catalog.Siblings.ContainsKey(w));
+                if (food != null && !Meets(food, folded, catalog)) return "with " + food;
+            }
+            return null;
+        }
+
+        /// <summary>
         /// Whether a word of the wording is in the food only after "with" in a segment ("Cake,
         /// coffeecake, cinnamon with crumb topping" for "crumbs"): the food is another food made or
         /// topped with it, not the thing itself.
@@ -1399,7 +1491,9 @@ namespace Nom.Orch.Services.Support
         /// "leaves" only when the spice is not itself the dried leaf ("bay leaf"). For a spice that
         /// is not a leaf herb "fresh" and "freshly" are no cue before a word of grinding ("anise seed,
         /// freshly crushed") or on black or white pepper, which is only ever the dried corn ("fresh
-        /// black pepper"); elsewhere they still are ("fresh ginger" is the root, not the ground spice).
+        /// black pepper"), nor on a spice sold only as a dried seed, aril or bark (<see cref="DriedOnlySpices"/>:
+        /// "fresh nutmeg" is nutmeg freshly grated; staging checkpoint 12, X12); elsewhere they still are
+        /// ("fresh ginger" is the root, not the ground spice).
         /// A grated or grating spice is the dried spice ("grates of fresh nutmeg"), and a handful is a
         /// measure of a spice that is not a leaf herb ("handful of broken cinnamon").
         /// </summary>
@@ -1407,7 +1501,7 @@ namespace Nom.Orch.Services.Support
         {
             var words = Words(text);
             if (words.Any(DriedCues.Contains)) return false;
-            var peppercorn = target.Contains("pepper") && (target.Contains("black") || target.Contains("white"));
+            var peppercorn = (target.Contains("pepper") && (target.Contains("black") || target.Contains("white"))) || target.Overlaps(DriedOnlySpices);
             return words.Where((w, i) => FreshCues.Contains(w) && !(w == "leaves" && target.Contains("leaf")) && (herb || !MeasureCues.Contains(w))
                 && (herb || !FreshWordCues.Contains(w) || (!peppercorn && (i + 1 >= words.Count || !GrindWords.Contains(words[i + 1]))))).Any();
         }
@@ -1417,6 +1511,9 @@ namespace Nom.Orch.Services.Support
         private static readonly HashSet<string> MeasureCues = new(StringComparer.Ordinal) { "handful", "handfuls" };
 
         private static readonly HashSet<string> GrindWords = new(StringComparer.Ordinal) { "cracked", "crushed", "milled", "pounded", "pulverized" };
+
+        /// <summary>Spices sold only as a dried seed, aril or bark, never as fresh produce: their "fresh" is freshly ground or grated.</summary>
+        private static readonly HashSet<string> DriedOnlySpices = new(StringComparer.Ordinal) { "nutmeg", "mace", "allspice", "cinnamon", "cardamom", "cumin", "caraway" };
 
         /// <summary>
         /// Whether a percent the wording states is met by the food's words although the food states
@@ -1517,6 +1614,7 @@ namespace Nom.Orch.Services.Support
             Table("dried-cues", DriedCues);
             Table("seed-words", SeedWords.Append("roast=" + RoastWord).Concat(DryGoodsCategories.Select(c => "dry-goods=" + c.ToString(CultureInfo.InvariantCulture))));
             Table("product-leads", ProductLeads);
+            Table("made-product", PreparedWith.Select(w => "prepared-with=" + w).Concat(AdditionNeutral.Select(w => "addition-neutral=" + w)).Concat(ReferenceWords.Select(w => "reference=" + w)).Append("purpose=" + PurposePhrase));
             Table("egg-white", EggWhiteWords.Append("only=" + OnlyWord));
             Table("polarity", UnsaltedPhrases.Select(p => "unsalted=" + p)
                 .Concat(SaltedWordingPhrases.Select(p => "salted-wording=" + p))
@@ -1525,7 +1623,7 @@ namespace Nom.Orch.Services.Support
                 .Concat(UnsweetenedFoodPhrases.Select(p => "unsweetened-food=" + p))
                 .Concat(SweetenedPhrases.Select(p => "sweetened=" + p)));
             Table("patterns", new[] { Word, Parenthetical, Slash, PercentPattern, HeadingPattern, SaltAddedPattern, PodBeanPattern, ShelledPattern, NumberToken, BonePattern, AlternativeSplit, WithWord, Hyphened }.Select(r => r.ToString()));
-            Table("herb-leads", HerbLeads.Concat(FreshWordCues.Select(w => "fresh-word=" + w)).Concat(GrindWords.Select(w => "grind=" + w)).Concat(MeasureCues.Select(w => "measure-cue=" + w)).Append("peppercorn=pepper:black,white").Append("bone-part=" + BonePattern));
+            Table("herb-leads", HerbLeads.Concat(FreshWordCues.Select(w => "fresh-word=" + w)).Concat(GrindWords.Select(w => "grind=" + w)).Concat(MeasureCues.Select(w => "measure-cue=" + w)).Append("peppercorn=pepper:black,white").Concat(DriedOnlySpices.Select(w => "dried-only=" + w)).Append("bone-part=" + BonePattern));
             Table("leaf-foods", LeafFoods);
             Table("period-sense", Descriptors.Append("unrelated=" + UnrelatedShare.ToString(CultureInfo.InvariantCulture)).Append("lines=" + SenseLines.ToString(CultureInfo.InvariantCulture)));
             Table("guard-prep", LinkAutoApplyGuard.PrepWords.Concat(LinkAutoApplyGuard.OneFoodNames.Select(n => "one-food=" + n)));

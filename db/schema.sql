@@ -2,7 +2,7 @@
 -- PostgreSQL database dump
 --
 
-\restrict FkXAkkv3Jm2U1ufiGqEkO9B1y1fwDsoFUhNm68ttwwq1AZwdaE9HS0NjXUE1pzj
+\restrict tsbKQ4tXXETtEB58xPgNL977tR0jga7vVYeBARq0E5IQYVds9u6KdJ5XfnaYSnd
 
 -- Dumped from database version 16.15 (Debian 16.15-1.pgdg13+2)
 -- Dumped by pg_dump version 16.15 (Ubuntu 16.15-0ubuntu0.24.04.1)
@@ -152,6 +152,9 @@ BEGIN
     IF food_ids IS NULL OR cardinality(food_ids) = 0 THEN
         RETURN;
     END IF;
+    IF plan."DietGateDeferFoods"('nom.diet_gate_cleared', food_ids) THEN
+        RETURN;
+    END IF;
     foods := ARRAY(SELECT DISTINCT f FROM unnest(food_ids) f ORDER BY 1);
     DELETE FROM plan."DietFoodState" s
     WHERE s."BuildId" IN (SELECT b."Id" FROM plan."DietGateBuild" b)
@@ -198,6 +201,25 @@ $$;
 
 
 --
+-- Name: DietGateDeferFoods(text, bigint[]); Type: FUNCTION; Schema: plan; Owner: -
+--
+
+CREATE FUNCTION plan."DietGateDeferFoods"(setting text, food_ids bigint[]) RETURNS boolean
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+    IF coalesce(current_setting('nom.diet_gate_foods', true), '') <> 'writer' THEN
+        RETURN false;
+    END IF;
+    PERFORM set_config(setting, ARRAY(
+        SELECT DISTINCT f FROM unnest(coalesce(food_ids, '{}') || coalesce(nullif(current_setting(setting, true), '')::bigint[], '{}')) f
+        WHERE f IS NOT NULL ORDER BY 1)::text, true);
+    RETURN true;
+END;
+$$;
+
+
+--
 -- Name: DietGateFeaturesWritten(); Type: FUNCTION; Schema: plan; Owner: -
 --
 
@@ -220,6 +242,28 @@ BEGIN
         INSERT INTO plan."DietGateWrite" ("RecipeId", "IngredientId") VALUES (NULL, NULL);
     END IF;
     RETURN NULL;
+END;
+$$;
+
+
+--
+-- Name: DietGateFlushFoods(); Type: FUNCTION; Schema: plan; Owner: -
+--
+
+CREATE FUNCTION plan."DietGateFlushFoods"() RETURNS void
+    LANGUAGE plpgsql
+    AS $$
+DECLARE
+    cleared bigint[] := coalesce(nullif(current_setting('nom.diet_gate_cleared', true), '')::bigint[], '{}');
+    held bigint[] := coalesce(nullif(current_setting('nom.diet_gate_held', true), '')::bigint[], '{}');
+BEGIN
+    PERFORM set_config('nom.diet_gate_foods', '', true);
+    PERFORM set_config('nom.diet_gate_cleared', '', true);
+    PERFORM set_config('nom.diet_gate_held', '', true);
+    PERFORM plan."DietGateClearFoods"(cleared);
+    IF cardinality(held) > 0 THEN
+        PERFORM plan."DietGateHoldRecipes"(ARRAY(SELECT ri."RecipeId" FROM recipe."RecipeIngredient" ri WHERE ri."IngredientId" = ANY (held)));
+    END IF;
 END;
 $$;
 
@@ -352,7 +396,7 @@ $$;
 
 CREATE FUNCTION plan."DietGateProposalsWritten"() RETURNS trigger
     LANGUAGE plpgsql
-    AS $$
+    AS $_$
 DECLARE
     picked text[];
 BEGIN
@@ -374,12 +418,15 @@ BEGIN
     IF cardinality(picked) = 0 THEN
         RETURN NULL;
     END IF;
+    IF plan."DietGateDeferFoods"('nom.diet_gate_held', ARRAY(SELECT DISTINCT v::bigint FROM unnest(picked) v WHERE v ~ '^[0-9]{1,18}$')) THEN
+        RETURN NULL;
+    END IF;
     PERFORM plan."DietGateHoldRecipes"(ARRAY(
         SELECT ri."RecipeId" FROM recipe."RecipeIngredient" ri
         WHERE ri."IngredientId" = ANY (ARRAY(SELECT DISTINCT v::bigint FROM unnest(picked) v WHERE v ~ '^[0-9]{1,18}$'))));
     RETURN NULL;
 END;
-$$;
+$_$;
 
 
 --
@@ -581,6 +628,9 @@ BEGIN
             SELECT f FROM unnest(foods) f
             WHERE EXISTS (SELECT 1 FROM curation."FoodCatalogProposal" p
                           WHERE p."ProposedValue" = f::text AND p."Field" = 'fdc_link' AND p."Status" = 4 AND p."Source" LIKE 'ai:%' AND NOT p."IsDeleted"));
+    END IF;
+    IF cardinality(foods) > 0 AND plan."DietGateDeferFoods"('nom.diet_gate_held', foods) THEN
+        foods := '{}';
     END IF;
     IF cardinality(wordings) = 0 AND cardinality(foods) = 0 THEN
         RETURN NULL;
@@ -4734,7 +4784,11 @@ CREATE TABLE recipe."ScrapingSource" (
     "LastModifiedByPersonId" bigint,
     "IsDeleted" boolean DEFAULT false NOT NULL,
     "DeletedAt" timestamp with time zone,
-    "DeletedByPersonId" bigint
+    "DeletedByPersonId" bigint,
+    "RightsRefusal" character varying(2047),
+    "RightsRefusalUrl" character varying(2047),
+    "RightsRefusalCheckId" bigint,
+    "RightsRefusalAtUtc" timestamp with time zone
 );
 
 
@@ -11102,5 +11156,5 @@ ALTER TABLE ONLY shopping."ShoppingTrip"
 -- PostgreSQL database dump complete
 --
 
-\unrestrict FkXAkkv3Jm2U1ufiGqEkO9B1y1fwDsoFUhNm68ttwwq1AZwdaE9HS0NjXUE1pzj
+\unrestrict tsbKQ4tXXETtEB58xPgNL977tR0jga7vVYeBARq0E5IQYVds9u6KdJ5XfnaYSnd
 

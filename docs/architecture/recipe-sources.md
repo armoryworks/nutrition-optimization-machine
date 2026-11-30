@@ -251,7 +251,8 @@ Staging first, then production in the same order.
 2. **Schema.** `./db/apply.sh --dry-run` shows eight new columns on `recipe.SourceDiscoveryRun` (`ExcludeSent`,
    `ExcludeLeftOut`, `CandidatesExcluded` with default 0, `ExcludeCursorSince`, `ExcludeCursorHost`,
    `SeedsExcluded`, `CandidatesExcludedJson`, `ExcludeNote`) and nothing else from this change; then apply and deploy nom-api and nom-ui.
-3. **Version changes on the first tick.** `source-rights/4`: the tick re-derives every stored class from its stored
+3. **Version changes on the first tick.** `source-rights/5` (a refusal never changes a class the site's own words gave, staging
+   checkpoint 12, X13; earlier `source-rights/4`): the tick re-derives every stored class from its stored
    report (no class of the 23 stored `/5` reports changes; `source-check-5.tsv` and `source-check-6.tsv` hold
    them). `source-admission/4`: every candidate's last full check is due once again, inside `MaxChecksPerDay`.
 4. **Terms-only pass and review** as before (`FullChecks` off, the default): discovery runs are skipped and send

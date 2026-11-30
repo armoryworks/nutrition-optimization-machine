@@ -444,9 +444,37 @@ kept rows) read 35 %, 35 %, 45 % and 45 %. Re-read for the low side: all 17 chan
 recipes off every judged list (`md5(id||'ck24s')`): none on the low side. Rule rows `ar-ck24s-01` to `-08` (`-05`, `-06`
 and `-08` are the other side).
 
+### Staging checkpoint 11: no heat that is not heat, later days, unknown times (`alcohol-retention/13`)
+
+W9 found two readings on the low side: a buttercream never heated read 85 % (a piping pressure "reduced" read as a
+reduction), and a port added "the next day when reheating" read 70 % as stored overnight. W8 found an unknown heat time
+read as a single value: a mixture melted over the fire "till it be all melted", then boiled "halfe an hour" (read as "an
+hour"), 25 %. The rules:
+
+| Kind | Rule |
+|---|---|
+| A mixer's speed or a setting that is not heat ("on medium speed", "mix on low, then raise to high speed", "turn the mixer to high", "reduce pressure") | No heat. "On low", "on high" and the like are dropped when the sentence names no heat, flame, burner, stove, hob or oven. |
+| A heat on a later day or in a later step | "Reheat" is heat. It counts when it is applied to the drink's own part ("add the port the next day when reheating"; "the next day, simmer the sauce for 30 minutes"); a heat on another part does not ("the next day, reheat the pudding and serve it with the cold sauce": a side part named only to serve it with is not the part heated). |
+| An untimed heat that runs till a state ("let it stand over the fire till it be all melted", "stir it over the fire until smooth") beside a timed one | The time is unknown, so the timed minutes are the least it is heated and the reading is an upper bound of the same USDA row (`up-to:simmer:30`, reason "time"). Bringing to the boil, "until hot", "until it simmers" and an open heat the next sentence times ("stew it till tender. It will take about an hour") stay single values. Old spellings "halfe", "houre", "howre" are read as "half", "hour". |
+| A time given only by a clause that stands off the heat, cools or is kept warm by the fire ("remove it from the fire and let cool for thirty minutes", "set it by the fire side, and let it stand there two hours") | No cooking time. A stand in the oven is ("set it in a slow oven ..., let it stand two hours"). |
+| Found in the fresh draw: a food cooked before it is worked cold ("Rub the apricots through a sieve after they have been cooked. Add the cream and the vanilla") | The prior heat is no heat of the drink: no hot liquid. |
+| Found in the fresh draw: the drink named again where another food is cooked with it ("Boil the sturgeon gently with ... the sherry") | A second portion, read on its own; the line's reading is the highest of its portions, as an upper bound (`lines`). |
+
+**On the staging copy (read-only, offline with the new reader against `/12` over every live drink line: 11,118 recipes,
+12,061 lines; the copy is a fresh production copy, so its lines carry no stored retention):** 102 lines change; 93 keep
+their factor and become upper bounds of the same row (an untimed heat till a state beside a timed one); 8 go up (the
+three W8 and W9 recipes, two creams of cooked fruit 85 % to 100 %, a second sherry portion 25 % to 85 %, a cream cooled 30
+minutes 35 % to 85 %, a wine with "halfe an hour" 25 % to 35 %, a claret 45 % to 85 %); 1 comes down (a cake with sack
+baked "three houres", 45 % to 5 %: right, row 5009). **Low side:** the judged rows of checkpoints 10 and 11 (103 recipes
+read from their kept rows) change only in the three W8 and W9 readings, all up; a fresh draw of 40 drink-line recipes off
+every judged list (`md5(id||'ck27pr')`) read against their steps: 38 right, 2 bounds too high (safe side), none on the low
+side, after the two kinds the draw found were fixed (they read 85 % for a cold cream and 25 % for a sherry partly boiled
+gently, both on the low side). Rule rows `ar-ck27pr-01` to `-13` (`-04`, `-10` and `-11` are the other side), and
+`ar-ck15-r25509-1` changed by hand from `timed:simmer:60` to `up-to:simmer:60` (same factor; the note says why).
+
 ## Golden set and scorer
 
-`alcohol-retention.tsv` (260 rows since `alcohol-retention/11`: ar-ck23r-01 to -12 rule-given; 241 rows since `alcohol-retention/10`: the 189 below, 49 of them changed by hand to the upper
+`alcohol-retention.tsv` (282 rows since `alcohol-retention/13`: ar-ck27pr-01 to -13 rule-given; 260 rows since `alcohol-retention/11`: ar-ck23r-01 to -12 rule-given; 241 rows since `alcohol-retention/10`: the 189 below, 49 of them changed by hand to the upper
 bound (the note of each says what it was), ar-ck15-01 to ar-ck15-20 (rule-given, step texts written for the rule) and
 32 cookbook recipes of the fresh draws, `agent-review-alcohol-retention-2026-11-24-ck15`, `agent`; earlier: 189 rows since `alcohol-retention/9`: 162 rule-given, `rule:alcohol-retention`, `ok`, ar-ck10s-01 to ar-ck10s-11 from staging checkpoint 5 and its review, ar-ck11-01 to ar-ck11-15 from staging checkpoint 6, ar-ck12a-01 to ar-ck12a-36 from the fresh draws and their review; 9 realistic methods
 judged by the builder, `agent-review-alcohol-retention-2026-11-21`, `agent`, and 17 cookbook recipes from the fresh

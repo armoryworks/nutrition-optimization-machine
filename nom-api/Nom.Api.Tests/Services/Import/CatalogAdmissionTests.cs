@@ -254,6 +254,31 @@ namespace Nom.Api.Tests.Services.Import
         }
 
         [Fact]
+        public async Task An_undo_after_a_recipe_purge_rewrote_a_withdrawn_pick_names_the_purge_as_the_reason_it_is_left()
+        {
+            using var db = NewContext();
+            var s = Seed(db);
+            var burger = db.Ingredients.Single(i => i.Id == s.Burger);
+            burger.CurationStatusId = (long)CurationStatusEnum.Rejected;
+            await db.SaveChangesAsync();
+            var report = await Service(db).AdmitAsync(Options(dryRun: false));
+            report.PicksWithdrawn.Should().Be(1);
+            var pick = await db.FoodCatalogProposals.IgnoreQueryFilters().SingleAsync(p => p.Id == s.Pick);
+            pick.CurrentValue = RecipeRemovalService.PurgedValuePrefix + "0123abcd)";
+            foreach (var row in db.AuditLogEntries.Where(a => a.EntityId == s.Pick && a.ChangeType == CatalogAdmissionService.PickWithdrawChangeType))
+                (row.OldValue, row.NewValue) = (RecipeRemovalService.PurgedValuePrefix + "aa)", RecipeRemovalService.PurgedValuePrefix + "bb)");
+            await db.SaveChangesAsync();
+            db.ChangeTracker.Clear();
+
+            var undo = await Service(db).UndoAsync(report.RunStamp, dryRun: true);
+
+            undo.PicksRestored.Should().Be(0);
+            undo.SkippedByReason.Should().Contain(CatalogAdmissionService.PurgedPickSkip, 1, "staging checkpoint 11, W12: three picks a purge rewrote were left as only \"changed since the run\"");
+            undo.Lines.Should().Contain(l => l.Contains($"pick #{s.Pick}") && l.Contains("purged with its recipe"));
+            (await db.FoodCatalogProposals.IgnoreQueryFilters().SingleAsync(p => p.Id == s.Pick)).IsDeleted.Should().BeTrue("a pick whose wording a purge deleted is never put back");
+        }
+
+        [Fact]
         public async Task The_undo_restores_each_value_the_run_set_and_leaves_one_changed_since()
         {
             using var db = NewContext();

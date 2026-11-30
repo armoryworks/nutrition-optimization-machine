@@ -37,12 +37,28 @@ BEGIN
 END;
 $$;
 
+CREATE OR REPLACE FUNCTION plan."DietGateDeferFoods"(setting text, food_ids bigint[]) RETURNS boolean
+    LANGUAGE plpgsql AS $$
+BEGIN
+    IF coalesce(current_setting('nom.diet_gate_foods', true), '') <> 'writer' THEN
+        RETURN false;
+    END IF;
+    PERFORM set_config(setting, ARRAY(
+        SELECT DISTINCT f FROM unnest(coalesce(food_ids, '{}') || coalesce(nullif(current_setting(setting, true), '')::bigint[], '{}')) f
+        WHERE f IS NOT NULL ORDER BY 1)::text, true);
+    RETURN true;
+END;
+$$;
+
 CREATE OR REPLACE FUNCTION plan."DietGateClearFoods"(food_ids bigint[]) RETURNS void
     LANGUAGE plpgsql AS $$
 DECLARE
     foods bigint[];
 BEGIN
     IF food_ids IS NULL OR cardinality(food_ids) = 0 THEN
+        RETURN;
+    END IF;
+    IF plan."DietGateDeferFoods"('nom.diet_gate_cleared', food_ids) THEN
         RETURN;
     END IF;
     foods := ARRAY(SELECT DISTINCT f FROM unnest(food_ids) f ORDER BY 1);
@@ -209,6 +225,22 @@ BEGIN
 END;
 $$;
 
+CREATE OR REPLACE FUNCTION plan."DietGateFlushFoods"() RETURNS void
+    LANGUAGE plpgsql AS $$
+DECLARE
+    cleared bigint[] := coalesce(nullif(current_setting('nom.diet_gate_cleared', true), '')::bigint[], '{}');
+    held bigint[] := coalesce(nullif(current_setting('nom.diet_gate_held', true), '')::bigint[], '{}');
+BEGIN
+    PERFORM set_config('nom.diet_gate_foods', '', true);
+    PERFORM set_config('nom.diet_gate_cleared', '', true);
+    PERFORM set_config('nom.diet_gate_held', '', true);
+    PERFORM plan."DietGateClearFoods"(cleared);
+    IF cardinality(held) > 0 THEN
+        PERFORM plan."DietGateHoldRecipes"(ARRAY(SELECT ri."RecipeId" FROM recipe."RecipeIngredient" ri WHERE ri."IngredientId" = ANY (held)));
+    END IF;
+END;
+$$;
+
 CREATE OR REPLACE FUNCTION plan."DietGateWordingsWritten"() RETURNS trigger
     LANGUAGE plpgsql AS $$
 DECLARE
@@ -242,6 +274,9 @@ BEGIN
             SELECT f FROM unnest(foods) f
             WHERE EXISTS (SELECT 1 FROM curation."FoodCatalogProposal" p
                           WHERE p."ProposedValue" = f::text AND p."Field" = 'fdc_link' AND p."Status" = 4 AND p."Source" LIKE 'ai:%' AND NOT p."IsDeleted"));
+    END IF;
+    IF cardinality(foods) > 0 AND plan."DietGateDeferFoods"('nom.diet_gate_held', foods) THEN
+        foods := '{}';
     END IF;
     IF cardinality(wordings) = 0 AND cardinality(foods) = 0 THEN
         RETURN NULL;
@@ -277,6 +312,9 @@ BEGIN
                   IS DISTINCT FROM (n."Field", n."Status", n."Source", n."CurrentValue", n."ProposedValue", n."IsDeleted"));
     END IF;
     IF cardinality(picked) = 0 THEN
+        RETURN NULL;
+    END IF;
+    IF plan."DietGateDeferFoods"('nom.diet_gate_held', ARRAY(SELECT DISTINCT v::bigint FROM unnest(picked) v WHERE v ~ '^[0-9]{1,18}$')) THEN
         RETURN NULL;
     END IF;
     PERFORM plan."DietGateHoldRecipes"(ARRAY(

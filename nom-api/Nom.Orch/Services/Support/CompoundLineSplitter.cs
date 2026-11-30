@@ -394,9 +394,38 @@ namespace Nom.Orch.Services.Support
                 && v.Resolve(words[0]) is { } other && v.CountedInPieces(other);
         }
 
+        private static readonly Regex SharedPartLead = new(@"^(?<lead>(?:.*\s)?(?:juices?|zests?|rinds?|peels?)\s+of)\s+(?=\S)", Options);
+
+        private static readonly Regex PartWord = new(@"\b(?:juices?|zests?|rinds?|peels?)\b", Options);
+
+        private static readonly Regex LeadingOf = new(@"^of\s+", Options);
+
+        /// <summary>
+        /// The part phrase the first name of a list gives every later one ("juice of" in "juice of oranges and of twenty-four
+        /// lemons", "finely shredded yellow peel of" in "peel of lemons and oranges"), or null: the first name is a juice, zest,
+        /// rind or peel "of" a food and no later name says a part of its own, so each later fruit is that part of it, not the
+        /// whole fruit (staging checkpoint 12, X8); which later names take it is <see cref="TakesPart"/>'s.
+        /// </summary>
+        private static string? SharedPart(IReadOnlyList<string> names) =>
+            names.Count >= 2 && SharedPartLead.Match(names[0]) is { Success: true } lead && names.Skip(1).All(n => !PartWord.IsMatch(n))
+                ? lead.Groups["lead"].Value
+                : null;
+
+        private static string WithPart(string part, string name) => part + " " + LeadingOf.Replace(name.Trim(), string.Empty);
+
+        /// <summary>
+        /// Whether a later name of a list takes the shared part: it says "of" itself ("and of lemons"), the catalog holds that part
+        /// of it ("juice of oranges"), or it is a food counted in pieces as fruits are, whose part the catalog lacks (the line is
+        /// then left). A food of another kind ("salt", "honey" in "juice of 1 lemon and honey") takes no part of the fruit.
+        /// </summary>
+        private static bool TakesPart(string part, string name, CompoundVocabulary v) =>
+            LeadingOf.IsMatch(name.Trim()) || v.Resolve(WithPart(part, name)) != null || v.Resolve(name) is not { } food || v.CountedInPieces(food);
+
         private static CompoundPlan AndList(string line, string wording, List<string> names, CompoundVocabulary v)
         {
-            var foods = names.Select(v.Resolve).ToList();
+            var sharedPart = SharedPart(names);
+            var takesPart = names.Select((n, i) => sharedPart != null && i > 0 && TakesPart(sharedPart, n, v)).ToList();
+            var foods = names.Select((n, i) => v.Resolve(takesPart[i] ? WithPart(sharedPart!, n) : n)).ToList();
             var sharesHead = SharesHead(names[0], names[^1], v);
             if (foods.Any(f => f == null) || sharesHead) return CompoundPlan.Leave(wording, sharesHead ? LeaveSharedHead : LeaveNotInCatalog);
 
@@ -412,6 +441,8 @@ namespace Nom.Orch.Services.Support
             var isPair = foods.Count == 2 && v.SaltId is { } salt && v.PepperId is { } pepper
                 && foods.Contains(salt) && foods.Contains(pepper);
             var written = spans.Select(s => line[s.Start..s.End]).ToList();
+            if (sharedPart != null && SharedPartLead.Match(written[0]) is { Success: true } writtenLead)
+                written = written.Select((w, i) => takesPart[i] ? WithPart(writtenLead.Groups["lead"].Value, w) : w).ToList();
             if (each && quantity == null) return CompoundPlan.Leave(wording, LeaveEachUnread);
             if (written.Skip(1).Any(w => CountStart.IsMatch(w) || HalfStart.IsMatch(w) || ListMeasure.IsMatch(w))) return CompoundPlan.Leave(wording, LeaveQuantifiedList);
             if (v.PepperId is { } spice && foods.Select((f, i) => (f, i)).Any(p => p.f == spice && CutWord.IsMatch(written[p.i]))) return CompoundPlan.Leave(wording, LeaveCutPepper);

@@ -137,7 +137,7 @@ namespace Nom.Orch.Services.Support
     public sealed class DietPatternRule
     {
         /// <summary>The version of the rule and its exceptions, part of every cache key that holds a reading.</summary>
-        public const string Version = "diet-patterns/7";
+        public const string Version = "diet-patterns/8";
 
         /// <summary>The endings a whole word may take and still be the word.</summary>
         public const string Inflection = "(?:s|es|ed|ing)";
@@ -636,6 +636,9 @@ namespace Nom.Orch.Services.Support
             E("flower", "floweret", "the small heads of broccoli or cauliflower; no grain"),
             E("flower", "flowerette", "the small heads of broccoli or cauliflower; no grain"),
             E("flower", "flowering", "a flowering plant or its shoots (flowering chives); no grain"),
+            E("flower", "bell flower", "the Bellflower apple (Yellow Bellflower), an apple variety: bell-flower apples (staging checkpoint 12, X7); no grain"),
+            E("flower", "sesbania flower", "the blossom of Sesbania grandiflora, a vegetable of the USDA catalog; no grain"),
+            E("flower", "white flowered", "the white-flowered gourd (calabash, Lagenaria siceraria), a vegetable of the USDA catalog; no grain"),
             E("bread", "sweetbread", "the thymus or pancreas of a calf or lamb; no bread"),
             E("bread", "breadfruit", "the fruit of Artocarpus altilis; no grain"),
             E("wonton", "wonton wrapper", "the empty wheat-flour and egg wrapper, with no pork or shrimp filling; types that restrict wheat or egg hold it by %wonton wrapper% (CompositeFoods)"),
@@ -907,6 +910,8 @@ namespace Nom.Orch.Services.Support
             E("nut", "size of a nut", "a measure of old cookbooks; no nut"),
             E("nut", "size of a small nut", "a measure of old cookbooks; no nut"),
             E("nut", "nut brown", "a colour (nut-brown butter); no nut"),
+            E("nut", "nut-like", "a likeness, not a nut (nut-like cereal nuggets: Grape-Nuts, staging checkpoint 12, X7); no nut"),
+            E("nut", "grape nut", "Grape-Nuts, a cereal of wheat and malted barley that holds neither grapes nor nuts (Cereals ready-to-eat, POST, GRAPE-NUTS in the USDA catalog); no nut"),
             E("hazelnut", "size of a hazelnut", "a measure of old cookbooks; no hazelnut"),
             E("cream", "coconut whipped cream", "whipped coconut cream; no dairy (proof draw 1 of ck11)"),
             E("nut", "roasting nut", "a use a USDA description names (Oil, industrial, coconut, principal uses ... roasting nuts); no nut in the food"),

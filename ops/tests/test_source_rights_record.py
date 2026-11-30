@@ -55,12 +55,27 @@ class SourceRightsRecordTests(unittest.TestCase):
         rows = record.load_rows(record.DEFAULT_TSV)
         self.assertEqual(
             sorted(r["host"].removeprefix("www.") for r in rows),
-            ["budgetbytes.com", "davidlebovitz.com", "eatingwell.com", "pinchofyum.com", "sallysbakingaddiction.com", "seriouseats.com", "skinnytaste.com"])
+            ["ambitiouskitchen.com", "budgetbytes.com", "davidlebovitz.com", "eatingwell.com", "pinchofyum.com", "sallysbakingaddiction.com", "seriouseats.com", "skinnytaste.com"])
         for row in rows:
             self.assertEqual(row["class"], "forbidden")
             self.assertLess(len(row["quote"].split()), 25, row["host"])
             self.assertTrue(row["page"].startswith("https://"))
+            self.assertTrue(row["by"].strip(), row["host"])
         self.assertIn('"scrape,"', next(r["quote"] for r in rows if "budgetbytes" in r["host"]))
+        self.assertEqual(next(r for r in rows if "ambitiouskitchen" in r["host"])["page"], "https://www.ambitiouskitchen.com/privacy-policy/")
+
+    def test_the_permission_needed_hosts_file_records_101cookbooks_by_its_refusal(self):
+        rows = record.load_rows(os.path.join(record.HERE, "source-rights", "permission-needed-hosts.tsv"))
+        self.assertEqual([(r["host"], r["class"]) for r in rows], [("www.101cookbooks.com", "permission-needed")])
+        self.assertLess(len(rows[0]["quote"].split()), 25)
+        self.assertTrue(rows[0]["by"].strip())
+
+    def test_the_by_column_is_optional_but_never_empty(self):
+        self.assertEqual(record.load_rows(tsv(HEADER.rstrip("\n") + "\tby\n" + ROW.rstrip("\n") + "\tagent: a test\n"))[0]["by"], "agent: a test")
+        with self.assertRaises(SystemExit):
+            record.load_rows(tsv(HEADER.rstrip("\n") + "\tby\n" + ROW.rstrip("\n") + "\t \n"))
+        body = record.body(record.load_rows(tsv(HEADER.rstrip("\n") + "\tby\n" + ROW.rstrip("\n") + "\tagent: a test\n"))[0])
+        self.assertNotIn("by", body)
 
     def test_a_row_that_breaks_a_column_rule_stops_the_run_before_any_call(self):
         bad = [

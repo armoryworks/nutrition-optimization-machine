@@ -261,6 +261,42 @@ namespace Nom.Api.Tests.Services
         }
 
         [Fact]
+        public async Task A_recheck_that_writes_only_queue_figures_leaves_the_recipes_editor_and_so_does_its_undo()
+        {
+            var accessor = new Microsoft.AspNetCore.Http.HttpContextAccessor
+            {
+                HttpContext = new Microsoft.AspNetCore.Http.DefaultHttpContext
+                {
+                    User = new System.Security.Claims.ClaimsPrincipal(new System.Security.Claims.ClaimsIdentity(new[] { new System.Security.Claims.Claim("PersonId", Admin.ToString(System.Globalization.CultureInfo.InvariantCulture)) }, "test")),
+                },
+            };
+            await using var db = new ApplicationDbContext(new DbContextOptionsBuilder<ApplicationDbContext>()
+                .UseInMemoryDatabase(Guid.NewGuid().ToString())
+                .ConfigureWarnings(w => w.Ignore(InMemoryEventId.TransactionIgnoredWarning))
+                .Options, accessor);
+            await BuildStockAsync(db);
+            var id = await SeedAsync(db, CurationStatusEnum.Curated, CopiedStep, withheld: true);
+            db.ChangeTracker.Clear();
+            var before = await db.Recipes.AsNoTracking().Where(r => r.Id == id).Select(r => new { r.LastModifiedByPersonId, r.LastModifiedDate }).SingleAsync();
+            before.LastModifiedByPersonId.Should().BeNull();
+            var since = DateTime.UtcNow.AddSeconds(-1);
+
+            var result = await Service(db).RecheckAsync(apply: true);
+            db.ChangeTracker.Clear();
+
+            result.Withheld.Should().Be(0);
+            var after = await db.Recipes.AsNoTracking().SingleAsync(r => r.Id == id);
+            after.ProseCopiedSentences.Should().BeGreaterThan(0, "the queue figure is written");
+            (after.LastModifiedByPersonId, after.LastModifiedDate).Should().Be((before.LastModifiedByPersonId, before.LastModifiedDate),
+                "staging checkpoint 11, W13: the API person was set as the editor of 1,744 recipes whose only change was the queue figure");
+
+            (await Service(db).UndoAsync(since, apply: true)).RestoredRepair.Should().Be(1);
+            db.ChangeTracker.Clear();
+            var undone = await db.Recipes.AsNoTracking().SingleAsync(r => r.Id == id);
+            (undone.ProseCopiedSentences, undone.LastModifiedByPersonId, undone.LastModifiedDate).Should().Be((0, before.LastModifiedByPersonId, before.LastModifiedDate));
+        }
+
+        [Fact]
         public async Task A_method_the_reword_lane_wrote_as_a_whole_is_exempt_and_one_an_earlier_lane_wrote_or_whose_rewrite_was_undone_is_withheld()
         {
             await using var db = NewContext();

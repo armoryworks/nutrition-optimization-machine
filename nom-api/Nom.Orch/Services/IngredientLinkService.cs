@@ -16,6 +16,8 @@ using Nom.Data.Recipe;
 using Nom.Orch.Interfaces;
 using Nom.Orch.Models.Curation;
 using Nom.Orch.Services.Support;
+using Npgsql;
+using NpgsqlTypes;
 
 namespace Nom.Orch.Services
 {
@@ -45,7 +47,8 @@ namespace Nom.Orch.Services
         public const string NameMatchRule = "name-match";
         public const string GateLinkLaneSetting = "VerifiedWordings:GateLinkLane";
         public static readonly TimeSpan RejectionRetryAge = TimeSpan.FromDays(7);
-        private const int JournalChunk = 500;
+        /// <summary>How many alias marks one statement of the classification or its undo writes, in whole foods (staging checkpoint 12, X3).</summary>
+        public const int AliasBatchSize = 500;
         private const int VerifierRankWindow = 1;
         private const int VerifyHeadSize = 2000;
         private const string AbstainedOutcome = "unsure";
@@ -753,7 +756,7 @@ namespace Nom.Orch.Services
 
             var result = new AliasClassifyResult { Examined = aliases.Count };
             var perRule = Math.Clamp(sampleSize, 0, 5000);
-            var marks = new List<(long IngredientId, string AliasName, string Context)>();
+            var marks = new List<AliasMark>();
             foreach (var a in aliases)
             {
                 var (rule, conflict) = RecheckRule(a.AliasName, a.IngredientId, a.FoodName.Trim(), matcher, staples);
@@ -774,26 +777,183 @@ namespace Nom.Orch.Services
                 {
                     result.Samples.Add(new AliasClassifySample { IngredientId = a.IngredientId, FoodName = a.FoodName, AliasName = a.AliasName, Rule = rule });
                 }
-                marks.Add((a.IngredientId, a.AliasName, IngredientAliasTrust.RecheckPrefix + rule));
+                marks.Add(new AliasMark(0, a.IngredientId, a.AliasName, IngredientAliasTrust.RecheckPrefix + rule));
             }
 
+            var batches = AliasBatches(marks);
+            result.Batches = batches.Count;
             if (!apply) return result;
 
-            foreach (var chunk in marks.Chunk(JournalChunk))
+            var stamp = DateTime.MinValue;
+            foreach (var batch in batches)
             {
-                await using var tx = _context.Database.IsRelational() ? await _context.Database.BeginTransactionAsync(cancellationToken) : null;
-                var foodIds = chunk.Select(m => m.IngredientId).Distinct().ToList();
-                var rows = (await _context.IngredientAliases
-                        .Where(a => foodIds.Contains(a.IngredientId) && !a.IsDeleted && a.SourceContext == null)
-                        .ToListAsync(cancellationToken))
-                    .ToDictionary(a => (a.IngredientId, a.AliasName));
-                var now = DateTime.UtcNow;
-                foreach (var mark in chunk)
+                stamp = NextStamp(stamp);
+                var written = await WriteAliasBatchAsync(batch, stamp, personId, undo: false, cancellationToken);
+                result.Skipped += batch.Count - written;
+                if (written > 0) result.Stamps.Add(stamp);
+            }
+
+            result.Applied = true;
+            return result;
+        }
+
+        public async Task<AliasClassifyUndoResult> UndoAliasClassificationAsync(DateTime sinceUtc, long personId, bool apply = true, DateTime? stamp = null, CancellationToken cancellationToken = default)
+        {
+            var entries = await _context.AuditLogEntries
+                .AsNoTracking()
+                .Where(e => e.EntityType == AliasEntityType && e.ChangeType == AliasTrustChangeType && e.Timestamp >= sinceUtc)
+                .Where(e => stamp == null || e.Timestamp == stamp)
+                .OrderByDescending(e => e.Id)
+                .Select(e => new { e.Id, e.EntityId, e.OldValue, e.NewValue, e.Timestamp })
+                .ToListAsync(cancellationToken);
+            var result = new AliasClassifyUndoResult { Applied = apply, Stamps = entries.Select(e => e.Timestamp).Distinct().Order().ToList() };
+
+            var current = new Dictionary<(long, string), string?>();
+            foreach (var chunk in entries.Select(e => e.EntityId).Distinct().Chunk(5000))
+            {
+                foreach (var a in await _context.IngredientAliases.IgnoreQueryFilters().AsNoTracking()
+                             .Where(a => chunk.Contains(a.IngredientId))
+                             .Select(a => new { a.IngredientId, a.AliasName, a.SourceContext })
+                             .ToListAsync(cancellationToken))
+                    current[(a.IngredientId, a.AliasName)] = a.SourceContext;
+            }
+
+            var restores = new List<AliasMark>();
+            foreach (var entry in entries)
+            {
+                if (entry.OldValue == null || entry.NewValue == null
+                    || !current.TryGetValue((entry.EntityId, entry.OldValue), out var context) || context != entry.NewValue)
                 {
-                    if (!rows.TryGetValue((mark.IngredientId, mark.AliasName), out var alias)) continue;
-                    alias.SourceContext = mark.Context;
-                    alias.LastModifiedDate = now;
-                    alias.LastModifiedByPersonId = personId;
+                    result.Skipped++;
+                    continue;
+                }
+                current[(entry.EntityId, entry.OldValue)] = null;
+                restores.Add(new AliasMark(entry.Id, entry.EntityId, entry.OldValue, entry.NewValue));
+            }
+
+            var batches = AliasBatches(restores);
+            result.Batches = batches.Count;
+            if (!apply)
+            {
+                result.Restored = restores.Count;
+                return result;
+            }
+
+            var at = DateTime.MinValue;
+            foreach (var batch in batches)
+            {
+                at = NextStamp(at);
+                var written = await WriteAliasBatchAsync(batch, at, personId, undo: true, cancellationToken);
+                result.Restored += written;
+                result.Skipped += batch.Count - written;
+            }
+
+            return result;
+        }
+
+        private sealed record AliasMark(long EntryId, long IngredientId, string AliasName, string Context);
+
+        /// <summary>
+        /// The marks in batches of whole foods, at most <see cref="AliasBatchSize"/> aliases each unless one food has more:
+        /// each batch is one statement, so the alias trigger of <c>db/custom-objects.sql</c> clears each food, and writes each
+        /// recipe on it to the diet store's write log, once for the whole run (staging checkpoint 12, X3).
+        /// </summary>
+        private static List<List<AliasMark>> AliasBatches(IEnumerable<AliasMark> marks)
+        {
+            var batches = new List<List<AliasMark>>();
+            var batch = new List<AliasMark>();
+            foreach (var food in marks.GroupBy(m => m.IngredientId).OrderBy(g => g.Key))
+            {
+                var aliases = food.OrderBy(m => m.AliasName, StringComparer.Ordinal).ToList();
+                if (batch.Count > 0 && batch.Count + aliases.Count > AliasBatchSize)
+                {
+                    batches.Add(batch);
+                    batch = new List<AliasMark>();
+                }
+                batch.AddRange(aliases);
+            }
+            if (batch.Count > 0) batches.Add(batch);
+            return batches;
+        }
+
+        private static DateTime NextStamp(DateTime previous)
+        {
+            var now = DateTime.UtcNow;
+            var stamp = new DateTime(now.Ticks - now.Ticks % 10, DateTimeKind.Utc);
+            return stamp > previous ? stamp : previous.AddTicks(10);
+        }
+
+        /// <summary>One batch of marks, or of their undo, in its own transaction: on Postgres one statement writes the aliases and their journal entries (or takes both back), so the alias trigger fires once for the batch; elsewhere through the change tracker. Answers how many were written; an alias that changed since it was read is left.</summary>
+        private async Task<int> WriteAliasBatchAsync(List<AliasMark> batch, DateTime stamp, long personId, bool undo, CancellationToken cancellationToken)
+        {
+            if (!_context.Database.IsRelational()) return await WriteAliasBatchTrackedAsync(batch, stamp, personId, undo, cancellationToken);
+
+            await using var tx = await _context.Database.BeginTransactionAsync(cancellationToken);
+            static NpgsqlParameter Column<T>(string name, NpgsqlDbType type, T[] values) => new(name, NpgsqlDbType.Array | type) { Value = values };
+            var parameters = new object[]
+            {
+                Column("id", NpgsqlDbType.Bigint, batch.Select(m => m.EntryId).ToArray()),
+                Column("food", NpgsqlDbType.Bigint, batch.Select(m => m.IngredientId).ToArray()),
+                Column("name", NpgsqlDbType.Varchar, batch.Select(m => m.AliasName).ToArray()),
+                Column("context", NpgsqlDbType.Varchar, batch.Select(m => m.Context).ToArray()),
+                new NpgsqlParameter("at", NpgsqlDbType.TimestampTz) { Value = stamp },
+                new NpgsqlParameter("person", NpgsqlDbType.Bigint) { Value = personId },
+                new NpgsqlParameter("entity", NpgsqlDbType.Varchar) { Value = AliasEntityType },
+                new NpgsqlParameter("change", NpgsqlDbType.Varchar) { Value = AliasTrustChangeType },
+                new NpgsqlParameter("property", NpgsqlDbType.Varchar) { Value = nameof(IngredientAliasEntity.SourceContext) },
+            };
+            var written = await _context.Database.ExecuteSqlRawAsync(undo
+                ? """
+                  WITH u AS (SELECT * FROM unnest(@id, @food, @name, @context) AS u(id, food, name, context)),
+                  done AS (
+                      UPDATE recipe."IngredientAlias" a
+                      SET "SourceContext" = NULL, "LastModifiedDate" = @at, "LastModifiedByPersonId" = @person
+                      FROM u
+                      WHERE a."IngredientId" = u.food AND a."AliasName" = u.name AND a."SourceContext" = u.context
+                      RETURNING u.id)
+                  DELETE FROM audit."AuditLogEntry" e USING done WHERE e."Id" = done.id
+                  """
+                : """
+                  WITH u AS (SELECT * FROM unnest(@id, @food, @name, @context) AS u(id, food, name, context)),
+                  done AS (
+                      UPDATE recipe."IngredientAlias" a
+                      SET "SourceContext" = u.context, "LastModifiedDate" = @at, "LastModifiedByPersonId" = @person
+                      FROM u
+                      WHERE a."IngredientId" = u.food AND a."AliasName" = u.name AND a."SourceContext" IS NULL AND NOT a."IsDeleted"
+                      RETURNING a."IngredientId", a."AliasName", a."SourceContext")
+                  INSERT INTO audit."AuditLogEntry" ("EntityType", "EntityId", "ChangeType", "PropertyName", "OldValue", "NewValue", "Timestamp", "ChangedByPersonId")
+                  SELECT @entity, d."IngredientId", @change, @property, d."AliasName", d."SourceContext", @at, @person FROM done d
+                  """, parameters, cancellationToken);
+            await tx.CommitAsync(cancellationToken);
+            return written;
+        }
+
+        private async Task<int> WriteAliasBatchTrackedAsync(List<AliasMark> batch, DateTime stamp, long personId, bool undo, CancellationToken cancellationToken)
+        {
+            var foodIds = batch.Select(m => m.IngredientId).Distinct().ToList();
+            var rows = (await _context.IngredientAliases
+                    .IgnoreQueryFilters()
+                    .Where(a => foodIds.Contains(a.IngredientId))
+                    .ToListAsync(cancellationToken))
+                .ToDictionary(a => (a.IngredientId, a.AliasName));
+            var entryIds = batch.Select(m => m.EntryId).ToList();
+            var entries = undo
+                ? await _context.AuditLogEntries.Where(e => entryIds.Contains(e.Id)).ToDictionaryAsync(e => e.Id, cancellationToken)
+                : new Dictionary<long, AuditLogEntryEntity>();
+            var written = 0;
+            foreach (var mark in batch)
+            {
+                if (!rows.TryGetValue((mark.IngredientId, mark.AliasName), out var alias)) continue;
+                if (undo ? alias.SourceContext != mark.Context : alias.SourceContext != null || alias.IsDeleted) continue;
+                alias.SourceContext = undo ? null : mark.Context;
+                alias.LastModifiedDate = stamp;
+                alias.LastModifiedByPersonId = personId;
+                if (undo)
+                {
+                    if (entries.TryGetValue(mark.EntryId, out var entry)) _context.AuditLogEntries.Remove(entry);
+                }
+                else
+                {
                     _context.AuditLogEntries.Add(new AuditLogEntryEntity
                     {
                         EntityType = AliasEntityType,
@@ -802,58 +962,15 @@ namespace Nom.Orch.Services
                         PropertyName = nameof(IngredientAliasEntity.SourceContext),
                         OldValue = mark.AliasName,
                         NewValue = mark.Context,
-                        Timestamp = now,
+                        Timestamp = stamp,
                         ChangedByPersonId = personId,
                     });
                 }
-
-                await _context.SaveChangesAsync(cancellationToken);
-                if (tx != null) await tx.CommitAsync(cancellationToken);
+                written++;
             }
 
-            result.Applied = true;
-            return result;
-        }
-
-        public async Task<AliasClassifyUndoResult> UndoAliasClassificationAsync(DateTime sinceUtc, long personId, CancellationToken cancellationToken = default)
-        {
-            var entries = await _context.AuditLogEntries
-                .Where(e => e.EntityType == AliasEntityType && e.ChangeType == AliasTrustChangeType && e.Timestamp >= sinceUtc)
-                .OrderByDescending(e => e.Id)
-                .ToListAsync(cancellationToken);
-            var result = new AliasClassifyUndoResult();
-
-            foreach (var chunk in entries.Chunk(JournalChunk))
-            {
-                await using var tx = _context.Database.IsRelational() ? await _context.Database.BeginTransactionAsync(cancellationToken) : null;
-                var foodIds = chunk.Select(e => e.EntityId).Distinct().ToList();
-                var rows = (await _context.IngredientAliases
-                        .IgnoreQueryFilters()
-                        .Where(a => foodIds.Contains(a.IngredientId))
-                        .ToListAsync(cancellationToken))
-                    .ToDictionary(a => (a.IngredientId, a.AliasName));
-                var now = DateTime.UtcNow;
-                foreach (var entry in chunk)
-                {
-                    if (entry.OldValue == null || entry.NewValue == null
-                        || !rows.TryGetValue((entry.EntityId, entry.OldValue), out var alias) || alias.SourceContext != entry.NewValue)
-                    {
-                        result.Skipped++;
-                        continue;
-                    }
-
-                    alias.SourceContext = null;
-                    alias.LastModifiedDate = now;
-                    alias.LastModifiedByPersonId = personId;
-                    _context.AuditLogEntries.Remove(entry);
-                    result.Restored++;
-                }
-
-                await _context.SaveChangesAsync(cancellationToken);
-                if (tx != null) await tx.CommitAsync(cancellationToken);
-            }
-
-            return result;
+            await _context.SaveChangesAsync(cancellationToken);
+            return written;
         }
 
         private async Task<FoodNameMatcher> GetMatcherAsync(CancellationToken cancellationToken)

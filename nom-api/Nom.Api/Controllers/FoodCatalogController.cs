@@ -261,11 +261,14 @@ namespace Nom.Api.Controllers
             return Ok(await _links.ClassifyAliasesAsync(apply, GetCurrentPersonIdRequired(), sampleSize));
         }
 
-        /// <summary>Take the context back off the aliases marked at or after the given UTC time.</summary>
+        /// <summary>Take the context back off the aliases marked at or after the given UTC time, or by the batch of one journal stamp alone; a dry run unless apply=true.</summary>
         [HttpPost("aliases/classify/undo")]
-        public async Task<ActionResult<AliasClassifyUndoResult>> ClassifyAliasesUndo([FromQuery, Required] DateTime sinceUtc)
+        public async Task<ActionResult<AliasClassifyUndoResult>> ClassifyAliasesUndo([FromQuery] DateTime? sinceUtc, [FromQuery] DateTime? stamp, [FromQuery] bool apply = false)
         {
-            return Ok(await _links.UndoAliasClassificationAsync(DateTime.SpecifyKind(sinceUtc, DateTimeKind.Utc), GetCurrentPersonIdRequired()));
+            if (sinceUtc == null && stamp == null) return BadRequest("sinceUtc or stamp is required");
+            var exact = stamp is { } s ? DateTime.SpecifyKind(s, DateTimeKind.Utc) : (DateTime?)null;
+            var since = sinceUtc is { } t ? DateTime.SpecifyKind(t, DateTimeKind.Utc) : exact!.Value;
+            return Ok(await _links.UndoAliasClassificationAsync(since, GetCurrentPersonIdRequired(), apply: apply, stamp: exact));
         }
 
         /// <summary>Paged catalog for the review screen.</summary>
@@ -357,12 +360,12 @@ namespace Nom.Api.Controllers
             return ok ? Ok() : NotFound();
         }
 
-        /// <summary>Pending USDA links grouped by target food. source: ai, deterministic, admin or all; verified: true, false or omitted.</summary>
+        /// <summary>Pending USDA links grouped by target food. source: ai, deterministic, admin or all; verified: true, false or omitted; a page of at most 500 groups after the first skip.</summary>
         [HttpGet("proposals/link-groups")]
         public async Task<ActionResult<List<FoodProposalGroupModel>>> GetLinkGroups(
-            [FromQuery] string? source = null, [FromQuery] bool? verified = null, [FromQuery] int limit = 200)
+            [FromQuery] string? source = null, [FromQuery] bool? verified = null, [FromQuery] int limit = 200, [FromQuery] int skip = 0)
         {
-            return Ok(await _review.GetLinkGroupsAsync(source, verified, limit));
+            return Ok(await _review.GetLinkGroupsAsync(source, verified, limit, skip));
         }
 
         /// <summary>Uncurated wordings ranked by the recipes each alone keeps from the auto-approve sweep, with the latest link proposal for each; read-only.</summary>

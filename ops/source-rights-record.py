@@ -15,8 +15,10 @@ RULES
 2. A dry run unless --apply: every row is sent with apply=false and nom-api answers what it would do (the
    sources of the host, the candidate, whether discovery excludes the host) or why it refuses the row.
    --bodies prints the request bodies and calls nothing.
-3. The TSV has the columns host, class, quote, page, date (YYYY-MM-DD, the day the words were read). A
-   quote is the site's own words, under 25 words; a row that breaks a column rule is refused before any
+3. The TSV has the columns host, class, quote, page, date (YYYY-MM-DD, the day the words were read), and
+   may end in a column by: who read the words and recorded the row (kept in the file for the reader, not
+   sent; nom-api records the person who calls it). A quote is the site's own words, or for a refusal the
+   fact as the research wrote it, under 25 words; a row that breaks a column rule is refused before any
    call, and the run stops.
 4. nom-api's rule decides the rest: a class may be as strict as the class a source's check gave it or
    stricter, never laxer, and clear only beside a written permission; forbidden needs a quote NOM's
@@ -30,6 +32,7 @@ USAGE
     export NOM_API=https://nom.example.com NOM_API_KEY=...
     ./ops/source-rights-record.py                      # dry run of ops/source-rights/forbidding-hosts.tsv
     ./ops/source-rights-record.py --apply
+    ./ops/source-rights-record.py ops/source-rights/permission-needed-hosts.tsv
     ./ops/source-rights-record.py other.tsv --bodies
 """
 
@@ -49,6 +52,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 DEFAULT_TSV = os.path.join(HERE, "source-rights", "forbidding-hosts.tsv")
 PATH = "/api/ScrapingSource/rights/by-hand"
 COLUMNS = ["host", "class", "quote", "page", "date"]
+BY = "by"
 CLASSES = ("facts-only", "permission-needed", "forbidden", "clear")
 MAX_WORDS = 25
 HOST = re.compile(r"^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$")
@@ -90,6 +94,8 @@ def row_problem(row: dict) -> str | None:
         return f"date {row.get('date')!r} is not YYYY-MM-DD"
     if read > date.today():
         return f"date {read} is in the future"
+    if BY in row and not (row.get(BY) or "").strip():
+        return "the by column is empty; name who read the words"
     return None
 
 
@@ -97,8 +103,8 @@ def load_rows(path: str) -> list[dict]:
     """The TSV's rows; raises SystemExit naming the first row that breaks a column rule."""
     with open(path, encoding="utf-8", newline="") as handle:
         reader = csv.DictReader(handle, delimiter="\t", quoting=csv.QUOTE_NONE)
-        if reader.fieldnames != COLUMNS:
-            raise SystemExit(f"{path}: the columns must be {' '.join(COLUMNS)}, not {reader.fieldnames}")
+        if reader.fieldnames not in (COLUMNS, COLUMNS + [BY]):
+            raise SystemExit(f"{path}: the columns must be {' '.join(COLUMNS)}, optionally followed by {BY}, not {reader.fieldnames}")
         rows = [dict(row) for row in reader]
     seen: set[str] = set()
     for number, row in enumerate(rows, start=2):

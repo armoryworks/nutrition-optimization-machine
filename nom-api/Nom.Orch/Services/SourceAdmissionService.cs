@@ -639,8 +639,7 @@ namespace Nom.Orch.Services
             source.LastCheckId = check.Id;
             if (source.Kind == ScrapingSourceEntity.WebKind)
             {
-                var lastFull = termsOnly ? await SourceRightsService.LastFullReportAsync(_db, source.Id, cancellationToken) : null;
-                SourceRightsService.ApplyVerdict(_db, source, SourceRightsRule.Derive(report, source.RightsClass, source.RightsQuoteUrl, lastFull), check.Id, now, SystemConstants.SystemPersonId);
+                SourceRightsService.ApplyVerdict(_db, source, await SourceRightsService.VerdictAsync(_db, source, report, check.Id, cancellationToken), check.Id, now, SystemConstants.SystemPersonId);
                 await _db.SaveChangesAsync(cancellationToken);
                 await SourceRightsService.SyncRecipesAsync(_db, source, now, SystemConstants.SystemPersonId, cancellationToken);
             }

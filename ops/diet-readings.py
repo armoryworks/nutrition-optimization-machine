@@ -32,7 +32,7 @@ RULES
 3. Nothing is fetched but nom-api, authenticated as a curation admin (X-Api-Key or Bearer). A dry
    run unless --apply; every reading taken is journaled (DietReadingImport) under the stamp nom-api
    returns, one stamp per batch of 5,000. undo STAMP takes a batch back (a dry run unless --apply);
-   a reading changed since is skipped.
+   a reading changed since is skipped, one an earlier undo of the stamp took back is alreadyUndone.
 
 USAGE
 -----

@@ -94,15 +94,20 @@ namespace Nom.Orch.Interfaces
         /// marks the ones a rule gives to the food they are on ("deterministic:recheck:name-key",
         /// ":staple" or ":name-match"), so imports may follow them. An alias a rule gives to another
         /// food, or that no rule covers, stays without a context. Without <paramref name="apply"/>
-        /// nothing is written. Each mark is written to the audit log and can be undone from it.
+        /// nothing is written. Each mark is written to the audit log and can be undone from it. The
+        /// marks are written in batches of whole foods, one statement and one journal stamp each, so
+        /// the diet store's alias trigger clears each food once (staging checkpoint 12, X3); a run cut
+        /// off keeps its committed batches, and running it again marks the rest.
         /// </summary>
         Task<AliasClassifyResult> ClassifyAliasesAsync(bool apply, long personId, int sampleSize = 50, CancellationToken cancellationToken = default);
 
         /// <summary>
-        /// Takes the context off every alias marked at or after <paramref name="sinceUtc"/> that
-        /// still carries the mark; one whose context has changed since is skipped.
+        /// Takes the context off every alias marked at or after <paramref name="sinceUtc"/> (or, with
+        /// <paramref name="stamp"/>, by the batch of that journal stamp alone) that still carries the
+        /// mark; one whose context has changed since is skipped. Without <paramref name="apply"/>
+        /// nothing is written and the figures are the apply's.
         /// </summary>
-        Task<AliasClassifyUndoResult> UndoAliasClassificationAsync(DateTime sinceUtc, long personId, CancellationToken cancellationToken = default);
+        Task<AliasClassifyUndoResult> UndoAliasClassificationAsync(DateTime sinceUtc, long personId, bool apply = true, DateTime? stamp = null, CancellationToken cancellationToken = default);
     }
 
     /// <summary>

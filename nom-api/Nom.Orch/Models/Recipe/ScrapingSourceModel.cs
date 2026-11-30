@@ -37,6 +37,9 @@ namespace Nom.Orch.Models.Recipe
         public DateTime? RightsDerivedAtUtc { get; set; }
         public long? RightsRecordId { get; set; }
         public SourceRightsRecordModel? RightsRecord { get; set; }
+        public string? RightsRefusal { get; set; }
+        public string? RightsRefusalUrl { get; set; }
+        public DateTime? RightsRefusalAtUtc { get; set; }
         public bool AiReserved { get; set; }
         public string? AiReservedQuote { get; set; }
         public string? AiReservedQuoteUrl { get; set; }

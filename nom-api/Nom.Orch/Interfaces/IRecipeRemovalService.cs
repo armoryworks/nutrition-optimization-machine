@@ -20,8 +20,13 @@ namespace Nom.Orch.Interfaces
         /// <summary>Puts back the recipes a retire run took off, by the run's stamp, except those purged since; a dry run unless apply.</summary>
         Task<RecipeRemovalReportModel> UndoRetireAsync(DateTime stamp, bool apply, long personId, CancellationToken cancellationToken = default);
 
-        /// <summary>Deletes for good the stored source wording and copies of retired recipes (one source's, or all) whose source still qualifies; irreversible, so the apply needs <paramref name="backupTaken"/>; a dry run unless apply.</summary>
-        Task<RecipeRemovalReportModel> PurgeAsync(long? sourceId, bool apply, bool backupTaken, long personId, CancellationToken cancellationToken = default);
+        /// <summary>
+        /// Deletes for good the stored source wording and copies of the next batch of retired recipes (one source's, or all) whose
+        /// source still qualifies, at most <paramref name="maxRecipes"/> (default 200); irreversible, so the apply needs
+        /// <paramref name="backupTaken"/> and the <paramref name="planSignature"/> of the batch's own dry run, and is refused when
+        /// the plan changed since. A dry run unless apply; the next call takes the next batch under the same run.
+        /// </summary>
+        Task<RecipeRemovalReportModel> PurgeAsync(long? sourceId, bool apply, bool backupTaken, long personId, int? maxRecipes = null, string? planSignature = null, CancellationToken cancellationToken = default);
 
         /// <summary>Per source and per class the recipes taken, retired and purged, the runs and an unfinished run.</summary>
         Task<RecipeRemovalStatusModel> StatusAsync(CancellationToken cancellationToken = default);

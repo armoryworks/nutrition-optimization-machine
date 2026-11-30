@@ -51,35 +51,84 @@ namespace Nom.Orch.Services
             var samples = Math.Clamp(sampleSize, 0, 5000);
             var limit = Math.Clamp(max, 1, 5000);
             var examined = 0;
-            foreach (var proposalId in proposals)
+            Microsoft.EntityFrameworkCore.Storage.IDbContextTransaction? tx = null;
+            var inBatch = 0;
+            try
             {
-                if (result.Proposals >= limit) break;
-                examined++;
-                await using var tx = apply && _db.Database.IsRelational() ? await _db.Database.BeginTransactionAsync() : null;
-                var sample = await UndoOneAsync(proposalId, run);
-                if (apply)
+                foreach (var proposalId in proposals)
                 {
-                    await _db.SaveChangesAsync();
-                    await KeepCreationAsync(run);
-                    if (tx != null) await tx.CommitAsync();
-                    _db.ChangeTracker.Clear();
-                }
+                    if (result.Proposals >= limit) break;
+                    examined++;
+                    if (apply && _db.Database.IsRelational() && tx == null)
+                    {
+                        tx = await _db.Database.BeginTransactionAsync();
+                        await DietGateFoodWrites.DeferAsync(_db);
+                    }
+                    if (tx != null) await tx.CreateSavepointAsync(ProposalSavepoint);
+                    LinkApplyUndoSample sample;
+                    try
+                    {
+                        sample = await UndoOneAsync(proposalId, run);
+                        if (apply)
+                        {
+                            await _db.SaveChangesAsync();
+                            await KeepCreationAsync(run);
+                            _db.ChangeTracker.Clear();
+                        }
+                        if (tx != null) await tx.ReleaseSavepointAsync(ProposalSavepoint);
+                    }
+                    catch (Exception) when (tx != null)
+                    {
+                        await tx.RollbackToSavepointAsync(ProposalSavepoint);
+                        _db.ChangeTracker.Clear();
+                        await CommitBatchAsync(tx);
+                        tx = null;
+                        throw;
+                    }
+                    if (tx != null && ++inBatch >= UndoBatchSize)
+                    {
+                        await CommitBatchAsync(tx);
+                        tx = null;
+                        inBatch = 0;
+                    }
 
-                if (sample.Skipped.Length == 0)
-                {
-                    result.Proposals++;
-                    run.Undone.Add(proposalId);
+                    if (sample.Skipped.Length == 0)
+                    {
+                        result.Proposals++;
+                        run.Undone.Add(proposalId);
+                    }
+                    else
+                    {
+                        result.ProposalsSkipped++;
+                    }
+                    if (result.Samples.Count < samples) result.Samples.Add(sample);
                 }
-                else
+                if (tx != null)
                 {
-                    result.ProposalsSkipped++;
+                    await CommitBatchAsync(tx);
+                    tx = null;
                 }
-                if (result.Samples.Count < samples) result.Samples.Add(sample);
+            }
+            finally
+            {
+                if (tx != null) await tx.DisposeAsync();
             }
 
             result.Applied = apply;
             result.Remaining = proposals.Count - examined;
             return result;
+        }
+
+        /// <summary>How many proposals an applied undo takes back in one transaction, each in a savepoint with its own journal; the diet triggers log and hold each recipe on the foods a batch wrote once for the batch (<see cref="DietGateFoodWrites"/>, review CK27P1-1).</summary>
+        public const int UndoBatchSize = 100;
+
+        private const string ProposalSavepoint = "proposal";
+
+        private async Task CommitBatchAsync(Microsoft.EntityFrameworkCore.Storage.IDbContextTransaction tx)
+        {
+            await DietGateFoodWrites.FlushAsync(_db);
+            await tx.CommitAsync();
+            await tx.DisposeAsync();
         }
 
         /// <summary>

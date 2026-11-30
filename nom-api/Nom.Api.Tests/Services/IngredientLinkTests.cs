@@ -1215,10 +1215,10 @@ namespace Nom.Api.Tests.Services
             again.Should().BeEquivalentTo(new { Examined = 1, NameKey = 0, Staple = 0, NameMatch = 0, Unchanged = 1 }, "a marked alias is not looked at again");
             (await db.AuditLogEntries.CountAsync()).Should().Be(3);
 
-            (await linker.UndoAliasClassificationAsync(DateTime.UtcNow.AddMinutes(1), Reviewer)).Should().BeEquivalentTo(new AliasClassifyUndoResult(), "nothing was marked that late");
+            (await linker.UndoAliasClassificationAsync(DateTime.UtcNow.AddMinutes(1), Reviewer)).Should().BeEquivalentTo(new { Restored = 0, Skipped = 0, Batches = 0 }, "nothing was marked that late");
             var undone = await linker.UndoAliasClassificationAsync(started, Reviewer);
 
-            undone.Should().BeEquivalentTo(new AliasClassifyUndoResult { Restored = 3 });
+            undone.Should().BeEquivalentTo(new { Restored = 3, Skipped = 0 });
             (await db.IngredientAliases.CountAsync(a => a.SourceContext == null)).Should().Be(4);
             (await db.AuditLogEntries.AnyAsync()).Should().BeFalse();
         }
@@ -1241,7 +1241,7 @@ namespace Nom.Api.Tests.Services
 
             var undone = await linker.UndoAliasClassificationAsync(started, Reviewer);
 
-            undone.Should().BeEquivalentTo(new AliasClassifyUndoResult { Restored = 1, Skipped = 2 });
+            undone.Should().BeEquivalentTo(new { Restored = 1, Skipped = 2 });
             (await ContextOfAsync(db, yellowOnion, "yellow onions")).Should().Be("admin:link:ai:fake");
             (await ContextOfAsync(db, salted, "salted butter")).Should().BeNull();
             (await db.AuditLogEntries.Select(e => e.OldValue).ToListAsync()).Should().BeEquivalentTo(new[] { "yellow onions", "chopped carrots" }, "a skipped entry stays in the journal");
@@ -1271,7 +1271,7 @@ namespace Nom.Api.Tests.Services
             (await new FoodCatalogReviewService(db, new NoAudit(), new FakeCleanup()).ApplyProposalAsync(proposal.Id, Reviewer)).Should().BeTrue();
             var undone = await linker.UndoAliasClassificationAsync(started, Reviewer);
 
-            undone.Should().BeEquivalentTo(new AliasClassifyUndoResult { Skipped = 1 });
+            undone.Should().BeEquivalentTo(new { Restored = 0, Skipped = 1 });
             (await ContextOfAsync(db, carrots, "chopped carrots")).Should().Be("admin:link:ai:fake");
         }
 

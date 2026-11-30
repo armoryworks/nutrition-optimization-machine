@@ -122,9 +122,10 @@ export class ScrapingSourceService {
     return this.http.post<RecipeRemovalReport>(`${this.apiUrl}/rights/removal/undo`, {}, { params });
   }
 
-  purgeRecipes(sourceId: number | null, apply: boolean, backupTaken: boolean): Observable<RecipeRemovalReport> {
+  purgeRecipes(sourceId: number | null, apply: boolean, backupTaken: boolean, planSignature: string | null = null): Observable<RecipeRemovalReport> {
     let params = new HttpParams().set('apply', apply).set('backupTaken', backupTaken);
     if (sourceId != null) params = params.set('sourceId', sourceId);
+    if (planSignature) params = params.set('planSignature', planSignature);
     return this.http.post<RecipeRemovalReport>(`${this.apiUrl}/rights/removal/purge`, {}, { params });
   }
 }

@@ -142,8 +142,7 @@ namespace Nom.Orch.Services
                 if (staleOnly && source.RightsRuleVersion == SourceRightsRule.Version && source.RightsCheckId == check.Id) continue;
                 run.Sources++;
                 var report = Read<ScraperSourceCheckReport>(check.ReportJson);
-                var lastFull = SourceRightsRule.IsTermsOnly(report) ? await LastFullReportAsync(_db, source.Id, cancellationToken) : null;
-                var verdict = SourceRightsRule.Derive(report, source.RightsClass, source.RightsQuoteUrl, lastFull);
+                var verdict = await VerdictAsync(_db, source, report, check.Id, cancellationToken);
                 var change = Describe(source, verdict, check.Id);
                 if (change.NewClass == SourceRightsRule.FactsOnly && SourceRightsRule.Effective(change.NewClass, source.PermissionRecordedAtUtc != null) == SourceRightsRule.FactsOnly)
                 {
@@ -206,7 +205,11 @@ namespace Nom.Orch.Services
         }
 
         private sealed record RightsFacts(string? Quote, string? Url, long? CheckId, string? RuleVersion,
-            [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] long? RecordId = null);
+            [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] long? RecordId = null,
+            [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] string? Refusal = null,
+            [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] string? RefusalUrl = null,
+            [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] long? RefusalCheckId = null,
+            [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] DateTime? RefusalAt = null);
 
         private sealed record AiFacts(string? Quote, string? Url);
 
@@ -214,7 +217,8 @@ namespace Nom.Orch.Services
 
         internal static string RightsValue(ScrapingSourceEntity source) =>
             SourceJournal.Value(source.RightsClass ?? SourceJournal.None,
-                JsonSerializer.Serialize(new RightsFacts(Clip(source.RightsQuote, 1200), Clip(source.RightsQuoteUrl, 600), source.RightsCheckId, source.RightsRuleVersion, source.RightsRecordId), JsonOptions));
+                JsonSerializer.Serialize(new RightsFacts(Clip(source.RightsQuote, 1200), Clip(source.RightsQuoteUrl, 600), source.RightsCheckId, source.RightsRuleVersion, source.RightsRecordId,
+                    Clip(source.RightsRefusal, 600), Clip(source.RightsRefusalUrl, 600), source.RightsRefusalCheckId, source.RightsRefusalAtUtc), JsonOptions));
 
         internal static string AiValue(ScrapingSourceEntity source) =>
             SourceJournal.Value(source.AiReserved ? Reserved : SourceJournal.None,
@@ -266,6 +270,10 @@ namespace Nom.Orch.Services
                         source.RightsQuoteUrl = facts.Url;
                         source.RightsRecordId = facts.RecordId;
                         source.RightsDerivedAtUtc = source.RightsClass == null ? null : now;
+                        source.RightsRefusal = facts.Refusal;
+                        source.RightsRefusalUrl = facts.RefusalUrl;
+                        source.RightsRefusalCheckId = facts.RefusalCheckId;
+                        source.RightsRefusalAtUtc = facts.RefusalAt;
                         return true;
                     }
 
@@ -324,6 +332,8 @@ namespace Nom.Orch.Services
         /// Stores a verdict on the source and journals what changed (<see cref="SourceJournal.RightsField"/>,
         /// <see cref="SourceJournal.AiReservedField"/>). An inconclusive verdict keeps the stored class and
         /// can only raise the AI flag (<see cref="AiReservedAfter"/>); a class recorded by hand is never changed by a verdict.
+        /// A refusal the check met (<see cref="SourceRightsVerdict.Refusal"/>) is recorded beside the class, whether the class stands,
+        /// was recorded by hand or rests on the refusal itself; a later check that met none, and so read the site, clears it.
         /// Returns whether the class or the flag changed.
         /// </summary>
         public static bool ApplyVerdict(ApplicationDbContext db, ScrapingSourceEntity source, SourceRightsVerdict verdict, long checkId, DateTime now, long by)
@@ -332,6 +342,24 @@ namespace Nom.Orch.Services
             var oldAi = AiValue(source);
             var byHand = source.RightsRecordId != null;
             var classChanged = verdict.Conclusive && !byHand && verdict.Class != source.RightsClass;
+            var refusalChanged = false;
+            if (verdict.Refusal != null && (verdict.Refusal != source.RightsRefusal || verdict.RefusalUrl != source.RightsRefusalUrl))
+            {
+                source.RightsRefusal = Clip(verdict.Refusal, 2047);
+                source.RightsRefusalUrl = Clip(verdict.RefusalUrl, 2047);
+                source.RightsRefusalCheckId = checkId;
+                source.RightsRefusalAtUtc = now;
+                refusalChanged = true;
+            }
+            else if (verdict.Refusal == null && !verdict.Refused && verdict.Conclusive && source.RightsRefusal != null)
+            {
+                source.RightsRefusal = null;
+                source.RightsRefusalUrl = null;
+                source.RightsRefusalCheckId = null;
+                source.RightsRefusalAtUtc = null;
+                refusalChanged = true;
+            }
+
             var aiReserved = AiReservedAfter(source, verdict);
             var aiChanged = aiReserved != source.AiReserved;
             if (verdict.Conclusive && !byHand)
@@ -351,11 +379,44 @@ namespace Nom.Orch.Services
                 source.AiReservedQuoteUrl = Clip(verdict.AiQuoteUrl, 2047);
             }
 
-            if (classChanged)
+            if (classChanged || refusalChanged)
                 db.AuditLogEntries.Add(SourceJournal.Entry(source.Id, SourceJournal.Rights, SourceJournal.RightsField, oldRights, RightsValue(source), now, by));
             if (aiChanged)
                 db.AuditLogEntries.Add(SourceJournal.Entry(source.Id, SourceJournal.Rights, SourceJournal.AiReservedField, oldAi, AiValue(source), now, by));
             return classChanged || aiChanged;
+        }
+
+        /// <summary>
+        /// The verdict a check's report gives the source, read as the lane and the re-derive read it: against its held class and quote, the
+        /// report of its last full check when this one is terms-only, and, when the check met a refusal and the source has no class, the
+        /// verdict of its last earlier check that the site's own words decided (<see cref="EarlierWordsVerdictAsync"/>).
+        /// </summary>
+        public static async Task<SourceRightsVerdict> VerdictAsync(ApplicationDbContext db, ScrapingSourceEntity source, ScraperSourceCheckReport? report, long checkId, CancellationToken cancellationToken = default)
+        {
+            var lastFull = SourceRightsRule.IsTermsOnly(report) ? await LastFullReportAsync(db, source.Id, cancellationToken) : null;
+            var earlier = source.RightsClass == null && SourceRightsRule.Derive(report).Refused ? await EarlierWordsVerdictAsync(db, source.Id, checkId, cancellationToken) : null;
+            return SourceRightsRule.Derive(report, source.RightsClass, source.RightsQuoteUrl, lastFull, earlier);
+        }
+
+        /// <summary>
+        /// The verdict of the source's latest check before <paramref name="checkId"/> whose report the site's own words decided (a conclusive
+        /// verdict that no refusal decided), or null: what a refusal on a later check of an unclassed source never changes.
+        /// </summary>
+        public static async Task<SourceRightsVerdict?> EarlierWordsVerdictAsync(ApplicationDbContext db, long sourceId, long checkId, CancellationToken cancellationToken = default)
+        {
+            var ids = await db.SourceChecks.AsNoTracking()
+                .Where(c => c.ScrapingSourceId == sourceId && c.Id != checkId && c.ReportJson != null)
+                .OrderByDescending(c => c.StartedUtc).ThenByDescending(c => c.Id)
+                .Select(c => c.Id)
+                .ToListAsync(cancellationToken);
+            foreach (var id in ids)
+            {
+                var json = await db.SourceChecks.AsNoTracking().Where(c => c.Id == id).Select(c => c.ReportJson).FirstOrDefaultAsync(cancellationToken);
+                var verdict = SourceRightsRule.Derive(Read<ScraperSourceCheckReport>(json));
+                if (verdict.Conclusive && !verdict.Refused) return verdict;
+            }
+
+            return null;
         }
 
         /// <summary>

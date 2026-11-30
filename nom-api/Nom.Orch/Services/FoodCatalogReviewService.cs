@@ -412,9 +412,10 @@ namespace Nom.Orch.Services
             return query;
         }
 
-        public async Task<List<FoodProposalGroupModel>> GetLinkGroupsAsync(string? source, bool? verified, int limit)
+        public async Task<List<FoodProposalGroupModel>> GetLinkGroupsAsync(string? source, bool? verified, int limit, int skip = 0)
         {
             limit = Math.Clamp(limit, 1, 500);
+            skip = Math.Max(0, skip);
             var rows = PendingLinks(source, verified).Select(p => new
             {
                 p.Id,
@@ -436,6 +437,7 @@ namespace Nom.Orch.Services
                     Exact = g.Count(r => r.Source.StartsWith("deterministic:")),
                 })
                 .OrderByDescending(g => g.Uses).ThenByDescending(g => g.Count).ThenBy(g => g.Target)
+                .Skip(skip)
                 .Take(limit)
                 .ToListAsync();
             if (groups.Count == 0) return new List<FoodProposalGroupModel>();
@@ -483,14 +485,55 @@ namespace Nom.Orch.Services
             return new FoodProposalGroupApplyResult { Applied = batch.Applied, Skipped = batch.Skipped, Remaining = remaining };
         }
 
-        public async Task<FoodProposalBatchResult> ApplyProposalsAsync(IEnumerable<long> proposalIds, long reviewerPersonId)
+        /// <summary>How many proposals <see cref="ApplyProposalsAsync"/> applies in one transaction.</summary>
+        public const int ApplyBatchSize = 100;
+
+        private const string ProposalSavepoint = "proposal";
+
+        public async Task<FoodProposalBatchResult> ApplyProposalsAsync(IEnumerable<long> proposalIds, long reviewerPersonId, Action<long, bool>? applied = null)
         {
             var result = new FoodProposalBatchResult();
-            foreach (var id in proposalIds.Distinct())
+            foreach (var batch in proposalIds.Distinct().Chunk(ApplyBatchSize))
             {
-                if (await ApplyProposalAsync(id, reviewerPersonId)) result.Applied++;
-                else result.Skipped++;
-                _context.ChangeTracker.Clear();
+                var outcomes = new List<(long Id, bool Applied)>();
+                System.Runtime.ExceptionServices.ExceptionDispatchInfo? failure = null;
+                await using (var tx = _context.Database.IsRelational() && _context.Database.CurrentTransaction == null
+                    ? await _context.Database.BeginTransactionAsync()
+                    : null)
+                {
+                    if (tx != null) await Support.DietGateFoodWrites.DeferAsync(_context);
+                    foreach (var id in batch)
+                    {
+                        if (tx != null) await tx.CreateSavepointAsync(ProposalSavepoint);
+                        try
+                        {
+                            outcomes.Add((id, await ApplyProposalAsync(id, reviewerPersonId)));
+                            if (tx != null) await tx.ReleaseSavepointAsync(ProposalSavepoint);
+                        }
+                        catch (Exception ex) when (tx != null)
+                        {
+                            await tx.RollbackToSavepointAsync(ProposalSavepoint);
+                            failure = System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(ex);
+                        }
+                        finally
+                        {
+                            _context.ChangeTracker.Clear();
+                        }
+                        if (failure != null) break;
+                    }
+                    if (tx != null)
+                    {
+                        await Support.DietGateFoodWrites.FlushAsync(_context);
+                        await tx.CommitAsync();
+                    }
+                }
+                foreach (var (id, ok) in outcomes)
+                {
+                    if (ok) result.Applied++;
+                    else result.Skipped++;
+                    applied?.Invoke(id, ok);
+                }
+                failure?.Throw();
             }
             return result;
         }

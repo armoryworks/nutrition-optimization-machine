@@ -148,7 +148,8 @@ taken again where it matches exactly instead of spending the hours twice:
   readable reading of that recipe and model exists here; every other reading is left and counted by its reason. A dry run
   unless `apply=true`; every reading taken is a `DietReadingImport` entry in `audit."AuditLogEntry"` with the row before and
   after, under the import's stamp, and `POST .../import/undo?stamp=` puts the row before back (or removes the row) where the
-  reading is unchanged since.
+  reading is unchanged since; a reading an earlier undo of the same stamp took back, and that still stands as it left it, counts
+  as `alreadyUndone`, not `skipped` (staging checkpoint 11, W3: a repeated undo dry run answered every reading as "changed since").
 - The offline scorer (`--golden-score --lane diet-second-reader --answers`) now writes on each line the model, the prompt
   signature and the text signature of the recipe it was shown, so its answers import the same way. An older answers file
   (the ck22 and checkpoint 9 runs) carries none of these: `ops/diet-readings.py import --model --prompt --set` sends the

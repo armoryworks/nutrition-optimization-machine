@@ -104,6 +104,8 @@ export class FoodCatalog implements OnInit {
   linkGroupBusy = signal<number | null>(null);
   linkGroupSource = signal<LinkGroupSource>('all');
   linkGroupVerified = signal<'any' | 'verified'>('any');
+  linkGroupPage = signal(1);
+  readonly linkGroupPageSize = 200;
 
   links = signal<FoodProposal[]>([]);
   linksLoading = signal(false);
@@ -147,11 +149,22 @@ export class FoodCatalog implements OnInit {
 
   loadLinkGroups(): void {
     this.linkGroupsLoading.set(true);
+    const page = this.linkGroupPage();
     this.catalog
-      .getLinkGroups(this.linkGroupSource(), this.linkGroupVerified() === 'verified' ? true : null)
+      .getLinkGroups(
+        this.linkGroupSource(),
+        this.linkGroupVerified() === 'verified' ? true : null,
+        this.linkGroupPageSize,
+        (page - 1) * this.linkGroupPageSize,
+      )
       .pipe(takeUntilDestroyed(this.destroyRef))
       .subscribe({
         next: (groups) => {
+          if (groups.length === 0 && page > 1) {
+            this.linkGroupPage.set(page - 1);
+            this.loadLinkGroups();
+            return;
+          }
           this.linkGroups.set(groups);
           this.linkGroupsLoading.set(false);
         },
@@ -159,13 +172,26 @@ export class FoodCatalog implements OnInit {
       });
   }
 
+  hasNextLinkGroupPage(): boolean {
+    return this.linkGroups().length >= this.linkGroupPageSize;
+  }
+
+  goToLinkGroupPage(delta: number): void {
+    const next = this.linkGroupPage() + delta;
+    if (next < 1 || (delta > 0 && !this.hasNextLinkGroupPage())) return;
+    this.linkGroupPage.set(next);
+    this.loadLinkGroups();
+  }
+
   setLinkGroupSource(source: LinkGroupSource): void {
     this.linkGroupSource.set(source);
+    this.linkGroupPage.set(1);
     this.loadLinkGroups();
   }
 
   setLinkGroupVerified(verified: 'any' | 'verified'): void {
     this.linkGroupVerified.set(verified);
+    this.linkGroupPage.set(1);
     this.loadLinkGroups();
   }
 

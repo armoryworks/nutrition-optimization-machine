@@ -59,7 +59,7 @@ namespace Nom.Api.Services
 
             long cursor = 0;
             var conflicts = 0;
-            long recipes = 0, repaired = 0, reread = 0, unparsed = 0, revetted = 0, cleared = 0, split = 0, decoded = 0, held = 0, rebuilt = 0, guardKept = 0, guardReplaced = 0, guardHeld = 0;
+            long recipes = 0, repaired = 0, reread = 0, unparsed = 0, revetted = 0, cleared = 0, split = 0, decoded = 0, held = 0, rebuilt = 0, guardKept = 0, guardReplaced = 0, guardHeld = 0, flagged = 0;
             var heldByReason = new SortedDictionary<string, long>(StringComparer.Ordinal);
             var started = DateTime.UtcNow;
             _logger.LogInformation("Scraped recipe repair starting ({Batch} recipes per batch)", batchSize);
@@ -87,6 +87,7 @@ namespace Nom.Api.Services
                     guardKept += batch.GuardKept;
                     guardReplaced += batch.GuardReplaced;
                     guardHeld += batch.GuardHeld;
+                    flagged += batch.Flagged;
                     foreach (var (reason, count) in batch.GuardHeldByReason) heldByReason[reason] = heldByReason.GetValueOrDefault(reason) + count;
 
                     if (recipes % (batchSize * 20) < batch.Recipes)
@@ -121,8 +122,8 @@ namespace Nom.Api.Services
             }
 
             _logger.LogInformation(
-                "Scraped recipe repair done in {Minutes:F1}m: {Recipes} recipes, {Repaired} rows repaired ({Reread} of them re-read on their stated unit), {Unparsed} rows without a quantity, {Split} methods split into steps, {Decoded} texts with entities decoded, {Revetted} re-vetted, {Cleared} cleared RequiresRevision, {Held} recipes left alone because a journaled line operation holds their lines, {Rebuilt} rebuilt recipes left alone; line guard: guardKept {GuardKept}, guardReplaced {GuardReplaced}, guardHeld {GuardHeld} ({HeldByReason}), held lines in recipe.LineGuardHold",
-                (DateTime.UtcNow - started).TotalMinutes, recipes, repaired, reread, unparsed, split, decoded, revetted, cleared, held, rebuilt, guardKept, guardReplaced, guardHeld,
+                "Scraped recipe repair done in {Minutes:F1}m: {Recipes} recipes, {Repaired} rows repaired ({Reread} of them re-read on their stated unit), {Unparsed} rows without a quantity, {Split} methods split into steps, {Decoded} texts with entities decoded, {Revetted} re-vetted, {Cleared} cleared RequiresRevision, {Flagged} moved to RequiresRevision (journaled as StartupRevet), {Held} recipes left alone because a journaled line operation holds their lines, {Rebuilt} rebuilt recipes left alone; line guard: guardKept {GuardKept}, guardReplaced {GuardReplaced}, guardHeld {GuardHeld} ({HeldByReason}), held lines in recipe.LineGuardHold",
+                (DateTime.UtcNow - started).TotalMinutes, recipes, repaired, reread, unparsed, split, decoded, revetted, cleared, flagged, held, rebuilt, guardKept, guardReplaced, guardHeld,
                 heldByReason.Count == 0 ? "none" : string.Join(", ", heldByReason.Select(r => $"{r.Key} {r.Value}")));
         }
     }

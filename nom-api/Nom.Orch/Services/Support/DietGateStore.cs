@@ -229,8 +229,8 @@ namespace Nom.Orch.Services.Support
             public Dictionary<(long Type, long Recipe), string> JudgedFoods { get; } = new();
         }
 
-        /// <summary>The recipe page's reading from the store, or null when requests do not read the store.</summary>
-        public static async Task<PageReading?> PageAsync(ApplicationDbContext db, IReadOnlyList<DietDataCriterion> criteria, IReadOnlyCollection<long> foodIds, IReadOnlyCollection<long> recipeIds)
+        /// <summary>The recipe page's reading from the store, or null when requests do not read the store; the types of <paramref name="severeTypes"/> (held at severity 4 or 5) read the unknown holds of their sets as a severe set's (staging checkpoint 11, W1).</summary>
+        public static async Task<PageReading?> PageAsync(ApplicationDbContext db, IReadOnlyList<DietDataCriterion> criteria, IReadOnlyCollection<long> foodIds, IReadOnlyCollection<long> recipeIds, IReadOnlySet<long>? severeTypes = null)
         {
             if (!await InUseAsync(db)) return null;
             var probes = new Dictionary<long, DietCriteriaMatcher.TypeProbe>();
@@ -289,11 +289,11 @@ namespace Nom.Orch.Services.Support
                     }
                 }
                 probes[type] = new DietCriteriaMatcher.TypeProbe(byCriterion, aliasOnly, new HashSet<long>(), new HashSet<long>());
-                if (set.Severe || list.Any(c => c.Severity >= 4))
+                if (set.Severe || list.Any(c => c.Severity >= 4) || severeTypes?.Contains(type) == true)
                 {
                     var held = flags.Where(f => f.SetId == set.Id).Select(f => f.RecipeId).ToHashSet();
                     foreach (var f in flags.Where(f => f.SetId == set.Id && f.Reason is DietFlagReason.Title or DietFlagReason.Method or DietFlagReason.UnknownWord or DietFlagReason.FoodWord or DietFlagReason.Referral or DietFlagReason.SecondUnread or DietFlagReason.SecondReader or DietFlagReason.Judged
-                        or DietFlagReason.AllergyWords or DietFlagReason.AllergyIncomplete or DietFlagReason.AllergyNotSecondRead or DietFlagReason.ThirdUnread or DietFlagReason.ThirdReader))
+                        or DietFlagReason.AllergyWords or DietFlagReason.AllergyIncomplete or DietFlagReason.AllergyNotSecondRead or DietFlagReason.ThirdUnread or DietFlagReason.ThirdReader or DietFlagReason.AllergyLinkWords))
                         textHeld[(type, f.RecipeId)] = (f.Reason, f.CriterionId);
                     held.UnionWith(recipes.Where(id => !decided.Contains(id)));
                     if (held.Count > 0) unknown[type] = held;

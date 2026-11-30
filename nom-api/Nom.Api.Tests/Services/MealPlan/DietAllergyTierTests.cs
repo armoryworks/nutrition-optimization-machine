@@ -28,7 +28,7 @@ namespace Nom.Api.Tests.Services.MealPlan
     /// </summary>
     public class DietAllergyTierTests
     {
-        private const long PersonId = 82, HouseholdId = 9, MilkRef = 60700, CornRef = 60725, AlmondRef = 60709, TreeNutRef = 60704, CeliacRef = 60800, Gram = 1;
+        private const long PersonId = 82, HouseholdId = 9, MilkRef = 60700, CornRef = 60725, AlmondRef = 60709, TreeNutRef = 60704, CeliacRef = 60800, NutRef = 2012, PeanutRef = 60705, Gram = 1;
         private const string AllFree = "fffffffffff", MilkMay = "ffmffffffff";
 
         private static ApplicationDbContext NewContext() =>
@@ -178,7 +178,10 @@ namespace Nom.Api.Tests.Services.MealPlan
             Reason(milk, k.Refused).Should().Be(DietFlagReason.ThirdReader, "the third reader does not call it clear");
             Reason(milk, k.Stale).Should().Be(DietFlagReason.ThirdUnread, "the third reading was of another text");
             milk.Values.Should().OnlyContain(f => f.Verdict == DietVerdict.Unknown);
-            Reason(await FlagsAsync(db, CornRef), k.Pilaf).Should().Be(DietFlagReason.AllergyNotSecondRead, "the second reader reads no answer for corn and no type it reads covers corn, so both readings can never call it free");
+            var corn = await FlagsAsync(db, CornRef);
+            corn.Should().NotContainKey(k.Pilaf, "no answer of the second reader covers corn, so condition (c) does not apply: the rules, a complete recipe of checked foods and the third reading decide");
+            Reason(corn, k.Unread).Should().Be(DietFlagReason.ThirdUnread, "with (c) not applicable a recipe the pair has not read waits on the third reader alone");
+            corn.Values.Select(f => f.Reason).Should().NotContain(new DietFlagReason[] { DietFlagReason.AllergyNotSecondRead, DietFlagReason.SecondUnread, DietFlagReason.SecondReader });
             (await FlagsAsync(db, AlmondRef)).Should().NotContainKey(k.Pilaf, "the reader reads no answer for almonds, but tree nuts cover them: free of tree nuts is free of almonds");
             Reason(await FlagsAsync(db, AlmondRef), k.Salad).Should().Be(DietFlagReason.ThirdUnread);
 
@@ -196,30 +199,158 @@ namespace Nom.Api.Tests.Services.MealPlan
 
         private static DietFlagReason? Reason(Dictionary<long, DietRecipeFlagEntity> flags, long recipe) => flags.TryGetValue(recipe, out var f) ? f.Reason : null;
 
+        private static FoodCatalogProposalEntity Pick(string wording, long food, long? reviewer = 1) => new()
+        {
+            Field = FoodCatalogReviewService.FdcLinkField, CurrentValue = wording, ProposedValue = food.ToString(System.Globalization.CultureInfo.InvariantCulture), Source = "ai:qwen2.5:14b-instruct",
+            Status = FoodProposalStatus.Applied, Batch = "fdc-link", ReviewedByPersonId = reviewer,
+        };
+
+        private static RecipeEntity Read(ApplicationDbContext db, string title, long food, string raw, string pair = AllFree)
+        {
+            var recipe = Recipe(title, null, (food, raw));
+            db.Recipes.Add(recipe);
+            db.SaveChanges();
+            Pair(db, recipe.Id, Text(title, new[] { raw }), pair);
+            foreach (var type in new[] { MilkRef, CornRef }) Third(db, recipe.Id, type, Text(title, new[] { raw }), true);
+            return recipe;
+        }
+
         [Fact]
-        public async Task A_line_on_an_unproven_link_is_held_by_the_tier_even_when_its_words_are_known()
+        public async Task A_line_on_an_unproven_link_is_shown_only_when_its_own_words_read_clearly_free_for_the_type_and_otherwise_held_by_its_own_reason()
         {
             using var db = NewContext();
             await SeedAsync(db);
             var basil = new IngredientEntity { Name = "Basil", FdcCategoryId = 2, CurationStatusId = (long)CurationStatusEnum.Curated };
             db.Ingredients.Add(basil);
             await db.SaveChangesAsync();
-            var blend = Recipe("Herb Rice", null, (basil.Id, "1 cup Zestora basil blend"));
-            var plain = Recipe("Basil Leaves", null, (basil.Id, "1 cup basil"));
-            db.Recipes.AddRange(blend, plain);
-            db.FoodCatalogProposals.Add(new FoodCatalogProposalEntity { Field = FoodCatalogReviewService.FdcLinkField, CurrentValue = "1 cup Zestora basil blend", ProposedValue = basil.Id.ToString(), Source = "ai:qwen2.5:14b-instruct", Status = FoodProposalStatus.Applied, Batch = "fdc-link" });
-            await db.SaveChangesAsync();
-            Pair(db, blend.Id, Text("Herb Rice", new[] { "1 cup Zestora basil blend" }), AllFree);
-            Third(db, blend.Id, MilkRef, Text("Herb Rice", new[] { "1 cup Zestora basil blend" }), true);
-            Pair(db, plain.Id, Text("Basil Leaves", new[] { "1 cup basil" }), AllFree);
-            Third(db, plain.Id, MilkRef, Text("Basil Leaves", new[] { "1 cup basil" }), true);
+            var blend = Read(db, "Herb Rice", basil.Id, "1 cup Zestora basil blend");
+            var leaves = Read(db, "Basil Leaves", basil.Id, "2 cups basil");
+            var vegan = Read(db, "Basil Mix", basil.Id, "1 cup dairy-free basil");
+            var plain = Read(db, "Plain Basil", basil.Id, "1 cup basil");
+            var confirmed = Read(db, "Confirmed Basil", basil.Id, "3 cups Zestora basil");
+            db.FoodCatalogProposals.AddRange(Pick("1 cup Zestora basil blend", basil.Id), Pick("2 cups basil", basil.Id, reviewer: null), Pick("1 cup dairy-free basil", basil.Id),
+                Pick("3 cups Zestora basil", basil.Id, reviewer: 5));
             TurnOn(db);
             await db.SaveChangesAsync();
             await new DietGateStoreBuilder().RunAsync(db);
 
             var milk = await FlagsAsync(db, MilkRef);
-            Reason(milk, blend.Id).Should().Be(DietFlagReason.AllergyWords, "the line sits on basil by a model's pick the re-check has not proven, so it is not a checked food though 'basil' is a known word");
+            var corn = await FlagsAsync(db, CornRef);
+            Reason(corn, blend.Id).Should().Be(DietFlagReason.AllergyLinkWords, "the line sits on basil by a model's unconfirmed pick and its words name 'zestora', which no checked food knows: the words do not read clear");
+            corn.Should().NotContainKey(leaves.Id, "the pick is unconfirmed, but the line's own words name only basil, which every checked food that knows it leaves clear of corn (owner's answer of 2026-11-30)");
+            milk.Should().NotContainKey(leaves.Id, "read as text for milk the words are clear too");
+            Reason(corn, vegan.Id).Should().Be(DietFlagReason.AllergyLinkWords, "a free-of marker on an unproven link says the words are not the food's own contents");
             milk.Should().NotContainKey(plain.Id, "a line on basil by no unproven link is a checked food");
+            corn.Should().NotContainKey(plain.Id, "a line by no unproven link is read by its curated food, not by its words");
+            milk.Should().NotContainKey(confirmed.Id, "a pick a person applied is confirmed, so the line is on a checked food");
+            (await DietGateStoreBuilder.UnprovenAsync(db, default)).Select(u => u.Wording).Should().NotContain(w => w.Contains("3 cups"), "the person's pick is not unproven");
+            RecipeOrchestrationService.DietTextName(DietFlagReason.AllergyLinkWords).Should().Be("Ingredient match not confirmed");
+            RecipeOrchestrationService.DietTextNote(DietFlagReason.AllergyLinkWords, null).Should().Contain("nobody has confirmed");
+        }
+
+        [Theory]
+        [InlineData(DietFoodWords.WordClass.Clear, false, false, true)]
+        [InlineData(DietFoodWords.WordClass.Flagged, false, false, false)]
+        [InlineData(DietFoodWords.WordClass.Both, false, false, false)]
+        [InlineData(DietFoodWords.WordClass.NotKnown, false, false, false)]
+        [InlineData(DietFoodWords.WordClass.Clear, true, false, false)]
+        [InlineData(DietFoodWords.WordClass.Clear, false, true, false)]
+        public void The_words_of_a_line_on_an_unproven_link_read_clear_only_when_every_food_word_is_known_only_on_plain_foods_the_set_leaves_clear(DietFoodWords.WordClass word, bool marked, bool reference, bool clear)
+        {
+            var vocabulary = new DietFoodWords.Vocabulary(new[] { word, DietFoodWords.WordClass.Clear }, Array.Empty<(int, IReadOnlySet<int>)>(), new bool[2], new bool[2], new bool[2], new bool[2], new DietFoodWords.FormKind[2]);
+            var set = new DietGateStoreBuilder.SetState(new DietGateSetEntity()) { Vocabulary = vocabulary };
+            DietGateStoreBuilder.LinkWordsClear(new DietGateStoreBuilder.LineWords(1, new[] { 0, 1 }, false, Reference: reference, Unproven: true, Marked: marked), set).Should().Be(clear);
+            DietGateStoreBuilder.LinkWordsClear(new DietGateStoreBuilder.LineWords(1, Array.Empty<int>(), false, Unproven: true), set).Should().BeFalse("a line that names no food word is not read as clear");
+            DietGateStoreBuilder.LinkWordsClear(new DietGateStoreBuilder.LineWords(1, new[] { 1 }, false, Unproven: true), new DietGateStoreBuilder.SetState(new DietGateSetEntity())).Should().BeFalse("a set with no vocabulary reads nothing as clear");
+        }
+
+        [Fact]
+        public async Task Nut_allergy_is_read_by_the_peanut_and_the_tree_nut_answers_together_and_a_type_no_answer_covers_skips_the_second_reader()
+        {
+            using var db = NewContext();
+            var k = await SeedAsync(db);
+            db.Set<ReferenceEntity>().AddRange(
+                new ReferenceEntity { Id = NutRef, Name = "Nut Allergy", RestrictionKind = RestrictionKinds.Allergy },
+                new ReferenceEntity { Id = PeanutRef, Name = "Peanut Allergy", RestrictionKind = RestrictionKinds.Allergy });
+            await db.SaveChangesAsync();
+            await DefaultRestrictionCriteria.EnsureAsync(db);
+            var peanutMay = string.Concat(OllamaDietSecondReader.Types.Select(t => t.Type == "Peanut Allergy" ? 'm' : 'f'));
+            var treeNutMay = string.Concat(OllamaDietSecondReader.Types.Select(t => t.Type == "Tree Nut Allergy" ? 'm' : 'f'));
+            var lettuce = (await db.Ingredients.FirstAsync(i => i.Name == "Lettuce")).Id;
+            var peanut = Read(db, "Peanut Rice", lettuce, "3 heads lettuce", peanutMay);
+            var treeNut = Read(db, "Tree Nut Rice", lettuce, "5 heads lettuce", treeNutMay);
+            foreach (var r in new[] { k.Pilaf, peanut.Id, treeNut.Id })
+            {
+                var recipe = await db.Recipes.Include(x => x.RecipeIngredients).Include(x => x.RecipeSteps).SingleAsync(x => x.Id == r);
+                var lines = recipe.RecipeIngredients!.OrderBy(l => l.SortOrder).Select(l => l.RawLine!).ToArray();
+                Third(db, r, NutRef, Text(recipe.Name, lines, recipe.RecipeSteps?.FirstOrDefault()?.Description), true);
+            }
+            TurnOn(db);
+            await db.SaveChangesAsync();
+            await new DietGateStoreBuilder().RunAsync(db);
+
+            var nut = await FlagsAsync(db, NutRef);
+            nut.Should().NotContainKey(k.Pilaf, "both the Peanut and the Tree Nut answers call the pilaf free, and together they keep out every nut Nut Allergy keeps out");
+            Reason(nut, peanut.Id).Should().Be(DietFlagReason.SecondReader, "the Peanut answer says peanuts may be in it");
+            Reason(nut, treeNut.Id).Should().Be(DietFlagReason.SecondReader, "the Tree Nut answer says tree nuts may be in it");
+            Reason(nut, k.Unread).Should().Be(DietFlagReason.SecondUnread, "Nut Allergy is covered by the pair's answers, so it waits on both readings");
+
+            var report = await new DietThirdReadingService(db).ReportAsync();
+            report.Types.Single(t => t.TypeId == NutRef).SecondReadBy.Should().Equal("Peanut Allergy", "Tree Nut Allergy");
+            report.Types.Single(t => t.TypeId == AlmondRef).SecondReadBy.Should().Equal("Tree Nut Allergy");
+            report.Types.Single(t => t.TypeId == MilkRef).SecondReadBy.Should().Equal("Milk Allergy");
+            report.Types.Single(t => t.TypeId == CornRef).SecondReadBy.Should().BeEmpty("no answer of the second reader covers corn");
+        }
+
+        private static async Task<(RecipeEntity TreeNut, RecipeEntity Peanut)> MildAlmondAsync(ApplicationDbContext db, string pattern)
+        {
+            await SeedAsync(db);
+            db.Set<ReferenceEntity>().Add(new ReferenceEntity { Id = PeanutRef, Name = "Peanut Allergy", RestrictionKind = RestrictionKinds.Allergy });
+            await db.SaveChangesAsync();
+            await DefaultRestrictionCriteria.EnsureAsync(db);
+            db.Set<RestrictionCriterionEntity>().Add(new RestrictionCriterionEntity { RestrictionTypeId = AlmondRef, IngredientPattern = pattern, Severity = 2, CreatedDate = DateTime.UtcNow, LastModifiedDate = DateTime.UtcNow });
+            var lettuce = (await db.Ingredients.FirstAsync(i => i.Name == "Lettuce")).Id;
+            var treeNut = Read(db, "Tree Nut Greens", lettuce, "7 heads lettuce", string.Concat(OllamaDietSecondReader.Types.Select(t => t.Type == "Tree Nut Allergy" ? 'm' : 'f')));
+            var peanut = Read(db, "Peanut Greens", lettuce, "8 heads lettuce", string.Concat(OllamaDietSecondReader.Types.Select(t => t.Type == "Peanut Allergy" ? 'm' : 'f')));
+            Third(db, treeNut.Id, AlmondRef, Text("Tree Nut Greens", new[] { "7 heads lettuce" }), true);
+            Third(db, peanut.Id, AlmondRef, Text("Peanut Greens", new[] { "8 heads lettuce" }), true);
+            TurnOn(db);
+            await db.SaveChangesAsync();
+            await new DietGateStoreBuilder().RunAsync(db);
+            return (treeNut, peanut);
+        }
+
+        private static Task<Dictionary<long, DietRecipeFlagEntity>> SevereFlagsAsync(ApplicationDbContext db, long typeId) =>
+            db.DietRecipeFlags.Where(f => db.DietGateSets.Any(s => s.Id == f.SetId && s.RestrictionTypeId == typeId && s.MinimumSeverity == 4)).ToDictionaryAsync(f => f.RecipeId);
+
+        private static async Task<Dictionary<int, DietAllergyTierTypeCount>> AlmondRowsAsync(ApplicationDbContext db) =>
+            (await new DietThirdReadingService(db).ReportAsync()).Types.Where(t => t.TypeId == AlmondRef).ToDictionary(t => t.MinimumSeverity);
+
+        [Fact]
+        public async Task A_mild_criterion_no_answer_covers_never_takes_from_the_set_of_all_criteria_the_answer_its_severe_set_is_read_by()
+        {
+            using var db = NewContext();
+            var (treeNut, _) = await MildAlmondAsync(db, "%zestora%");
+
+            Reason(await FlagsAsync(db, AlmondRef), treeNut.Id).Should().Be(DietFlagReason.SecondReader, "a mild criterion no answer covers does not take away the Tree Nut answer, which covers every severe criterion of Almond Allergy");
+            Reason(await SevereFlagsAsync(db, AlmondRef), treeNut.Id).Should().Be(DietFlagReason.SecondReader);
+            var rows = await AlmondRowsAsync(db);
+            rows[0].SecondReadBy.Should().Equal(new[] { "Tree Nut Allergy" });
+            rows[4].SecondReadBy.Should().Equal(new[] { "Tree Nut Allergy" });
+        }
+
+        [Fact]
+        public async Task Each_severe_set_and_its_report_row_read_the_answers_that_cover_its_own_criteria()
+        {
+            using var db = NewContext();
+            var (treeNut, peanut) = await MildAlmondAsync(db, "%peanut%");
+
+            Reason(await FlagsAsync(db, AlmondRef), peanut.Id).Should().Be(DietFlagReason.SecondReader, "the set of all of Almond's criteria keeps out peanuts by a mild criterion, which the Peanut answer covers");
+            (await SevereFlagsAsync(db, AlmondRef)).Should().NotContainKey(peanut.Id, "the set of severity 4 and up does not keep out peanuts, so the Peanut answer does not decide it");
+            Reason(await SevereFlagsAsync(db, AlmondRef), treeNut.Id).Should().Be(DietFlagReason.SecondReader);
+            var rows = await AlmondRowsAsync(db);
+            rows[0].SecondReadBy.Should().Equal("Peanut Allergy", "Tree Nut Allergy");
+            rows[4].SecondReadBy.Should().Equal(new[] { "Tree Nut Allergy" }, "the report names the answers the gate reads for that set");
         }
 
         [Fact]
@@ -286,6 +417,16 @@ namespace Nom.Api.Tests.Services.MealPlan
             tierTypes.Keys.Should().BeEquivalentTo(allergy, "the report and the import read the tiers as the gate does");
             severeTypes.Keys.Should().BeEquivalentTo(other);
             unclassed.Should().BeEmpty();
+
+            var read = specs.Where(s => s.Severe && DietSecondGate.IndexOf(s.Criteria[0].TypeName) >= 0)
+                .Select(s => (DietSecondGate.IndexOf(s.Criteria[0].TypeName), (IReadOnlyCollection<DietDataCriterion>)s.Criteria)).ToList();
+            var cover = specs.Where(s => s.Severe && s.Allergy && s.MinimumSeverity == 0).GroupBy(s => types[s.TypeId]).ToDictionary(g => g.Key,
+                g => g.Select(s => string.Join('+', DietGateStoreBuilder.SecondCover(read, DietSecondGate.IndexOf(s.Criteria[0].TypeName), s.Criteria).Select(i => OllamaDietSecondReader.Types[i].Key))).Distinct().Single());
+            cover["Nut Allergy"].Should().Be("peanut+treenut", "Nut Allergy is read by the Peanut and the Tree Nut answers together");
+            cover["Almond Allergy"].Should().Be("treenut");
+            cover["Milk Allergy"].Should().Be("milk");
+            cover.Where(c => c.Value.Length == 0).Select(c => c.Key).Should().Contain(new[] { "Corn Allergy", "Mustard Allergy", "Celery Allergy", "Coconut Allergy", "Buckwheat Allergy", "Alpha-Gal Syndrome" },
+                "no answer of the second reader covers them, read from their criteria, so condition (c) does not apply to them; answers that cover only dishes' names among their criteria (tortilla, taquito, soba, sauce Robert) say nothing of corn, buckwheat or mustard");
         }
 
         [Fact]
@@ -296,6 +437,7 @@ namespace Nom.Api.Tests.Services.MealPlan
             DietAllergyTier.Of(RestrictionKinds.Condition).Should().Be(DietAllergyTier.Tier.Severe);
             DietAllergyTier.Of(RestrictionKinds.Intolerance).Should().Be(DietAllergyTier.Tier.Severe);
             DietGateStore.Version.Should().Contain(DietAllergyTier.StoreEntry);
+            DietAllergyTier.StoreEntry.Should().Be("allergy-tier/2", "the owner's answer of 2026-11-30 (a line on an unproven link read by its own words) and the covering answers change what the tier decides, so the deploy builds the store anew");
             DietGateStore.Version.Length.Should().BeLessThanOrEqualTo(1023);
             using var db = NewContext();
             var k = await SeedAsync(db);
@@ -397,7 +539,7 @@ namespace Nom.Api.Tests.Services.MealPlan
             var salad = work.Items[1];
             salad.Should().Match<DietThirdWorkItem>(i => i.Approved && i.Title == "Salad" && i.TextSignature == Text("Salad", new[] { "1 head lettuce" }, null));
             salad.Lines.Should().Equal("1 head lettuce");
-            salad.Types.Should().Equal("Milk Allergy", "Tree Nut Allergy", "Almond Allergy");
+            salad.Types.Should().Equal("Milk Allergy", "Tree Nut Allergy", "Almond Allergy", "Corn Allergy");
             DietThirdWorkPage.Size.Should().Be(200);
         }
 
@@ -417,7 +559,8 @@ namespace Nom.Api.Tests.Services.MealPlan
             var options = AutoApprovalOptions.Default with { RequireSecondReading = false };
             var reasons = await DietApprovalHolds.ReasonsAsync(db, Loaded(), options);
             reasons.Should().BeEmpty("the tier's holds (not every line a checked food, not complete, not yet read) are understood: the recipe is approved and stays held for the allergy types");
-            (await DietApprovalHolds.ThirdAwaitingAsync(db, Loaded())).Should().BeEquivalentTo(new[] { k.Pilaf, k.Salad, k.Sprinkled, k.Doubted, k.Refused, k.Stale }, "each passes every condition but the third reading for at least one allergy type");
+            (await DietApprovalHolds.ThirdAwaitingAsync(db, Loaded())).Should().BeEquivalentTo(new[] { k.Pilaf, k.Salad, k.Sprinkled, k.Unread, k.Doubted, k.Refused, k.Stale },
+                "each passes every condition but the third reading for at least one allergy type; the plain rice, which the pair has not read, does for corn, which no answer of the pair covers");
         }
     }
 }

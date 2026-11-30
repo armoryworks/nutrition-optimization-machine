@@ -249,6 +249,14 @@ over-flags (P3, P4, P12, P17, P18, P19). `diet-patterns/4` and `label-terms/2`:
   flower (corn types hold them by `%corn%`), elderflower, orange flower and flower water, the edible blossoms
   (rose, squash, zucchini, pumpkin, banana, chive, lavender, chamomile, hibiscus, nasturtium, jasmine),
   flower pepper, petals, buds, flowerets and "flowering". A blossom the list lacks stays held, on the safe side.
+  Since `diet-patterns/8` (staging checkpoint 12, X7) the kinds of the USDA catalog and the checkpoint's lines whose
+  "flower" names no flour are exceptions too: the Bellflower apple ("bell-flower apples" held 116517 for Wheat and Celiac),
+  the Sesbania flower and the white-flowered gourd (calabash). And for `% nut%`, which Peanut Allergy and the tree nut
+  types hold: "nut-like" is a likeness ("nut-like cereal nuggets (Grapenuts)" held 22354 for Peanut), written with its
+  hyphen so it is read only where the hyphen stands ("nuts (like ..." and "nuts like ..." stay held), and Grape-Nuts is a
+  cereal of wheat and malted barley with no nut. Left as they are: the cereals and bars the catalog names with "nut"
+  that do hold nuts (Honey Nut, Banana Nut Crunch, Nut Bar), and "chopped nuts (English walnuts or pecans)" on Mixed Nuts
+  (31099), which is the link's food, not a pattern (Mixed Nuts hold peanuts; on the safe side).
 - **Cream tartar and USDA descriptions in reverse (P18).** "cream tartar" (also "cream-tartar"), the older
   spelling of cream of tartar, is a named exception of `%cream%`. A USDA description alias (`fdc:description`)
   is read as it stands, and is cleared only when a named exception blanks out of its order of speech
@@ -625,7 +633,8 @@ name a model pick linked to a food it is not ("Protose", the vegetarian books' w
   "soup" in an old book's "soup stock" is not a can of condensed soup. The line-move guard reads a split food as
   unknown, as the store does, so a relink, merge or undo that would move a line off it onto a clear food is held.
 - **Unproven links.** A line on a curated food whose wording an applied model pick linked there (`ai:` link proposals
-  not proven by a verified wording row) and whose every food word no curated food knows is read by its words, not as the
+  not proven by a verified wording row, nor applied by a person: since `cleanup2/ck28-allergy-tier-links` a pick whose
+  reviewer is a person, not the system, is confirmed) and whose every food word no curated food knows is read by its words, not as the
   food: "Protose, ½ pound." on `Fresh Coconut Meat` is not understood. The set of such links is part of the words
   signature. On the staging copy it held 49 to 134 type-recipes per type, where ck17's rule for every curated line held
   523 to 1,725.
@@ -1324,7 +1333,11 @@ Vegetarian 2,889 (654), Jain 1,904 (448), Gluten-Free 1,505 (308), Low-FODMAP 1,
 allergies), Grain-Free 1,029 (236), Paleo 476 (103), Whole30 379 (94), Vegetarian 19 (6), Buddhist Vegetarian 7 (4);
 Pescatarian, Kosher, Halal and Nightshade-Free 0. A household holds a set's unknowns only where the set is severe or a member
 holds the type at severity 4 or 5 (`DietGateStore.SetsAsync`), as for every unknown hold of a diet; a Vegan held at severity 3
-still sees them.
+still sees them. Since staging checkpoint 11 (W1: 24047 Easy Chocolate Fudge Bars was held from a Vegan's plan at severity 4
+and shown to the same person on its page and in search) the recipe page and search read a person's restriction the same way:
+a type the person holds at severity 4 or 5 is read with all its criteria and the unknown holds of its set, at the person's
+severity (`HouseholdRestrictionResolver.ResolveSevereForPersonAsync`, `DietGateStore.PageAsync` with the person's severe types,
+`RecipeOrchestrationService.QueryDietMatchesAsync`), so "Ingredients not known" shows for Vegan and search hides the recipe.
 
 **What a dish is served on, in or with is read (V4).** A book recipe's serving clause that offers a choice ("Serve on toast
 with their own gravy, or use as a garnish" under 88718 Fresh mushrooms saute in butter; "Serve one or two on a slice of toast or
@@ -1381,16 +1394,27 @@ allergy does not see it) and named on the recipe page in plain words:
 
 | Condition | Fails when | Reason (flag) | Recipe page |
 |---|---|---|---|
-| (a) read by catalog foods | a line of it is read by its words: it sits on a food that is not curated and live (a wording or category row, an uncurated food) or on an unproven link. A curated food with unknown or split contents is held by the rules already. A line on an unproven link is held whatever its words (review CK26-1: the rules read such a line by its words only when none of them is known, so "1 cup Zestora basil blend" on Basil by a model's pick passed) | `AllergyWords` (16) | "Not every ingredient is a checked food" |
+| (a) read by catalog foods | a line of it is read by its words: it sits on a food that is not curated and live (a wording or category row, an uncurated food). A curated food with unknown or split contents is held by the rules already | `AllergyWords` (16) | "Not every ingredient is a checked food" |
+| (a) an unproven link with clear words | a line sits on its curated food by an unproven link (an applied `ai:` pick that no verified wording and no person confirmed; a proven re-check class moves the line off it) and its own words, read as text for the type, are not clearly free: a word not understood, known on both sides or flagged, no food word at all, a free-of marker, a choice or a reference (`DietGateStoreBuilder.LinkWordsClear`; since `cleanup2/ck28-allergy-tier-links`, the owner's answer of 2026-11-30; before it, review CK26-1 held every such line whatever its words) | `AllergyLinkWords` (21) | "Ingredient match not confirmed" |
 | (b) complete | a line refers elsewhere (the rules hold it first), people judged it to hide a food for any type (a judged hold), the book reader finds a lost base, dough, flour, dish or nut, or its title or method names a word no line carries that is, for the set, a food it flags or reads by its own rule, a food the corpus names that no curated food holds, or (in the method) a dish (`DietGateStoreBuilder.Named`, `NamesUncarried`) | `AllergyIncomplete` (17) | "Recipe not complete" |
-| (c) both second readings clearly free | the reader reads no answer for the type and no type it reads covers it (`AllergyNotSecondRead`, 18); a model of the pair has no current reading (`SecondUnread`, 13); a current reading is not free (`SecondReader`, 14) | 18, 13, 14 | "Not read by the second reader for this allergy", "Not yet read by the second reader", "Not clearly free to the second reader" |
+| (c) both second readings clearly free, by the answers that cover the type | a model of the pair has no current reading (`SecondUnread`, 13); a current reading of a covering answer is not free (`SecondReader`, 14). Not applicable to a type no answer covers (`AllergyNotSecondRead`, 18, is no longer given since `allergy-tier/2`) | 13, 14 | "Not yet read by the second reader", "Not clearly free to the second reader" |
 | (d) a current third reading calls it clear | no third reading of the recipe's current text for the type (`ThirdUnread`, 19); one that is not clear (`ThirdReader`, 20) | 19, 20 | "Not yet read by the third reader", "Not clearly free to the third reader" |
 
 (c) is required whether or not `diet-second-reader-gate` is on. An allergy type the second reader does not read is read by the
-answer of a type it reads whose criteria cover it (`DietGateStoreBuilder.CoverSecond`, `DietTypeCoverage`: free of tree nuts is
-free of almonds, cashews and the other single nuts; Soy covers Soybean; the shellfish kinds are covered by Shellfish). A type
-no read type covers (Corn, Mustard, Celery, Coconut, Kiwi, Lupin, Buckwheat, the fruit allergies, Alpha-Gal Syndrome, and
-Nut Allergy, which needs Peanut and Tree Nut together) is never shown under the tier. For (b) a word known only on plain foods
+answer of a type it reads whose criteria cover it (`DietGateStoreBuilder.CoverSecond`, `SecondCover`, `DietTypeCoverage`: free of
+tree nuts is free of almonds, cashews and the other single nuts; Soy covers Soybean; the shellfish kinds are covered by
+Shellfish), otherwise by the fewest answers that together cover each of its criteria, all of which must be free: Nut Allergy is
+read by the Peanut and the Tree Nut answers together (the lead's ruling of 2026-11-30). Each severe set is read by the answers
+that cover its own criteria; a criterion of severity below 4 that no answer covers never takes away the answers that cover
+the type's criteria of severity 4 and up, so the set of all criteria is never read by fewer answers than the severe set of the
+same type. A type for which some criterion of severity 4 and up no answer covers (on the seeded data Corn, Mustard, Celery,
+Coconut, Kiwi, Lupin, Buckwheat, the fruit allergies and Alpha-Gal Syndrome; derived from the criteria every cycle, never from
+names) has no reading of the pair that speaks for it, so (c) does not apply: it is decided by the rules, (a), (b) and the third
+reading, and the work list and the third readings' import and export carry it like any allergy type. The answers that cover
+only part of such a type are not used: on the seeded data that part is dishes' names (tortilla, quesadilla, taquito and
+marshmallow creme of Corn, soba of Buckwheat, sauce Robert of Mustard), whose Celiac, Milk or Egg answers say nothing of corn,
+buckwheat or mustard. `GET /api/DietAdmin/allergy-tier` shows per severe set (`minimumSeverity` 0 or 4) the answers it is
+read by (`secondReadBy`, empty where (c) does not apply) and the holds of (a)'s second row (`heldByLinkWords`). For (b) a word known only on plain foods
 the set leaves clear, and a word no food holds ("mix", "bake", "time"), is not a lost food; the title's own dish ("pudding" in
 "Chocolate Pudding") is the recipe itself. The tier reads web recipes' methods too, which the rules do not.
 
@@ -1424,7 +1448,8 @@ either setting is on (review CK26-2: a method changed by hand in SQL on a recipe
 reading kept showing it); the platform-feature trigger logs a cycle when either setting's row moves; the existing trigger on
 `reference."Reference"` logs a kind change. While the tier is on, each recipe's fingerprint carries the
 allergy types, its text's fingerprint, the pair's summary and its current third readings, so a reading, a text change or a new
-kind decides it again. `DietGateStore.Version` carries `DietAllergyTier.StoreEntry` (`allergy-tier/1`), so the deploy starts a
+kind decides it again. `DietGateStore.Version` carries `DietAllergyTier.StoreEntry` (`allergy-tier/1`; `allergy-tier/2` since
+`cleanup2/ck28-allergy-tier-links`), so the deploy starts a
 whole store build beside the active one. With the setting off nothing is read and every flag and fingerprint is what it was
 (`DietAllergyTierTests.With_the_setting_off_...`).
 
@@ -1445,7 +1470,76 @@ in reader order, judged holds as loaded; build report `build/ck26-allergy-tier.m
 pass (a), 11,110 pass (a) and (b), 224 of those have both second readings, which clear 190; Milk 4,541, 3,532, 101, 84; Wheat
 7,544, 5,985, 158, 126. With the tier on before any third reading exists an allergy household sees no recipe; once the
 third reader has read the work list it sees at most the recipes that pass (a) to (c), which grows as the second reader's full
-pass lands. The work list holds 16,202 recipes (11,360 Approved), 14,673 of them servable (74 files of 200).
+pass lands. The work list holds 16,202 recipes (11,360 Approved), 14,673 of them servable (74 files of 200). These figures
+were taken before review CK26-1, which held every line on an unproven link: staging checkpoint 11 (finding W4) measured that
+rule holding 99.7 to 99.9 % of what the rules clear, 16 to 30 Approved recipes per allergy type passing (a) and (b) and a work
+list of 73.
+
+**An unproven link with clear words, and the covering answers (`cleanup2/ck28-allergy-tier-links`).** Measured read-only on
+the staging copy holding a fresh production copy with the rollout order applied (21,711 Approved, 16,325 waiting, kinds from
+the column, no second or third readings stored, 43,241 unproven link rows; build report `build/ck28-allergy-tier-links.md`):
+of the Approved pool, (a) as CK26-1 built it passes 22 (Milk), 29 (Wheat), 42 (Peanut) recipes and (a) with (b) 18, 23, 30;
+with this rule (a) passes 3,140, 5,582 and 9,432 and (a) with (b) 2,426, 4,462 and 7,137. The new reason holds 1,399 (Milk),
+2,001 (Wheat), 5,143 (Peanut). The pair clears none of them yet, as no readings are stored on that copy. The work list grows
+to 10,578 recipes (7,283 Approved), 10,180 of them servable: 51 files of 200. In 60 recipes that pass (a) only by the new rule
+(20 each for Milk, Wheat and Peanut) no link was wrong in a way the line's words hid: the wrong or partial links found
+(horse-radish root on Radishes, strawberry ice cream on Strawberry Ice, compound lines on one of their foods) either name
+nothing of the type or name it in words the reading flags.
+
+## Bulk writers and restarts (staging checkpoint 12, X3, X2; `cleanup2/ck27-part1`)
+
+**One statement per batch.** The diet triggers are statement triggers, and a write to a food's alias (or a criterion
+nutrient, a statement, a model pick) logs every recipe on that food. A writer that sends one statement per row through
+the change tracker logs those recipes once per row: the alias classification wrote one `UPDATE` per alias, 500 aliases
+on 30 foods logged 3,553,115 rows, and its second chunk timed out (X3). The classification and its undo now write in
+batches of whole foods, one statement each (`food-catalog-ingestion.md`, "Rechecking the aliases with no context"), and
+the purge deletes its aliases in one statement (`Support/IngredientAliasWrites.cs`) and rewrites its proposals' text in
+one (`RecipeRemovalService.PurgeProposalTextsAsync`), since many purged wordings were picked onto the same staple.
+Measured by `DietGateStorePostgresTests.The_alias_classification_marks_seven_thousand_aliases_...` (7,000 aliases on
+300 foods in 100,000 recipes: 15 batches in 1.4 s, one write-log row per recipe and food, undo by one stamp and by time
+exact) and `A_bulk_alias_delete_writes_each_recipe_on_its_food_to_the_write_log_once`.
+
+Checked and left (each row is a different food, so a set-based write logs the same rows, or the writer is one row per
+call): the admission's food updates, the importers' nutrient rows (one criterion nutrient per food), the prepared
+contents, the wording loads and unloads (the trigger's `writer` setting, ck19), the relink by food and its retire, the
+compound and unfold writes and every line writer (a line logs its own recipe only), the link re-check sets (per wording
+group; four sets in about ten minutes at checkpoint 12).
+
+**Link groups and their undo (review CK27P1-1).** A link group's apply (`ApplyLinkGroupAsync`, `ApplyProposalsAsync`, and
+the link lane's auto-apply, which now goes through `ApplyProposalsAsync`) and the applied-link undo (`LinkApplyUndoService`)
+wrote each proposal in its own transaction, and each pick's alias, food and status statements logged and held every recipe
+on its target again: sixty picks onto a food in 20,000 recipes wrote 2,403,840 write-log rows, 120 per recipe. A pick is
+not one statement (its merge, its journal, the diet guard's checks between them), so it stays the journal unit, but the
+proposals now go in transactions of 100 (`ApplyBatchSize`, `UndoBatchSize`), each proposal in a savepoint, and the food
+triggers are deferred for the transaction (`Support/DietGateFoodWrites.cs`): with the transaction-local setting
+`nom.diet_gate_foods = 'writer'`, `plan."DietGateClearFoods"` and the food parts of the proposal and wording triggers only
+note their foods (`plan."DietGateDeferFoods"`, in the settings `nom.diet_gate_cleared` and `nom.diet_gate_held`), and the
+writer calls `plan."DietGateFlushFoods"()` before it commits, which clears and logs each noted food's recipes once and
+holds each recipe on a noted model-picked food once. A savepoint rolled back drops what its statements noted; a proposal
+that throws is rolled back alone, the ones before it commit, and the exception goes on. Measured by
+`A_link_group_of_sixty_picks_onto_a_staple_and_its_undo_log_and_hold_each_recipe_on_the_staple_once` (40,241 rows for the
+apply, 40,181 for the undo; each recipe on the staple logged with it once and held once, from the commit).
+
+**Restarts (X2).** A restart inside a cycle's write left the old container's backend in `COPY plan."DietRecipeFlag"`
+holding its transaction; its socket was never closed towards the server, the server's TCP keepalives were off (about
+2 h 11 min to notice), and every later cycle waited on it until it was ended by hand. Now the build job works on
+connections of its own (`Support/DietGateConnection.cs`): application name `nom-diet-gate <host> <pid>`, server-side
+`tcp_keepalives_idle=30`, `_interval=10`, `_count=3` (a client that is gone is dropped in about a minute), client TCP
+keepalives, `idle_in_transaction_session_timeout` of `DietGate:IdleInTransactionSeconds` (default 600), and no pooling.
+On shutdown (`DietGateHostedService.StopAsync`) the token is cancelled, so the cycle cancels its command, and the job
+ends this process's own backends from a connection of its own, so no transaction outlives the stop even when the
+container is killed before the process closes its sockets. When the job takes the build lock (the session advisory lock
+`DietGateConnection.BuildLockKey`), it ends any backend of its name that started before the process and holds a
+transaction that wrote or sits idle, logs each (`ended backend <pid> of an earlier process`), and goes on. Only the
+process holding the lock runs cycles, so while it is held elsewhere the transaction is that live process's own cycle and
+nothing is ended (review CK27P1-2: a second API process, or an overlapping start during a deploy, used to end the live
+cycle); a short read of a process that does not build is never ended; a backend of its name holding no transaction (an
+earlier process's advisory lock) is left to its keepalives, and the new process takes the build once they drop it.
+Tests: `The_build_jobs_connections_carry_its_name_server_keepalives_and_an_idle_in_transaction_timeout`,
+`At_start_the_build_job_ends_a_backend_of_its_name_left_holding_a_transaction_and_leaves_every_other` (a COPY left
+open, as at checkpoint 12; nothing ended without the lock; a running read left),
+`A_process_that_starts_while_another_builds_never_ends_the_live_cycles_transaction` and `A_cycle_stopped_on_shutdown_cancels_its_command_and_closes_its_connection_at_any_point_of_the_cycle`
+(stopped inside its write transaction three times: none left holding one after 0.1 s).
 
 ## Golden set
 
@@ -1847,3 +1941,27 @@ third reader's pass and the proof are done (owner's answer of 2026-11-29, second
 7. Production, when the pass and the proof are done: turn `diet-second-reader-gate` on (the severe tier) and `diet-allergy-tier`
    on (the allergy tier) in Platform features, each with its own whole cycle; check `allergy-tier` and `gate-counts`. Turning
    either off is the undo; the readings stay.
+
+### Bulk writers and restarts (since `cleanup2/ck27-part1`)
+
+1. Apply the schema (`./db/apply.sh --dry-run`, then `./db/apply.sh`): no table changes; the diet gate's functions
+   `plan."DietGateDeferFoods"` and `plan."DietGateFlushFoods"` are new and `DietGateClearFoods`, `DietGateProposalsWritten`
+   and `DietGateWordingsWritten` are replaced. Without the setting a writer never sets, they behave as before.
+2. Deploy. The diet gate's connections now show in `pg_stat_activity` as `nom-diet-gate <host> <pid>`. A restart no longer
+   needs the runbook's R7 check to end an old backend by hand: the stopping process ends its own, and the starting one, once
+   it holds the build lock, ends any left holding a transaction and logs `Diet gate build: ended backend ...`. Keep R7's quiet check and its after-check
+   (no backend of the old container holding a transaction; the next `Diet gate build ... cycle` line has no `cycle failed`)
+   for this rollout, as proof that it holds.
+3. C1, the alias classification, can run: `aliases/classify?apply=false` (note `batches`), then `apply=true` (note
+   `stamps`); the dry run's figures are the apply's. Undo: `aliases/classify/undo?sinceUtc=<T1>` as a dry run, then with
+   `apply=true` (it is a dry run unless `apply=true` now), or `stamp=<one batch>` for one batch.
+
+### An unproven link with clear words, and the covering answers (since `cleanup2/ck28-allergy-tier-links`)
+
+No schema change. The store version moves (`allergy-tier/2`): the deploy starts a whole store build beside the active one; with
+`diet-allergy-tier` off nothing a household sees changes (one rule outside the tier moved too: a model pick a person applied is
+no longer an unproven link, one such pick on the staging copy). On staging, with the tier on after the whole cycle,
+`GET /api/DietAdmin/allergy-tier` gives per type `heldByLinkWords` and `secondReadBy` (empty for Corn, Mustard, Celery and the
+other types no answer covers; Peanut and Tree Nut for Nut Allergy); `/diet` of a recipe held by the new reason says
+"Ingredient match not confirmed". `ops/diet-third-readings.py work` now gives about 51 files of 200 on that copy, the types no
+answer covers among them.

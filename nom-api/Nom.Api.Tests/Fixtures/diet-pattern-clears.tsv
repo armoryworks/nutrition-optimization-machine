@@ -387,6 +387,7 @@ flour	soy flour	Celiac Disease, Gluten Sensitivity, Gluten-Free, Grain-Free, Whe
 flour	tapioca flour	Celiac Disease, Gluten Sensitivity, Gluten-Free, Grain-Free, Paleo, Wheat Allergy, Whole30
 flour	teff flour	Celiac Disease, Gluten Sensitivity, Gluten-Free, Wheat Allergy
 flower	banana flower	Celiac Disease, Gluten Sensitivity, Gluten-Free, Grain-Free, Paleo, Wheat Allergy, Whole30
+flower	bell flower	Celiac Disease, Gluten Sensitivity, Gluten-Free, Grain-Free, Paleo, Wheat Allergy, Whole30
 flower	belleflower	Celiac Disease, Gluten Sensitivity, Gluten-Free, Grain-Free, Paleo, Wheat Allergy, Whole30
 flower	bellflowers	Celiac Disease, Gluten Sensitivity, Gluten-Free, Grain-Free, Paleo, Wheat Allergy, Whole30
 flower	cauliflower	Celiac Disease, Gluten Sensitivity, Gluten-Free, Grain-Free, Paleo, Wheat Allergy, Whole30
@@ -429,8 +430,10 @@ flower	orangeflower	Celiac Disease, Gluten Sensitivity, Gluten-Free, Grain-Free,
 flower	pumpkin flower	Celiac Disease, Gluten Sensitivity, Gluten-Free, Grain-Free, Paleo, Wheat Allergy, Whole30
 flower	rose flower	Celiac Disease, Gluten Sensitivity, Gluten-Free, Grain-Free, Paleo, Wheat Allergy, Whole30
 flower	safflower	Celiac Disease, Gluten Sensitivity, Gluten-Free, Grain-Free, Paleo, Wheat Allergy, Whole30
+flower	sesbania flower	Celiac Disease, Gluten Sensitivity, Gluten-Free, Grain-Free, Paleo, Wheat Allergy, Whole30
 flower	squash flower	Celiac Disease, Gluten Sensitivity, Gluten-Free, Grain-Free, Paleo, Wheat Allergy, Whole30
 flower	sunflower	Celiac Disease, Gluten Sensitivity, Gluten-Free, Grain-Free, Paleo, Wheat Allergy, Whole30
+flower	white flowered	Celiac Disease, Gluten Sensitivity, Gluten-Free, Grain-Free, Paleo, Wheat Allergy, Whole30
 flower	wildflower	Celiac Disease, Gluten Sensitivity, Gluten-Free, Grain-Free, Paleo, Wheat Allergy, Whole30
 flower	zucchini flower	Celiac Disease, Gluten Sensitivity, Gluten-Free, Grain-Free, Paleo, Wheat Allergy, Whole30
 fruit	fruitage	Carnivore
@@ -662,6 +665,7 @@ nut	nut of veal	Nut Allergy, Peanut Allergy, Tree Nut Allergy
 nut	nut pecan	Peanut Allergy
 nut	nut pistachio	Peanut Allergy
 nut	nut walnut	Peanut Allergy
+nut	nut-like	Nut Allergy, Peanut Allergy, Tree Nut Allergy
 nut	nutcracker	Nut Allergy, Peanut Allergy, Tree Nut Allergy
 nut	nutella	Peanut Allergy
 nut	nutgalls	Nut Allergy, Peanut Allergy, Tree Nut Allergy

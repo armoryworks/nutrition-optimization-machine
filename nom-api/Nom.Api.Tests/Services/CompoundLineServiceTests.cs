@@ -251,5 +251,24 @@ namespace Nom.Api.Tests.Services
             (await LinesAsync(kitchen, plain)).Should().Contain(("Salt", 0, 0m, Gram, "salt to taste"));
             (await kitchen.Db.AuditLogEntries.CountAsync(a => a.EntityId == plain)).Should().Be(1);
         }
+
+        [Fact]
+        public async Task The_relink_undo_dry_run_counts_the_unsplits_its_apply_makes_when_no_line_names_the_food_a_split_line_left()
+        {
+            var (kitchen, plain, collides, alternative, curatedRows) = await SeedAsync();
+            var started = DateTime.UtcNow;
+            await new CompoundLineService(kitchen.Db, new NoUser()).ApplyAsync(CompoundLineSplitter.Rules.ToList());
+            kitchen.Db.ChangeTracker.Clear();
+            (await kitchen.Db.RecipeIngredients.AnyAsync(ri => ri.IngredientId == kitchen.Foods["Seasoning"])).Should().BeFalse("the case needs a split whose own food no line names any more");
+            var relink = new LineRelinkService(kitchen.Db, new NoUser());
+
+            var dry = await relink.UndoAsync(started, restoreLowered: true);
+            kitchen.Db.ChangeTracker.Clear();
+            var applied = await relink.UndoAsync(started, apply: true, restoreLowered: true);
+
+            (applied.Unsplit, applied.AlternativesPutBack, applied.Skipped).Should().Be((3, 1, 0));
+            (dry.Unsplit, dry.AlternativesPutBack, dry.Skipped, dry.RestoredLowering).Should().Be((applied.Unsplit, applied.AlternativesPutBack, applied.Skipped, applied.RestoredLowering),
+                "staging checkpoint 12, X5: the dry run's copy lacked the food a split line came from, so it skipped 1,827 splits its apply put back");
+        }
     }
 }

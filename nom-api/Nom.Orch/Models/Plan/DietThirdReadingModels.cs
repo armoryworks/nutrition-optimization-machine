@@ -63,9 +63,14 @@ namespace Nom.Orch.Models.Plan
         public const int Size = 200;
     }
 
-    /// <summary>One allergy type's figures in the approved pool: shown, held by the rules, and held by each condition of the tier.</summary>
+    /// <summary>
+    /// One severe set of an allergy type, its figures in the approved pool: shown, held by the rules, and held by each condition
+    /// of the tier; <see cref="SecondReadBy"/> names the second reader's answers that together decide condition (c) for the set,
+    /// none where no answer covers it and the condition does not apply; <see cref="MinimumSeverity"/> is 0 for the set of all
+    /// the type's criteria and 4 for the set of those of severity 4 and up.
+    /// </summary>
     public record DietAllergyTierTypeCount(long TypeId, string Name, int Approved, int Shown, int HeldByRules, int HeldByWords, int HeldIncomplete, int HeldNotSecondRead, int HeldSecondUnread,
-        int HeldBySecondReader, int HeldThirdUnread, int HeldByThirdReader, int ThirdReadings, int ThirdCurrent);
+        int HeldBySecondReader, int HeldThirdUnread, int HeldByThirdReader, int ThirdReadings, int ThirdCurrent, int HeldByLinkWords = 0, IReadOnlyList<string>? SecondReadBy = null, int MinimumSeverity = 0);
 
     /// <summary>The tier's figures (<c>GET /api/DietAdmin/allergy-tier</c>).</summary>
     public record DietAllergyTierReport(bool TierOn, bool SecondGateOn, IReadOnlyList<string> AllergyTypes, IReadOnlyList<string> SevereTypes, IReadOnlyList<string> Unclassed,

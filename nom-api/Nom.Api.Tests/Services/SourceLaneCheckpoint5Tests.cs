@@ -484,13 +484,15 @@ namespace Nom.Api.Tests.Services
             return Path.Combine(new[] { dir!.FullName }.Concat(parts).ToArray());
         }
 
-        [Fact]
-        public async Task Every_row_of_the_forbidding_hosts_file_is_a_short_quote_that_the_rule_records_by_hand()
+        [Theory]
+        [InlineData("forbidding-hosts.tsv")]
+        [InlineData("permission-needed-hosts.tsv")]
+        public async Task Every_row_of_the_hand_record_files_is_a_short_quote_that_the_rule_records_by_hand(string file)
         {
-            var lines = File.ReadAllLines(RepoFile("ops", "source-rights", "forbidding-hosts.tsv")).Where(l => l.Length > 0 && !l.StartsWith('#')).ToList();
-            lines[0].Split('\t').Should().Equal("host", "class", "quote", "page", "date");
+            var lines = File.ReadAllLines(RepoFile("ops", "source-rights", file)).Where(l => l.Length > 0 && !l.StartsWith('#')).ToList();
+            lines[0].Split('\t').Should().Equal("host", "class", "quote", "page", "date", "by");
             var rows = lines.Skip(1).Select(l => l.Split('\t')).ToList();
-            rows.Should().OnlyContain(r => r.Length == 5);
+            rows.Should().OnlyContain(r => r.Length == 6 && r[5].Trim().Length > 0, "each row names who read the words");
             rows.Select(r => SourceAdmissionPolicy.NormalizeDomain(r[0])).Should().OnlyHaveUniqueItems();
             await using var db = NewContext();
             var rights = Rights(db, () => T0);

@@ -25,7 +25,7 @@ namespace Nom.Orch.Services.Support
     /// <see cref="Classes"/> holds every class whose hold refutes the food, whichever decided: each
     /// of them would make this move or take-back once proven, so each is scored on it.
     /// </summary>
-    public sealed record RecheckVerdict(string Outcome, string? Reason, RecheckCandidate? Target, IReadOnlyList<GateHold> Holds, string? Class = null, string? Candidate = null, IReadOnlyList<string>? Classes = null);
+    public sealed record RecheckVerdict(string Outcome, string? Reason, RecheckCandidate? Target, IReadOnlyList<GateHold> Holds, string? Class = null, string? Candidate = null, IReadOnlyList<string>? Classes = null, IReadOnlyList<int>? Staying = null);
 
     /// <summary>
     /// The rules of the applied-link re-check (plan C3, alcohol A4, wordings 2.7, containers 2.6):
@@ -38,7 +38,7 @@ namespace Nom.Orch.Services.Support
     /// </summary>
     public static class LinkRecheckRules
     {
-        public const string Version = "link-recheck/8";
+        public const string Version = "link-recheck/9";
 
         public const string Alcohol = "alcohol";
         public const string PartHerb = "part-herb";
@@ -378,6 +378,7 @@ namespace Nom.Orch.Services.Support
             var alternative = new Lazy<bool>(() => LinkGate.NamesAlternative(wording, food, catalog));
             var first = new Lazy<bool>(() => LinkGate.NamesFirstAlternative(wording, food, catalog));
             var other = new Lazy<bool>(() => LinkGate.NamesOtherFood(wording, food, catalog));
+            var allDried = new Lazy<bool>(() => lines is { Count: > 0 } && lines.All(l => StatesDried(l.Raw)));
             var freshLater = new Lazy<bool>(() =>
             {
                 var cued = new[] { wording }.Concat((lines ?? Array.Empty<GateLine>()).Select(l => l.Raw ?? string.Empty)).Where(HasFreshCue).ToList();
@@ -387,11 +388,40 @@ namespace Nom.Orch.Services.Support
                 RatioCut(wording) is { } cut ? LinkGate.Check(new GatePair(cut, food.Id, food, Lines: lines?.Select(l => l with { Raw = RatioCut(l.Raw) ?? l.Raw }).ToList()), catalog) : null);
             bool Proof(GateHold h) =>
                 Refutes(h, holds, alternative.Value, AlternativeCodes.Contains(h.Code) && first.Value, h.Code != LinkGate.Compound || other.Value)
-                && !(h.Code == LinkGate.FreshHerb && freshLater.Value)
+                && !(h.Code == LinkGate.FreshHerb && (freshLater.Value || allDried.Value))
                 && !(!AlcoholCodes.Contains(h.Code) && h.Code is not (LinkGate.FreshHerb or LinkGate.Prepared or FreeOf) && beforeRatio.Value is { } cutHolds && cutHolds.All(c => c.Code != h.Code));
-            return Decide(set, holds,
+            var verdict = Decide(set, holds,
                 () => candidates.Select(c => new RecheckCandidate(c.Tier, c.Food, WithFreeOf(ReadHolds(set, wording, c.Food, LinkGate.Check(new GatePair(wording, food.Id, c.Food, Lines: lines), catalog)), wording, c.Food))),
                 set == ContainerForm, Proof);
+            return verdict.Class == LinkGate.FreshHerb && lines is { Count: > 0 } && (verdict.Outcome is Move or Unlink || verdict.Candidate is Move or Unlink)
+                && lines.Select((l, i) => (Line: l, Index: i)).Where(x => StatesDried(x.Line.Raw)).Select(x => x.Index).ToList() is { Count: > 0 } staying
+                ? verdict with { Staying = staying }
+                : verdict;
+        }
+
+        private static readonly Regex DriedForm = new(@"\b(?:dried|dry|dehydrated|ground|rubbed|powdered|powder|crumbled)\b", Options);
+
+        private static readonly Regex AlternativeWord = new(@"\b(?:or|sub|substitute|substituting|use|using|instead|replace)\b", Options);
+
+        private static readonly Regex FreshWord = new(@"\bfresh(?:ly)?\b(?!\s+(?:ground|grated|cracked|crushed|milled|pounded))", Options);
+
+        /// <summary>
+        /// Whether a line asks for the dried form of its herb or spice: it says dried, dry, ground, rubbed, powdered or crumbled
+        /// ("1/2 teaspoon oregano leaves (dried)", "1/4 teaspoon tarragon (dried)", "rubbed sage"), and says it before any
+        /// "fresh" and before any word that offers an alternative (or, sub, substitute, use, instead): "1 tsp dried thyme or 1 tbsp
+        /// fresh" asks for the dried herb, while "2 tbsp fresh basil (or 2 tsp dried)" and "4 sprigs rosemary (or 1/4 cup dry)"
+        /// ask for the fresh herb and give the dried one as an alternative. A state the recipe brings the herb to ("patted dry")
+        /// is no dried form. Such a line stays on the dried food when the fresh-herb rule takes its wording's other lines off it (staging
+        /// checkpoint 12, X12).
+        /// </summary>
+        public static bool StatesDried(string? raw)
+        {
+            if (string.IsNullOrWhiteSpace(raw)) return false;
+            var text = LinkGate.WithoutReachedState(raw);
+            var dried = DriedForm.Match(text);
+            if (!dried.Success) return false;
+            var before = text[..dried.Index];
+            return !FreshWord.IsMatch(before) && !AlternativeWord.IsMatch(before);
         }
 
         /// <summary>
@@ -731,6 +761,9 @@ namespace Nom.Orch.Services.Support
             parts.Add(ItemBreak.ToString());
             parts.Add(string.Join(",", ItemFiller.OrderBy(w => w, StringComparer.Ordinal)));
             parts.Add(string.Join(",", LinkGate.FreshCues.OrderBy(w => w, StringComparer.Ordinal)));
+            parts.Add(DriedForm.ToString());
+            parts.Add(FreshWord.ToString());
+            parts.Add(AlternativeWord.ToString());
             return string.Join("\n", parts);
         }
     }

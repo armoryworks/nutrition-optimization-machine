@@ -514,7 +514,7 @@ namespace Nom.Api.Tests.Services
 
             var dry = await Removal(db).PurgeAsync(www, apply: false, backupTaken: false, Admin);
             dry.Recipes.Should().Be(3);
-            var purged = await Removal(db).PurgeAsync(www, apply: true, backupTaken: true, Admin);
+            var purged = await PurgeAllAsync(Removal(db), www);
             purged.Recipes.Should().Be(3);
             db.ChangeTracker.Clear();
             (await db.RecipeRemovals.CountAsync(r => r.PurgedAtUtc != null)).Should().Be(3);
@@ -554,7 +554,7 @@ namespace Nom.Api.Tests.Services
             refused.Refused.Should().Contain("backup");
             (await db.RecipeRemovals.CountAsync(r => r.PurgedAtUtc != null)).Should().Be(0);
 
-            var purged = await Removal(db, batch: 2).PurgeAsync(null, apply: true, backupTaken: true, Admin);
+            var purged = await PurgeAllAsync(Removal(db, batch: 2), null);
             purged.Recipes.Should().Be(dry.Recipes);
             db.ChangeTracker.Clear();
 
@@ -578,6 +578,30 @@ namespace Nom.Api.Tests.Services
             undo.SkippedByReason.Keys.Should().ContainSingle().Which.Should().Contain("purged");
             (await db.Recipes.IgnoreQueryFilters().SingleAsync(r => r.Id == w.Stew)).IsDeleted.Should().BeTrue();
             (await Removal(db).PurgeAsync(null, apply: false, backupTaken: false, Admin)).Recipes.Should().Be(0);
+        }
+
+        /// <summary>Purges every retired recipe of the scope batch by batch, each apply after its own dry run with that dry run's plan signature, as an operator does; the apply of each batch equals its dry run.</summary>
+        internal static async Task<RecipeRemovalReportModel> PurgeAllAsync(RecipeRemovalService removal, long? sourceId, long personId = Admin)
+        {
+            var total = new RecipeRemovalReportModel { Stage = RecipeRemovalService.PurgeKind, Applied = true };
+            for (var round = 0; round < 1000; round++)
+            {
+                var dry = await removal.PurgeAsync(sourceId, apply: false, backupTaken: false, personId);
+                if (dry.Refused != null) return dry;
+                total.Skipped = dry.Skipped;
+                foreach (var (reason, count) in dry.SkippedByReason) total.SkippedByReason[reason] = count;
+                if (dry.Recipes == 0) break;
+                var applied = await removal.PurgeAsync(sourceId, apply: true, backupTaken: true, personId, planSignature: dry.PlanSignature);
+                applied.Refused.Should().BeNull();
+                applied.Targets.Should().BeEquivalentTo(dry.Targets, "a batch's apply acts on what its dry run counted");
+                (applied.Recipes, applied.Remaining, applied.PlanSignature).Should().Be((dry.Recipes, dry.Remaining, dry.PlanSignature));
+                total.Recipes += applied.Recipes;
+                total.RunId = applied.RunId;
+                total.Stamp = applied.Stamp;
+                if (applied.Remaining == 0) break;
+            }
+
+            return total;
         }
 
         /// <summary>Every row of the model keyed to the recipe (its own row, every entity with a RecipeId, its journal rows and lane decisions) with a text column holding <paramref name="text"/>.</summary>
@@ -673,7 +697,7 @@ namespace Nom.Api.Tests.Services
                 .Should().Equal((SourceRightsRule.Forbidden, 1, 2, 0, 0), (SourceRightsRule.PermissionNeeded, 1, 1, 0, 0));
 
             await Removal(db).RetireAsync(w.ForbiddenSource, apply: true, Admin, null);
-            await Removal(db).PurgeAsync(w.ForbiddenSource, apply: true, backupTaken: true, Admin);
+            await PurgeAllAsync(Removal(db), w.ForbiddenSource);
             db.ChangeTracker.Clear();
             var after = (await rights.TakenAsync()).Single(t => t.Domain == "forbidden.example");
             (after.Recipes, after.Retired, after.Purged).Should().Be((0, 3, 3));
@@ -814,7 +838,7 @@ namespace Nom.Api.Tests.Services
             var dry = await Removal(db).PurgeAsync(null, apply: false, backupTaken: false, Admin);
             dry.Targets.Single(t => t.Table == "recipe.Ingredient").Rows.Should().Be(3, "the stew's own food, the food merged away from its line and the planned food");
             dry.Targets.Single(t => t.Table == "curation.FoodCatalogProposal").Rows.Should().Be(3);
-            await Removal(db, batch: 1).PurgeAsync(null, apply: true, backupTaken: true, Admin);
+            await PurgeAllAsync(Removal(db, batch: 1), null);
             db.ChangeTracker.Clear();
 
             RowsAnywhere(db, Own).Should().BeEmpty("no wording of a purged recipe that no other recipe uses is left in any table (staging checkpoint 7, S20: 24 proposals and 13 food names)");
@@ -849,7 +873,7 @@ namespace Nom.Api.Tests.Services
             db.ChangeTracker.Clear();
 
             var dry = await Removal(db).PurgeAsync(null, apply: false, backupTaken: false, Admin);
-            await Removal(db).PurgeAsync(null, apply: true, backupTaken: true, Admin);
+            await PurgeAllAsync(Removal(db), null);
             db.ChangeTracker.Clear();
 
             dry.Targets.Single(t => t.Table == "curation.LaneDecision (wordings)").Rows.Should().Be(0);
@@ -878,7 +902,7 @@ namespace Nom.Api.Tests.Services
             db.ChangeTracker.Clear();
             RowsAnywhere(db, "TOMBSTONE-WORDING").Should().HaveCount(4);
 
-            await Removal(db).PurgeAsync(null, apply: true, backupTaken: true, Admin);
+            await PurgeAllAsync(Removal(db), null);
             db.ChangeTracker.Clear();
 
             RowsAnywhere(db, "TOMBSTONE-WORDING").Should().BeEmpty("every merge and delete path names a retired food 'X (deleted #id)', so an exact name never finds it");
@@ -901,7 +925,7 @@ namespace Nom.Api.Tests.Services
             db.ChangeTracker.Clear();
 
             var dry = await Removal(db).PurgeAsync(null, apply: false, backupTaken: false, Admin);
-            await Removal(db).PurgeAsync(null, apply: true, backupTaken: true, Admin);
+            await PurgeAllAsync(Removal(db), null);
             db.ChangeTracker.Clear();
 
             dry.Targets.Single(t => t.Table == "recipe.IngredientAlias").Rows.Should().Be(2, "staging checkpoint 8, T17: two link-lane aliases kept line wordings of the purged recipes");
@@ -926,7 +950,7 @@ namespace Nom.Api.Tests.Services
             db.ChangeTracker.Clear();
 
             var dry = await Removal(db).PurgeAsync(null, apply: false, backupTaken: false, Admin);
-            await Removal(db).PurgeAsync(null, apply: true, backupTaken: true, Admin);
+            await PurgeAllAsync(Removal(db), null);
             db.ChangeTracker.Clear();
 
             dry.Targets.Single(t => t.Table == "recipe.IngredientAlias").Rows.Should().Be(1);
@@ -949,7 +973,7 @@ namespace Nom.Api.Tests.Services
             db.ChangeTracker.Clear();
 
             var dry = await Removal(db).PurgeAsync(null, apply: false, backupTaken: false, Admin);
-            await Removal(db).PurgeAsync(null, apply: true, backupTaken: true, Admin);
+            await PurgeAllAsync(Removal(db), null);
             db.ChangeTracker.Clear();
 
             dry.Targets.Single(t => t.Table == "recipe.IngredientAlias").Rows.Should().Be(0);
@@ -1014,7 +1038,7 @@ namespace Nom.Api.Tests.Services
             await Removal(db).RetireAsync(null, apply: true, Admin, null);
             db.ChangeTracker.Clear();
 
-            await Removal(db).PurgeAsync(null, apply: true, backupTaken: true, Admin);
+            await PurgeAllAsync(Removal(db), null);
             db.ChangeTracker.Clear();
 
             var heldAfter = await db.Ingredients.SingleAsync(i => i.Id == held.Id);
@@ -1023,6 +1047,193 @@ namespace Nom.Api.Tests.Services
             var pendingAfter = await db.Ingredients.IgnoreQueryFilters().SingleAsync(i => i.Id == pending.Id);
             (pendingAfter.Name, pendingAfter.IsDeleted, pendingAfter.Description).Should().Be(("wildflower honey", false, "pending review"),
                 "a live food no purged line names was never named from the source");
+        }
+
+        /// <summary>
+        /// Puts a purged recipe's line wordings, each with <paramref name="fragment"/>, in every place a wording can live (staging
+        /// checkpoint 11, W11): a line's own food with an alias, a deleted alias and a journal row; a food merged away from a line
+        /// under a tombstoned name, with its retire journal and the alias the relink gave the catalog food; a live food with no line
+        /// named by a whole line's wording; a deleted food whose NameNormalized still holds a line's wording; an alias of the catalog
+        /// food named by a line's wording with its alias-trust and link journal rows, and a deleted one; a proposal keyed by a
+        /// wording with no food, one whose proposed value and reason quote a wording, a pick withdrawal's flag rows; the wording
+        /// lanes' decision about a line's key; and another food's journal row whose value is a line's whole wording.
+        /// </summary>
+        private static async Task<long> WordingPlacesAsync(ApplicationDbContext db, long recipeId, long catalogFood, string fragment)
+        {
+            var paste = $"{fragment} spice paste, to taste";
+            var lineFood = new IngredientEntity { Name = paste, CurationStatusId = (long)CurationStatusEnum.NonCurated, Description = paste };
+            var merged = new IngredientEntity { Name = "x", CurationStatusId = (long)CurationStatusEnum.NonCurated, IsDeleted = true, DeletedAt = T0.AddDays(-30) };
+            var orphanText = $"salt, {fragment} pepper or other desired seasonings, to taste";
+            var orphan = new IngredientEntity { Name = orphanText, CurationStatusId = (long)CurationStatusEnum.NonCurated };
+            var peppercorns = $"{fragment} mixed peppercorns, cracked";
+            var stale = new IngredientEntity { Name = $"Peppercorn mix {fragment.Length}", NameNormalized = peppercorns, CurationStatusId = (long)CurationStatusEnum.NonCurated, IsDeleted = true, DeletedAt = T0.AddDays(-27) };
+            db.Ingredients.AddRange(lineFood, merged, orphan, stale);
+            await db.SaveChangesAsync();
+            var zest = $"{fragment} zest of one lime, finely grated";
+            merged.Name = $"{zest} (deleted #{merged.Id})";
+            var glaze = $"For the {fragment} glaze";
+            var shallot = $"{fragment} shallot, minced";
+            db.RecipeIngredients.AddRange(
+                new RecipeIngredientEntity { RecipeId = recipeId, IngredientId = lineFood.Id, RawLine = $"1 tbsp {paste}", Quantity = 1, SortOrder = 10 },
+                new RecipeIngredientEntity { RecipeId = recipeId, IngredientId = catalogFood, RawLine = zest, Quantity = 0, SortOrder = 11 },
+                new RecipeIngredientEntity { RecipeId = recipeId, IngredientId = catalogFood, RawLine = orphanText, Quantity = 0, SortOrder = 12 },
+                new RecipeIngredientEntity { RecipeId = recipeId, IngredientId = catalogFood, RawLine = peppercorns, Quantity = 0, SortOrder = 13 },
+                new RecipeIngredientEntity { RecipeId = recipeId, IngredientId = catalogFood, RawLine = glaze, Quantity = 0, SortOrder = 14 },
+                new RecipeIngredientEntity { RecipeId = recipeId, IngredientId = catalogFood, RawLine = shallot, Quantity = 0, SortOrder = 15 });
+            db.IngredientAliases.AddRange(
+                new IngredientAliasEntity { IngredientId = lineFood.Id, AliasName = $"{fragment.ToLowerInvariant()} spice paste" },
+                new IngredientAliasEntity { IngredientId = lineFood.Id, AliasName = $"{fragment} paste of spices", IsDeleted = true, DeletedAt = T0.AddDays(-5) },
+                new IngredientAliasEntity { IngredientId = catalogFood, AliasName = zest, SourceContext = LineRelinkService.RetiredContextPrefix + merged.Id },
+                new IngredientAliasEntity { IngredientId = catalogFood, AliasName = glaze, SourceContext = "recheck:name-key" },
+                new IngredientAliasEntity { IngredientId = catalogFood, AliasName = shallot, IsDeleted = true, DeletedAt = T0.AddDays(-4) });
+            FoodCatalogProposalEntity Link(long? food, string current, string proposed, string reason) => new()
+            {
+                Action = FoodProposalAction.Update, IngredientId = food, Field = FoodCatalogReviewService.FdcLinkField, CurrentValue = current, ProposedValue = proposed,
+                Reason = reason, Source = "ai:qwen", Status = FoodProposalStatus.Pending,
+            };
+            var onFood = Link(lineFood.Id, paste, catalogFood.ToString(System.Globalization.CultureInfo.InvariantCulture), "→ Beef Stew Meat");
+            var loose = Link(null, zest, catalogFood.ToString(System.Globalization.CultureInfo.InvariantCulture), $"No USDA match for {zest}");
+            var proposedText = Link(catalogFood, "Beef Stew Meat", glaze, $"The line {glaze} reads as a glaze");
+            db.FoodCatalogProposals.AddRange(onFood, loose, proposedText);
+            db.LaneDecisions.Add(new LaneDecisionEntity { Lane = "wording-tiers", Subject = WordingTierLaneService.Subject(IngredientNameNormalizer.WordingKey(zest)), SignalsJson = $"{{\"lines\":[\"{zest}\"]}}" });
+            await db.SaveChangesAsync();
+            AuditLogEntryEntity Row(string type, long id, string change, string? old, string? @new) => new() { EntityType = type, EntityId = id, ChangeType = change, PropertyName = "Name", OldValue = old, NewValue = @new, Timestamp = T0.AddDays(-3), ChangedByPersonId = 1 };
+            db.AuditLogEntries.AddRange(
+                Row(RecipeRemovalService.FoodEntityType, lineFood.Id, "LinkMerge", paste, "Beef Stew Meat"),
+                Row(LineRelinkService.RetireEntityType, merged.Id, LineRelinkService.RetireChangeType, zest, "1"),
+                Row(LineRelinkService.PickWithdrawEntityType, loose.Id, "LinkApplyRemoved", zest, null),
+                Row(LineRelinkService.PickWithdrawEntityType, onFood.Id, Nom.Data.Nutrition.CatalogAdmissionRule.PickWithdrawChangeType, bool.FalseString, bool.TrueString),
+                Row(IngredientLinkService.AliasEntityType, catalogFood, IngredientLinkService.AliasTrustChangeType, glaze, "recheck:name-key"),
+                Row(IngredientLinkService.AliasEntityType, catalogFood, "LinkRecheckAlias", null, LinkApplyJournal.Write(new LinkApplyJournal.AliasValue(shallot, null, true))),
+                Row(RecipeRemovalService.FoodEntityType, catalogFood, "CatalogRename", orphanText, "Beef Stew Meat"));
+            await db.SaveChangesAsync();
+            db.ChangeTracker.Clear();
+            return onFood.Id;
+        }
+
+        [Fact]
+        public async Task A_purge_of_each_class_leaves_no_fragment_of_its_wordings_in_any_place_they_can_live_and_counts_only_what_it_changes()
+        {
+            await using var db = NewContext();
+            var w = await SeedAsync(db);
+            var forbiddenPick = await WordingPlacesAsync(db, w.Stew, w.CatalogFood, "FRAGFORB");
+            var needsPick = await WordingPlacesAsync(db, w.Needs, w.CatalogFood, "FRAGNEED");
+            foreach (var fragment in new[] { "FRAGFORB", "FRAGNEED" })
+                RowsAnywhere(db, fragment).Should().HaveCountGreaterThan(20, "the scan must find the seeded wordings before the purge");
+            await Removal(db).RetireAsync(null, apply: true, Admin, null);
+            db.ChangeTracker.Clear();
+
+            foreach (var (source, fragment, other, pick) in new[] { (w.ForbiddenSource, "FRAGFORB", "FRAGNEED", forbiddenPick), (w.NeedsSource, "FRAGNEED", "FRAGFORB", needsPick) })
+            {
+                var dry = await Removal(db).PurgeAsync(source, apply: false, backupTaken: false, Admin);
+                var journalBefore = await db.AuditLogEntries.CountAsync();
+                await PurgeAllAsync(Removal(db), source);
+                db.ChangeTracker.Clear();
+
+                RowsAnywhere(db, fragment).Should().BeEmpty($"staging checkpoint 11, W11: no wording of a purged {fragment} line may be left in a food name, an alias, a proposal, a lane decision or a journal value");
+                if (fragment == "FRAGFORB") RowsAnywhere(db, other).Should().NotBeEmpty("the other class is not purged yet");
+                int Rows(string table) => dry.Targets.Single(t => t.Table == table).Rows;
+                (Rows("recipe.Ingredient"), Rows("recipe.Ingredient (other names)")).Should().Be((3, 1), "the line's food, the food merged away and the live food named by a whole line; the deleted food's stored name");
+                (await db.AuditLogEntries.CountAsync(a => a.ChangeType == RecipeRemovalService.PurgeFoodChangeType && a.Timestamp == T0 && a.NewValue!.Contains("run"))).Should().BeGreaterThanOrEqualTo(Rows("recipe.Ingredient"));
+                var purgedThisTime = await db.AuditLogEntries.OrderBy(a => a.Id).Skip(journalBefore).ToListAsync();
+                purgedThisTime.Count(a => a.ChangeType == RecipeRemovalService.PurgeFoodChangeType).Should().Be(Rows("recipe.Ingredient"), "W10: one journal row per food the purge rewrites");
+                purgedThisTime.Count(a => a.ChangeType == RecipeRemovalService.PurgeAliasChangeType).Should().Be(Rows("recipe.IngredientAlias"), "W10: one journal row per alias it deletes, as many as its dry run counted");
+                purgedThisTime.Count(a => a.ChangeType == RecipeRemovalService.PurgeProposalChangeType).Should().Be(Rows("curation.FoodCatalogProposal"));
+                (await db.AuditLogEntries.Where(a => a.EntityId == pick && a.ChangeType == Nom.Data.Nutrition.CatalogAdmissionRule.PickWithdrawChangeType).Select(a => new { a.OldValue, a.NewValue }).SingleAsync())
+                    .Should().Be(new { OldValue = (string?)bool.FalseString, NewValue = (string?)bool.TrueString }, "W12: a flag carries no wording, and the admission undo reads it");
+            }
+
+            (await db.Ingredients.SingleAsync(i => i.Id == w.CatalogFood)).Name.Should().Be("Beef Stew Meat");
+            (await db.IngredientAliases.Where(a => a.IngredientId == w.CatalogFood).Select(a => a.AliasName).ToListAsync()).Should().BeEmpty("every alias the catalog food had was a purged line's wording");
+        }
+
+        [Fact]
+        public async Task A_purge_apply_acts_only_on_the_plan_of_its_own_dry_run_and_is_refused_when_the_plan_changed_since()
+        {
+            await using var db = NewContext();
+            var w = await SeedAsync(db);
+            var shared = new IngredientEntity { Name = "SHAREDPURGE herb oil, homemade", CurationStatusId = (long)CurationStatusEnum.NonCurated };
+            db.Ingredients.Add(shared);
+            await db.SaveChangesAsync();
+            db.RecipeIngredients.AddRange(
+                new RecipeIngredientEntity { RecipeId = w.Stew, IngredientId = shared.Id, RawLine = "1 tbsp SHAREDPURGE herb oil, homemade", Quantity = 1, SortOrder = 9 },
+                new RecipeIngredientEntity { RecipeId = w.Needs, IngredientId = shared.Id, RawLine = "2 tbsp SHAREDPURGE herb oil, homemade", Quantity = 2, SortOrder = 9 });
+            await db.SaveChangesAsync();
+            await Removal(db).RetireAsync(null, apply: true, Admin, null);
+            db.ChangeTracker.Clear();
+
+            var needsDry = await Removal(db).PurgeAsync(w.NeedsSource, apply: false, backupTaken: false, Admin);
+            needsDry.Targets.Single(t => t.Table == "recipe.Ingredient").Rows.Should().Be(0, "the stew, retired and not purged, still names the shared food");
+            (await Removal(db).PurgeAsync(w.NeedsSource, apply: true, backupTaken: true, Admin)).Refused.Should().Contain("planSignature", "an apply without its dry run's plan is refused");
+            await PurgeAllAsync(Removal(db), w.ForbiddenSource);
+            db.ChangeTracker.Clear();
+
+            var stale = await Removal(db).PurgeAsync(w.NeedsSource, apply: true, backupTaken: true, Admin, planSignature: needsDry.PlanSignature);
+            stale.Refused.Should().Contain("changed since its dry run", "staging checkpoint 11, W10: the apply took 9 foods fewer than its dry run after another purge ran between them");
+            (await db.RecipeRemovals.CountAsync(r => r.RecipeId == w.Needs && r.PurgedAtUtc != null)).Should().Be(0);
+
+            var again = await Removal(db).PurgeAsync(w.NeedsSource, apply: false, backupTaken: false, Admin);
+            again.Targets.Single(t => t.Table == "recipe.Ingredient").Rows.Should().Be(1, "the shared food is the tart's alone now");
+            var applied = await Removal(db).PurgeAsync(w.NeedsSource, apply: true, backupTaken: true, Admin, planSignature: again.PlanSignature);
+            applied.Targets.Should().BeEquivalentTo(again.Targets);
+            db.ChangeTracker.Clear();
+            (await db.Ingredients.IgnoreQueryFilters().SingleAsync(i => i.Id == shared.Id)).Name.Should().StartWith(RecipeRemovalService.PurgedValuePrefix);
+            RowsAnywhere(db, "SHAREDPURGE").Should().BeEmpty();
+        }
+
+        [Fact]
+        public async Task A_purge_runs_in_batches_each_after_its_own_dry_run_under_one_run_that_another_scope_waits_for()
+        {
+            await using var db = NewContext();
+            var w = await SeedAsync(db);
+            await Removal(db).RetireAsync(null, apply: true, Admin, null);
+            db.ChangeTracker.Clear();
+
+            var first = await Removal(db, batch: 1).PurgeAsync(w.ForbiddenSource, apply: false, backupTaken: false, Admin);
+            (first.Recipes, first.Remaining, first.Resumed).Should().Be((1, 2, false));
+            var applied = await Removal(db, batch: 1).PurgeAsync(w.ForbiddenSource, apply: true, backupTaken: true, Admin, planSignature: first.PlanSignature);
+            (applied.Recipes, applied.Remaining).Should().Be((1, 2));
+            db.ChangeTracker.Clear();
+            var run = await db.RecipeRemovalRuns.SingleAsync(r => r.Kind == RecipeRemovalService.PurgeKind);
+            (run.Done, run.Planned, run.FinishedAtUtc).Should().Be((1, 3, (DateTime?)null), "staging checkpoint 11, W14: an 875-recipe purge ran 10 minutes in one call; it now goes a batch a call");
+
+            (await Removal(db).PurgeAsync(w.NeedsSource, apply: false, backupTaken: false, Admin)).Refused.Should().Contain("left to purge", "another scope waits until the run is finished");
+            var second = await Removal(db, batch: 1).PurgeAsync(w.ForbiddenSource, apply: false, backupTaken: false, Admin);
+            (second.Recipes, second.Remaining, second.Resumed, second.RunId).Should().Be((1, 1, true, run.Id));
+            second.RecipeIds.Should().NotIntersectWith(first.RecipeIds);
+            await PurgeAllAsync(Removal(db, batch: 1), w.ForbiddenSource);
+            db.ChangeTracker.Clear();
+
+            run = await db.RecipeRemovalRuns.SingleAsync(r => r.Kind == RecipeRemovalService.PurgeKind);
+            (run.Done, run.FinishedAtUtc).Should().Be((3, (DateTime?)T0));
+            (await db.RecipeRemovals.CountAsync(r => r.RunId > 0 && r.PurgeRunId == run.Id)).Should().Be(3, "every batch is purged under the one run's stamp");
+            (await Removal(db).PurgeAsync(w.NeedsSource, apply: false, backupTaken: false, Admin)).Should().Match<RecipeRemovalReportModel>(r => r.Refused == null && r.Recipes == 1);
+        }
+
+        [Fact]
+        public async Task An_open_purge_run_whose_scope_has_nothing_left_is_closed_by_applying_its_empty_batch_with_the_dry_runs_signature()
+        {
+            await using var db = NewContext();
+            var w = await SeedAsync(db);
+            var retired = await Removal(db).RetireAsync(w.ForbiddenSource, apply: true, Admin, null);
+            await Removal(db).RetireAsync(w.NeedsSource, apply: true, Admin, null);
+            db.ChangeTracker.Clear();
+
+            var first = await Removal(db, batch: 1).PurgeAsync(w.ForbiddenSource, apply: false, backupTaken: false, Admin);
+            await Removal(db, batch: 1).PurgeAsync(w.ForbiddenSource, apply: true, backupTaken: true, Admin, planSignature: first.PlanSignature);
+            await Removal(db).UndoRetireAsync(retired.Stamp, apply: true, Admin);
+            db.ChangeTracker.Clear();
+            (await Removal(db).PurgeAsync(w.NeedsSource, apply: false, backupTaken: false, Admin)).Refused.Should().Contain("left to purge");
+
+            var empty = await Removal(db).PurgeAsync(w.ForbiddenSource, apply: false, backupTaken: false, Admin);
+            (empty.Recipes, empty.Remaining, empty.Resumed).Should().Be((0, 0, true));
+            empty.PlanSignature.Should().NotBeNullOrEmpty("the admin page applies only with a dry run's signature, so an empty batch needs one too");
+            var closed = await Removal(db).PurgeAsync(w.ForbiddenSource, apply: true, backupTaken: true, Admin, planSignature: empty.PlanSignature);
+            closed.Refused.Should().BeNull();
+            db.ChangeTracker.Clear();
+
+            (await db.RecipeRemovalRuns.SingleAsync(r => r.Kind == RecipeRemovalService.PurgeKind)).FinishedAtUtc.Should().NotBeNull();
+            (await Removal(db).PurgeAsync(w.NeedsSource, apply: false, backupTaken: false, Admin)).Should().Match<RecipeRemovalReportModel>(r => r.Refused == null && r.Recipes == 1);
         }
 
         [Fact]
@@ -1136,7 +1347,7 @@ namespace Nom.Api.Tests.Services
             var purgeDry = await At(second).PurgeAsync(w.NeedsSource, apply: false, backupTaken: false, Admin);
             (purgeDry.Recipes, purgeDry.Skipped, purgeDry.Sources.Single().RightsClass, purgeDry.Sources.Single().InMealPlans).Should().Be((1, 0, SourceRightsRule.PermissionNeeded, 1));
             (await At(second).PurgeAsync(w.NeedsSource, apply: true, backupTaken: false, Admin)).Refused.Should().Contain("backup");
-            (await At(second).PurgeAsync(w.NeedsSource, apply: true, backupTaken: true, Admin)).Recipes.Should().Be(1);
+            (await At(second).PurgeAsync(w.NeedsSource, apply: true, backupTaken: true, Admin, planSignature: purgeDry.PlanSignature)).Recipes.Should().Be(1);
             db.ChangeTracker.Clear();
             (await RowsHoldingAsync(db, w.Needs, Marker)).Should().BeEmpty("no column of the purged recipe holds source text");
             (await RowsHoldingAsync(db, w.Stew, Marker)).Should().NotBeEmpty("the forbidden host was not asked for");

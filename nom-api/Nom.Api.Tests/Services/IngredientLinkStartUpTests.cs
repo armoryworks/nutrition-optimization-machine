@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using FluentAssertions;
@@ -10,6 +11,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
 using Nom.Api.Services;
 using Nom.Orch.Interfaces;
+using Nom.Orch.Models.Curation;
 using Nom.Orch.Services.Support;
 using Xunit;
 
@@ -51,6 +53,13 @@ namespace Nom.Api.Tests.Services
 
             var review = new Mock<IFoodCatalogReviewService>();
             review.Setup(r => r.ApplyProposalAsync(It.IsAny<long>(), It.IsAny<long>())).ReturnsAsync(true);
+            review.Setup(r => r.ApplyProposalsAsync(It.IsAny<IEnumerable<long>>(), It.IsAny<long>(), It.IsAny<Action<long, bool>?>()))
+                .Returns((IEnumerable<long> ids, long _, Action<long, bool>? told) =>
+                {
+                    var list = ids.ToList();
+                    foreach (var id in list) told?.Invoke(id, true);
+                    return Task.FromResult(new FoodProposalBatchResult { Applied = list.Count });
+                });
 
             var services = new ServiceCollection();
             services.AddScoped(_ => features.Object);
@@ -113,7 +122,7 @@ namespace Nom.Api.Tests.Services
             (await StartUpWithinAsync(rig)).Should().BeTrue();
 
             rig.Links.Verify(l => l.PendingDeterministicAsync(It.IsAny<int>(), It.IsAny<IReadOnlyCollection<long>>(), It.IsAny<bool>(), It.IsAny<CancellationToken>()), Times.Once);
-            rig.Review.Verify(r => r.ApplyProposalAsync(It.IsAny<long>(), It.IsAny<long>()), Times.Exactly(2));
+            rig.Review.Verify(r => r.ApplyProposalsAsync(It.Is<IEnumerable<long>>(ids => ids.SequenceEqual(new long[] { 1, 2 })), It.IsAny<long>(), It.IsAny<Action<long, bool>?>()), Times.Once);
             rig.Links.Verify(l => l.VerifiedAllowanceAsync(It.IsAny<int>(), It.IsAny<int>(), It.IsAny<CancellationToken>()), Times.Never);
         }
 

@@ -18,21 +18,67 @@ namespace Nom.Api.Services
     /// session advisory lock); a failed cycle is logged and noted on the build, and requests keep what was stored. One log
     /// line per cycle gives the times, and one line per set built gives that set's time. <c>DietGate:Build=false</c>
     /// turns it off; the process then only trims the write log, every <c>DietGate:SweepSeconds</c>, of rows older than
-    /// <c>DietGate:WriteLogKeepSeconds</c> (default 3600), so a log no build reads does not grow without end.
+    /// <c>DietGate:WriteLogKeepSeconds</c> (default 3600), so a log no build reads does not grow without end. On Postgres the
+    /// job works on connections of its own (<see cref="DietGateConnection"/>, staging checkpoint 12, X2): named, with TCP
+    /// keepalives and an idle-in-transaction timeout of <c>DietGate:IdleInTransactionSeconds</c> (default 600), closed when a
+    /// cycle is stopped on shutdown; and once it holds the build lock it ends a backend of its own name that an earlier process
+    /// left holding a transaction, logs it, and goes on (never another live process's cycle, review CK27P1-2).
     /// </summary>
     public class DietGateHostedService : BackgroundService
     {
-        private const long LockKey = 0x4e4f4d44494554;
+        private const long LockKey = DietGateConnection.BuildLockKey;
 
         private readonly IServiceScopeFactory _scopeFactory;
         private readonly IConfiguration _configuration;
         private readonly ILogger<DietGateHostedService> _logger;
+        private readonly DateTime _startedUtc;
 
         public DietGateHostedService(IServiceScopeFactory scopeFactory, IConfiguration configuration, ILogger<DietGateHostedService> logger)
         {
             _scopeFactory = scopeFactory;
             _configuration = configuration;
             _logger = logger;
+            _startedUtc = System.Diagnostics.Process.GetCurrentProcess().StartTime.ToUniversalTime();
+        }
+
+        /// <summary>Stops the job: its token is cancelled, so a cycle cancels its command, and this process's backends of the job are ended from a connection of their own, so no transaction outlives the stop (staging checkpoint 12, X2).</summary>
+        public override async Task StopAsync(CancellationToken cancellationToken)
+        {
+            var stopping = base.StopAsync(cancellationToken);
+            try
+            {
+                using var scope = _scopeFactory.CreateScope();
+                var scoped = scope.ServiceProvider.GetRequiredService<Nom.Data.ApplicationDbContext>();
+                if (_configuration.GetValue("DietGate:Build", true) && scoped.Database.IsRelational() && scoped.Database.GetConnectionString() is { } connectionString)
+                {
+                    using var bounded = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+                    bounded.CancelAfter(TimeSpan.FromSeconds(5));
+                    var ended = await DietGateConnection.EndOwnAsync(connectionString, bounded.Token);
+                    if (ended > 0) _logger.LogInformation("Diet gate build: {Ended} backend(s) of this process ended on shutdown", ended);
+                }
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "Diet gate build: this process's backends could not be ended on shutdown");
+            }
+            await stopping;
+        }
+
+        private int IdleInTransactionSeconds => Math.Max(60, _configuration.GetValue("DietGate:IdleInTransactionSeconds", DietGateConnection.DefaultIdleInTransactionSeconds));
+
+        /// <summary>Ends what an earlier process of the build job left holding a transaction (<see cref="DietGateConnection.EndLeftoversAsync"/>), from <paramref name="held"/>, the connection holding the build lock; logs each; a failure is logged and the job goes on.</summary>
+        internal async Task EndLeftoversAsync(NpgsqlConnection held, CancellationToken stoppingToken)
+        {
+            try
+            {
+                foreach (var left in await DietGateConnection.EndLeftoversAsync(held, _startedUtc, stoppingToken))
+                    _logger.LogWarning("Diet gate build: {Outcome} backend {Pid} of an earlier process ({State}, {WaitEvent}, transaction since {TransactionStart:O}, started {BackendStart:O}): {Query}",
+                        left.Ended ? "ended" : "could not end", left.Pid, left.State, left.WaitEvent, left.TransactionStart, left.BackendStart, left.Query);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException || !stoppingToken.IsCancellationRequested)
+            {
+                _logger.LogWarning(ex, "Diet gate build: leftover backends of an earlier process could not be read or ended; the job goes on");
+            }
         }
 
         protected override async Task ExecuteAsync(CancellationToken stoppingToken)
@@ -59,7 +105,9 @@ namespace Nom.Api.Services
                     try
                     {
                         using var scope = _scopeFactory.CreateScope();
-                        var db = scope.ServiceProvider.GetRequiredService<Nom.Data.ApplicationDbContext>();
+                        var scoped = scope.ServiceProvider.GetRequiredService<Nom.Data.ApplicationDbContext>();
+                        await using var owned = DietGateConnection.ContextFor(scoped, IdleInTransactionSeconds);
+                        var db = owned ?? scoped;
                         var now = DateTime.UtcNow;
                         var whole = now - lastWholeAt >= sweep;
                         var due = whole || cache.Generation != lastGeneration || await DietGateStoreBuilder.PendingWritesAsync(db, stoppingToken);
@@ -78,6 +126,7 @@ namespace Nom.Api.Services
                                 await Task.Delay(sweep, stoppingToken);
                                 continue;
                             }
+                            await EndLeftoversAsync(held, stoppingToken);
                         }
                         var generation = cache.Generation;
                         var report = whole ? await builder.RunAsync(db, stoppingToken) : await builder.RunChangesAsync(db, stoppingToken);
@@ -91,7 +140,7 @@ namespace Nom.Api.Services
                             report.BuildId, report.Version, report.State, report.Switched ? " (switched)" : string.Empty, report.WarmSeconds is { } warm ? string.Create(System.Globalization.CultureInfo.InvariantCulture, $" (readied for requests in {warm:F1} s before the switch)") : string.Empty, whole ? "whole" : "changes", report.Sets, report.FoodsDecided, report.Foods,
                             report.FoodSeconds, report.FoodsMoved, report.RecipesDecided, report.Recipes, report.RecipeSeconds, report.Windowed ? " (read in windows)" : string.Empty, report.RecipesConfirmed, report.RecipesLate, report.Seconds);
                     }
-                    catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+                    catch (Exception) when (stoppingToken.IsCancellationRequested)
                     {
                         return;
                     }
@@ -103,7 +152,9 @@ namespace Nom.Api.Services
                         try
                         {
                             using var scope = _scopeFactory.CreateScope();
-                            await DietGateStoreBuilder.NoteFailureAsync(scope.ServiceProvider.GetRequiredService<Nom.Data.ApplicationDbContext>(), ex.GetType().Name + ": " + ex.Message, stoppingToken);
+                            var scoped = scope.ServiceProvider.GetRequiredService<Nom.Data.ApplicationDbContext>();
+                            await using var owned = DietGateConnection.ContextFor(scoped, IdleInTransactionSeconds);
+                            await DietGateStoreBuilder.NoteFailureAsync(owned ?? scoped, ex.GetType().Name + ": " + ex.Message, stoppingToken);
                         }
                         catch (Exception note) when (note is not OperationCanceledException)
                         {

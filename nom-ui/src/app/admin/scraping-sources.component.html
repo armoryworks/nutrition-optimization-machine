@@ -194,6 +194,15 @@
                         }
                       </span>
                     }
+                    @if (source.rightsRefusal) {
+                      <span class="nom-scraping-sources__notes nom-scraping-sources__warn" data-testid="scraping-source-rights-refusal">
+                        A check on {{ source.rightsRefusalAtUtc | date: 'mediumDate' }} was refused or not answered: {{ source.rightsRefusal }}
+                        @if (source.rightsRefusalUrl) {
+                          — <a [href]="source.rightsRefusalUrl" target="_blank" rel="noopener" data-testid="scraping-source-rights-refusal-link">{{ source.rightsRefusalUrl }}</a>
+                        }
+                        . A refusal never changes a class the site's own words gave.
+                      </span>
+                    }
                     @if (source.aiReserved) {
                       <span class="nom-scraping-sources__notes" data-testid="scraping-source-ai-reserved">
                         Reserved against AI use: “{{ source.aiReservedQuote }}”
@@ -522,7 +531,8 @@
           Recipes of a forbidden source, and of a permission-needed source with no permission recorded, are removed in two stages,
           each with a dry run. Retire takes them off every page, plan picker, search and lane; a household keeps its plan entries,
           favourites, cookbook entries and shopping items with the title, the source link and a note that the recipe is no longer
-          available here. A retire is undone by its stamp. Purge then deletes the source's wording for good and cannot be undone.
+          available here. A retire is undone by its stamp. Purge then deletes the source's wording for good and cannot be undone; it
+          goes a batch at a time, each applied after its own dry run, until none is left.
           A source with a recorded permission, or whose class was lifted, is never removed.
         </p>
         <ul class="nom-scraping-sources__plain-list" data-testid="scraping-sources-taken-list">
@@ -572,7 +582,8 @@
             @if (u.kind === 'retire') {
               <button mat-button (click)="retire(u.sourceId ?? null, true)" [disabled]="processing()" data-testid="scraping-sources-removal-resume-btn">Resume</button>
             } @else if (u.kind === 'purge') {
-              <button mat-button color="warn" (click)="purge(u.sourceId ?? null, true)" [disabled]="processing() || !backupTaken.value" data-testid="scraping-sources-removal-resume-btn">Resume</button>
+              <button mat-button (click)="purge(u.sourceId ?? null, false)" [disabled]="processing()" data-testid="scraping-sources-removal-resume-btn">Next batch (dry run)</button>
+              <button mat-button color="warn" (click)="purge(u.sourceId ?? null, true)" [disabled]="processing() || !backupTaken.value" data-testid="scraping-sources-removal-resume-apply-btn">Apply this batch</button>
             }
           </p>
         }
@@ -602,6 +613,9 @@
               {{ res.stage }} {{ res.applied ? 'applied' : 'dry run' }}{{ res.resumed ? ' (resumed)' : '' }}: {{ res.recipes | number }} recipe(s)
               · {{ res.alreadyDone | number }} already done · stamp {{ res.stamp }}
               @for (s of removalSkipped(res); track s) { · {{ s }} }
+              @if (res.stage === 'purge') {
+                · <span data-testid="scraping-sources-removal-remaining">{{ res.remaining ?? 0 | number }} left after this batch</span>
+              }
             </p>
           }
           @if (res.warning) {

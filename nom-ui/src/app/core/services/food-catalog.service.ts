@@ -100,8 +100,9 @@ export class FoodCatalogService {
     return this.http.post<void>(`${this.apiUrl}/proposals/${id}/reject`, {});
   }
 
-  getLinkGroups(source: LinkGroupSource = 'all', verified: boolean | null = null, limit = 200): Observable<FoodProposalGroup[]> {
+  getLinkGroups(source: LinkGroupSource = 'all', verified: boolean | null = null, limit = 200, skip = 0): Observable<FoodProposalGroup[]> {
     let params = new HttpParams().set('limit', limit);
+    if (skip > 0) params = params.set('skip', skip);
     if (source !== 'all') params = params.set('source', source);
     if (verified != null) params = params.set('verified', verified);
     return this.http.get<FoodProposalGroup[]>(`${this.apiUrl}/proposals/link-groups`, { params });

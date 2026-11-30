@@ -98,6 +98,9 @@ export interface ScrapingSourceModel {
   rightsDerivedAtUtc?: string | null;
   rightsRecordId?: number | null;
   rightsRecord?: SourceRightsRecord | null;
+  rightsRefusal?: string | null;
+  rightsRefusalUrl?: string | null;
+  rightsRefusalAtUtc?: string | null;
   aiReserved?: boolean;
   aiReservedQuote?: string | null;
   aiReservedQuoteUrl?: string | null;
@@ -246,6 +249,8 @@ export interface RecipeRemovalReport {
   targets: RecipeRemovalTarget[];
   warning?: string | null;
   recipeIds: number[];
+  planSignature?: string | null;
+  remaining?: number;
 }
 
 export interface RecipeRemovalRun {

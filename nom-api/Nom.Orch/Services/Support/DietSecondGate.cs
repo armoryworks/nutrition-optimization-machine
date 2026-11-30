@@ -52,6 +52,9 @@ namespace Nom.Orch.Services.Support
             return -1;
         }
 
+        /// <summary>The restriction type at an index of the reader's type order.</summary>
+        public static string TypeAt(int index) => OllamaDietSecondReader.Types[index].Type;
+
         /// <summary>The letters of a reply, one per type in the reader's order.</summary>
         public static string Letters(DietSecondRead read) =>
             new(OllamaDietSecondReader.Types.Select(t => read.Answers.FirstOrDefault(a => a.Type == t.Type) is { } a ? LetterOf(a.Reading) : 'm').ToArray());

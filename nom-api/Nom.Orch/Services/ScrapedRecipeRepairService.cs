@@ -20,6 +20,7 @@ namespace Nom.Orch.Services
     {
         public const string StepSplitChangeType = "StepSplit";
         public const string FillChangeType = "StartupFill";
+        public const string RevetChangeType = "StartupRevet";
         public const string LineEntityType = "RecipeIngredient";
 
         private readonly ApplicationDbContext _context;
@@ -69,7 +70,7 @@ namespace Nom.Orch.Services
                 .Select(i => new { i.Id, i.Name, i.GramsPerItem })
                 .ToDictionaryAsync(i => i.Id, i => (i.Name, Counted: i.GramsPerItem > 0), cancellationToken);
 
-            int repaired = 0, unparsed = 0, revetted = 0, cleared = 0, split = 0, decoded = 0, reread = 0, guardKept = 0, guardReplaced = 0;
+            int repaired = 0, unparsed = 0, revetted = 0, cleared = 0, split = 0, decoded = 0, reread = 0, guardKept = 0, guardReplaced = 0, flagged = 0;
             var guardHolds = new List<LineGuardHolds.Held>();
             var read = new List<long>();
             foreach (var recipe in recipes)
@@ -115,7 +116,13 @@ namespace Nom.Orch.Services
                 if (!reviewable) continue;
 
                 revetted++;
+                var statusWas = recipe.CurationStatusId;
                 if (await RevetAsync(_vetting, recipe)) cleared++;
+                if (recipe.CurationStatusId != statusWas)
+                {
+                    JournalRevet(recipe, statusWas, now);
+                    if (recipe.CurationStatusId == (long)CurationStatusEnum.RequiresRevision) flagged++;
+                }
             }
 
             await LineGuardHolds.RecordAsync(_context, LineGuardHoldOrigin.StartupFill, read, guardHolds, RecipeLineBuilder.Version, now,
@@ -129,7 +136,27 @@ namespace Nom.Orch.Services
                 GuardReplaced = guardReplaced,
                 GuardHeld = guardHolds.Count,
                 GuardHeldByReason = guardHolds.GroupBy(h => h.Reason).ToDictionary(g => g.Key, g => g.Count(), StringComparer.Ordinal),
+                Flagged = flagged,
             };
+        }
+
+        /// <summary>Journals a status the re-vetting changed (staging checkpoint 12, X11: a restart moved waiting recipes to RequiresRevision with no trace), with the vetting issues that moved it.</summary>
+        private void JournalRevet(RecipeEntity recipe, long statusWas, DateTime now)
+        {
+            recipe.LastModifiedDate = now;
+            recipe.LastModifiedByPersonId = SystemConstants.SystemPersonId;
+            _context.AuditLogEntries.Add(new AuditLogEntryEntity
+            {
+                EntityType = "Recipe",
+                EntityId = recipe.Id,
+                ChangeType = RevetChangeType,
+                PropertyName = nameof(RecipeEntity.CurationStatusId),
+                OldValue = statusWas.ToString(System.Globalization.CultureInfo.InvariantCulture),
+                NewValue = RecipeStepSplit.Clamp(recipe.CurationStatusId.ToString(System.Globalization.CultureInfo.InvariantCulture)
+                    + (recipe.VettingIssues is { Length: > 0 } issues ? ": " + issues : string.Empty), 4000),
+                Timestamp = now,
+                ChangedByPersonId = SystemConstants.SystemPersonId,
+            });
         }
 
         /// <summary>

@@ -57,6 +57,19 @@ namespace Nom.Api.Tests.Services
         }
 
         [Fact]
+        public void A_time_that_is_the_moment_a_later_step_starts_never_takes_that_steps_verb()
+        {
+            ProseKeyFacts.Build(Method("Wrap the dough and refrigerate it for 30 minutes.", "After 30 minutes, preheat the oven to 375°F.", "Bake for 12 minutes."))
+                .Should().Equal(new[] { "refrigerate 30 min", "oven 375°F", "bake 12 min" }, "staging checkpoint 12, X14: the chill's 30 minutes were shown as 'preheat 30 min'");
+            ProseKeyFacts.Build(Method("After about 10 minutes, stir in the cream."))
+                .Should().BeEmpty();
+            ProseKeyFacts.Build(Method("After simmering for 20 minutes, add the beans."))
+                .Should().Equal("simmer 20 min");
+            ProseKeyFacts.Build(Method("For 25 minutes, bake the bars on the low rack."))
+                .Should().Equal(new[] { "bake 25 min" }, "a time set before its own verb still takes it");
+        }
+
+        [Fact]
         public void A_thaw_time_is_named_a_thaw_never_by_the_freezing_of_its_sentence()
         {
             ProseKeyFacts.Build(Method("After freezing it overnight, let it thaw for about 10-15 minutes before you scoop it."))

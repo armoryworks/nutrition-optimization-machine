@@ -35,6 +35,7 @@ namespace Nom.Orch.Services
         public const int MaxFood = 60;
         private const int Chunk = 1000;
         private const int ShownLines = 200;
+        private static readonly int[] Minimums = { 0, 4 };
 
         public const string SkipType = "no allergy type of this id or name (or types of this name keep out different foods: give the id)";
         public const string SkipRecipe = "no live recipe of this id in the reader's scope";
@@ -76,6 +77,30 @@ namespace Nom.Orch.Services
         }
 
         private static string Label(string name, long id) => name + " #" + id.ToString(CultureInfo.InvariantCulture);
+
+        /// <summary>
+        /// The second reader's answers that decide the allergy tier's condition (c) for each severe set of each allergy type, by
+        /// type and minimum severity and by the reader's type names, as the gate reads them (<see cref="DietGateStoreBuilder.SecondCover"/>,
+        /// over the set's own criteria, all of the type's or those of severity 4 and up, and those of the severe sets the reader
+        /// reads): empty where no answer covers the set.
+        /// </summary>
+        internal static async Task<Dictionary<(long TypeId, int Minimum), IReadOnlyList<string>>> SecondCoverAsync(ApplicationDbContext db, IReadOnlyDictionary<long, AllergyType> types, CancellationToken cancellationToken)
+        {
+            var ids = await db.Set<RestrictionCriterionEntity>().AsNoTracking().Where(c => c.NutrientId != null || c.IngredientPattern != null).Select(c => c.RestrictionTypeId).Distinct().ToListAsync(cancellationToken);
+            var read = (await DietCriteriaMatcher.CriteriaAsync(db, ids)).GroupBy(c => c.RestrictionTypeId)
+                .Where(g => g.Any(c => c.Severity >= 4))
+                .Select(g => (Index: DietSecondGate.IndexOf(g.First().TypeName), Criteria: g.ToList()))
+                .Where(r => r.Index >= 0)
+                .SelectMany(r => Minimums.Select(m => (r.Index, Criteria: (IReadOnlyCollection<DietDataCriterion>)r.Criteria.Where(c => c.Severity >= m).ToList())))
+                .ToList();
+            var cover = new Dictionary<(long, int), IReadOnlyList<string>>();
+            foreach (var t in types.Values)
+                foreach (var minimum in Minimums)
+                    if (t.Criteria.Where(c => c.Severity >= minimum).ToList() is { Count: > 0 } criteria)
+                        cover[(t.Id, minimum)] = DietGateStoreBuilder.SecondCover(read, DietSecondGate.IndexOf(t.Criteria.FirstOrDefault()?.TypeName ?? t.Name), criteria)
+                            .Select(DietSecondGate.TypeAt).ToList();
+            return cover;
+        }
 
         /// <summary>The allergy types a name stands for: every allergy type of that name, when they keep out the same foods (<see cref="DietTypeCoverage.Covers"/> both ways); none otherwise.</summary>
         internal static List<long> Named(IReadOnlyDictionary<long, AllergyType> types, string name)
@@ -324,6 +349,7 @@ namespace Nom.Orch.Services
                     if (texts.TryGetValue(r.RecipeId, out var t) && t.Signature == r.TextSignature) current.Add((r.RecipeId, r.RestrictionTypeId));
             }
             var counts = new List<DietAllergyTierTypeCount>();
+            var cover = await SecondCoverAsync(_db, types, cancellationToken);
             var work = tierOn ? await WorkListAsync(types, cancellationToken) : new Work(new(), 0);
             if (await DietGateStore.ActiveBuildAsync(_db) is { } build)
             {
@@ -347,7 +373,8 @@ namespace Nom.Orch.Services
                     counts.Add(new DietAllergyTierTypeCount(set.RestrictionTypeId, Label(types[set.RestrictionTypeId].Name, set.RestrictionTypeId), approvedCount, Math.Max(0, decided - all), all - tier,
                         Of(DietFlagReason.AllergyWords), Of(DietFlagReason.AllergyIncomplete), Of(DietFlagReason.AllergyNotSecondRead), Of(DietFlagReason.SecondUnread), Of(DietFlagReason.SecondReader),
                         Of(DietFlagReason.ThirdUnread), Of(DietFlagReason.ThirdReader),
-                        readings.Count(r => r.RestrictionTypeId == set.RestrictionTypeId), current.Count(c => c.Item2 == set.RestrictionTypeId)));
+                        readings.Count(r => r.RestrictionTypeId == set.RestrictionTypeId), current.Count(c => c.Item2 == set.RestrictionTypeId),
+                        Of(DietFlagReason.AllergyLinkWords), cover.GetValueOrDefault((set.RestrictionTypeId, set.MinimumSeverity)) ?? Array.Empty<string>(), set.MinimumSeverity));
                 }
             }
             return new DietAllergyTierReport(tierOn, secondOn, types.Values.OrderBy(t => t.Name, StringComparer.OrdinalIgnoreCase).Select(t => Label(t.Name, t.Id)).ToList(),

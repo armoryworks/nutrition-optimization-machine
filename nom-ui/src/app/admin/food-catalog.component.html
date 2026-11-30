@@ -285,6 +285,19 @@
       }
     </div>
   }
+  @if (!linkGroupsLoading() && (linkGroupPage() > 1 || hasNextLinkGroupPage())) {
+    <div class="nom-food-catalog__pager" data-testid="food-catalog-link-groups-pager">
+      <button mat-icon-button (click)="goToLinkGroupPage(-1)" [disabled]="linkGroupPage() === 1" aria-label="Previous groups"
+              data-testid="food-catalog-link-groups-prev-btn">
+        <mat-icon>chevron_left</mat-icon>
+      </button>
+      <span data-testid="food-catalog-link-groups-page">Groups {{ (linkGroupPage() - 1) * linkGroupPageSize + 1 | number }}–{{ (linkGroupPage() - 1) * linkGroupPageSize + linkGroups().length | number }}</span>
+      <button mat-icon-button (click)="goToLinkGroupPage(1)" [disabled]="!hasNextLinkGroupPage()" aria-label="Next groups"
+              data-testid="food-catalog-link-groups-next-btn">
+        <mat-icon>chevron_right</mat-icon>
+      </button>
+    </div>
+  }
 
   <h3 class="nom-food-catalog__section-title">USDA links</h3>
   <p class="nom-admin__panel-description">

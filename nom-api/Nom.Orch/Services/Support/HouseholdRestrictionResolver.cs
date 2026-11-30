@@ -149,8 +149,10 @@ namespace Nom.Orch.Services.Support
         /// <summary>
         /// What one person's own active restrictions forbid at severity ≥ 4 (allergy/medical): the
         /// rule that marks a recipe as a severe diet conflict for them (a direct ingredient restriction
-        /// counts by its own severity, a category by its criteria's). <see cref="RestrictedIngredientSet.HasSevere"/>
-        /// is true when any such restriction applies, even before its criteria match an ingredient.
+        /// counts by its own severity, a category by its criteria's, and a category the person holds at severity ≥ 4 by
+        /// all its criteria, with the unknown holds of its stored set, as the household's plans read it: staging checkpoint
+        /// 11, W1). <see cref="RestrictedIngredientSet.HasSevere"/> is true when any such restriction applies, even before
+        /// its criteria match an ingredient.
         /// </summary>
         public async Task<RestrictedIngredientSet> ResolveSevereForPersonAsync(long personId)
         {
@@ -173,10 +175,11 @@ namespace Nom.Orch.Services.Support
 
             var typeIds = restrictions.Where(r => r.RestrictionTypeId != null).Select(r => r.RestrictionTypeId!.Value).Distinct().ToList();
             if (typeIds.Count == 0) return result;
+            var severeTypes = restrictions.Where(r => r.RestrictionTypeId != null && (r.Severity ?? 0) >= 4).Select(r => r.RestrictionTypeId!.Value).ToHashSet();
 
             var criteria = await _db.Set<RestrictionCriterionEntity>()
-                .Where(c => typeIds.Contains(c.RestrictionTypeId) && c.Severity >= 4)
-                .Select(c => new { c.IngredientId, c.IngredientPattern, c.Severity })
+                .Where(c => typeIds.Contains(c.RestrictionTypeId) && (c.Severity >= 4 || severeTypes.Contains(c.RestrictionTypeId)))
+                .Select(c => new { c.IngredientId, c.IngredientPattern, c.Severity, c.RestrictionTypeId })
                 .ToListAsync();
             if (criteria.Count == 0) return result;
 
@@ -184,10 +187,10 @@ namespace Nom.Orch.Services.Support
             foreach (var c in criteria.Where(c => c.IngredientId != null))
             {
                 result.IngredientIds.Add(c.IngredientId!.Value);
-                result.Name(c.IngredientId!.Value, c.Severity);
+                result.Name(c.IngredientId!.Value, severeTypes.Contains(c.RestrictionTypeId) ? Math.Max(4, c.Severity) : c.Severity);
             }
 
-            await AddDataCriteriaAsync(result, typeIds, 4);
+            await AddDataCriteriaAsync(result, typeIds, 4, severeTypes, severeTypes);
             return result;
         }
 
@@ -219,9 +222,10 @@ namespace Nom.Orch.Services.Support
         /// foods, and the recipes whose retained drink alcohol is above a capped alcohol criterion
         /// (<see cref="DietCriteriaMatcher"/>).
         /// </summary>
-        private async Task AddDataCriteriaAsync(RestrictedIngredientSet result, IReadOnlyCollection<long> typeIds, int minimumSeverity, IReadOnlySet<long>? severeTypes = null)
+        private async Task AddDataCriteriaAsync(RestrictedIngredientSet result, IReadOnlyCollection<long> typeIds, int minimumSeverity, IReadOnlySet<long>? severeTypes = null, IReadOnlySet<long>? wholeTypes = null)
         {
-            var data = await DietCriteriaMatcher.CriteriaAsync(_db, typeIds, minimumSeverity);
+            var data = await DietCriteriaMatcher.CriteriaAsync(_db, wholeTypes is { Count: > 0 } ? typeIds.Where(t => !wholeTypes.Contains(t)).ToList() : typeIds, minimumSeverity);
+            if (wholeTypes is { Count: > 0 }) data.AddRange(await DietCriteriaMatcher.CriteriaAsync(_db, typeIds.Where(wholeTypes.Contains).ToList(), 0));
             if (data.Count == 0) return;
             result.Criteria.AddRange(data);
             _store ??= await DietGateStore.InUseAsync(_db);

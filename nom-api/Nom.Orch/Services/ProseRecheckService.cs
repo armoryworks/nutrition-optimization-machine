@@ -303,7 +303,7 @@ namespace Nom.Orch.Services
                 var recipes = await _db.Recipes.Where(r => ids.Contains(r.Id) && r.ProseWithheld && !r.ContainsSourceProse).ToListAsync(cancellationToken);
                 var now = DateTime.UtcNow;
                 foreach (var recipe in recipes) SetFigure(recipe, byId[recipe.Id], stockVersion, now, personId);
-                await _db.SaveChangesAsync(cancellationToken);
+                await _db.SaveKeepingModifiedAsync(cancellationToken);
                 _db.ChangeTracker.Clear();
             }
         }
@@ -457,7 +457,7 @@ namespace Nom.Orch.Services
                 }
 
                 if (!apply) continue;
-                await _db.SaveChangesAsync();
+                await _db.SaveKeepingModifiedAsync();
                 _db.ChangeTracker.Clear();
             }
         }

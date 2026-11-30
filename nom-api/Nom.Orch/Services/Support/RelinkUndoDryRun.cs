@@ -38,6 +38,9 @@ namespace Nom.Orch.Services.Support
 
         private static readonly Regex JsonFood = new(@"""ingredientId""\s*:\s*(\d+)", RegexOptions.Compiled | RegexOptions.CultureInvariant | RegexOptions.IgnoreCase);
 
+        /// <summary>The food of a compound split's journal row (<see cref="CompoundLineService"/>'s <c>"i"</c>): the copy needs the food a split line came from to put it back, though no line names it any more (staging checkpoint 12, X5).</summary>
+        private static readonly Regex SplitFood = new(@"""i""\s*:\s*(\d+)", RegexOptions.Compiled | RegexOptions.CultureInvariant);
+
         private readonly ApplicationDbContext _db;
         private readonly HashSet<long> _recipes = new();
         private readonly HashSet<long> _foods = new();
@@ -139,6 +142,7 @@ namespace Nom.Orch.Services.Support
                 if (string.IsNullOrEmpty(text)) continue;
                 foreach (Match m in PlaceFood.Matches(text)) yield return long.Parse(m.Groups[1].Value, CultureInfo.InvariantCulture);
                 foreach (Match m in JsonFood.Matches(text)) yield return long.Parse(m.Groups[1].Value, CultureInfo.InvariantCulture);
+                foreach (Match m in SplitFood.Matches(text)) yield return long.Parse(m.Groups[1].Value, CultureInfo.InvariantCulture);
             }
         }
 

@@ -156,7 +156,7 @@ namespace Nom.Api.Tests.Services
             (await removal.RetireAsync(null, apply: true, Admin, "owner's decision")).Recipes.Should().Be(1);
             db.ChangeTracker.Clear();
             if (!purge) return new World(stew.Id, open.Id, wine.Id, sweet.Id, since, retention.StampUtc, rights);
-            (await removal.PurgeAsync(null, apply: true, backupTaken: true, Admin)).Recipes.Should().Be(1);
+            (await RecipeRemovalTests.PurgeAllAsync(removal, null, Admin)).Recipes.Should().Be(1);
             db.ChangeTracker.Clear();
             (await db.RecipeRemovals.AsNoTracking().SingleAsync()).RightsClass.Should().Be(rightsClass);
             (await db.AuditLogEntries.CountAsync(a => a.EntityId == stew.Id && a.ChangeType == AlcoholRetentionService.ChangeType && a.NewValue!.StartsWith(RecipeRemovalService.PurgedValuePrefix)))

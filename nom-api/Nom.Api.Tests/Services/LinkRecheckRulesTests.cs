@@ -308,6 +308,46 @@ namespace Nom.Api.Tests.Services
         }
 
         [Theory]
+        [InlineData("1/2 teaspoon oregano leaves (dried)", true)]
+        [InlineData("1/4 teaspoon tarragon (dried)", true)]
+        [InlineData("1 tsp rubbed sage", true)]
+        [InlineData("sweet Marjoram powder'd", true)]
+        [InlineData("1 tsp dried thyme or 1 tbsp fresh", true)]
+        [InlineData("2 tbsp fresh basil (or 2 tsp dried)", false)]
+        [InlineData("4 sprigs rosemary (or 1/4 cup dry)", false)]
+        [InlineData("1 tablespoon oregano leaves (crushed or 1 tsp dried oregano)", false)]
+        [InlineData("fresh basil leaves, washed and patted dry", false)]
+        [InlineData("2 tablespoons chopped fresh sage", false)]
+        [InlineData("1 teaspoon rosemary", false)]
+        public void A_line_that_says_dried_before_any_fresh_or_alternative_asks_for_the_dried_herb(string line, bool dried)
+        {
+            LinkRecheckRules.StatesDried(line).Should().Be(dried);
+        }
+
+        [Fact]
+        public void A_dried_line_stays_on_the_dried_herb_when_the_fresh_herb_rule_takes_its_wordings_other_lines_off_it()
+        {
+            using var proven = LinkRecheckRules.AssumeProven(LinkGate.FreshHerb);
+            var folder = Nom.Api.Tests.Golden.GoldenSet.Folder;
+            var catalog = ModelLanes.GoldenGateCatalog(folder);
+            var foods = ModelLanes.GateFoods(folder).ToDictionary(f => f.Id);
+            var oregano = foods[286943];
+            var lines = new[] { "1/2 teaspoon oregano leaves (dried)", "2 tablespoons fresh oregano leaves", "1 tablespoon oregano leaves (crushed or 1 tsp dried oregano)" }
+                .Select(l => new GateLine(l, null, null)).ToList();
+
+            var mixed = LinkRecheckRules.Judge(LinkRecheckRules.PartHerb, "oregano leaves", oregano, lines, catalog, Array.Empty<(string, GateFood)>());
+            mixed.Outcome.Should().Be(LinkRecheckRules.Unlink, "staging checkpoint 12, X12: the fresh lines still leave the dried herb");
+            mixed.Staying.Should().Equal(0);
+
+            var dried = LinkRecheckRules.Judge(LinkRecheckRules.PartHerb, "oregano leaves", oregano, lines.Take(1).ToList(), catalog, Array.Empty<(string, GateFood)>());
+            (dried.Outcome, dried.Candidate).Should().Be((LinkRecheckRules.Unproven, (string?)null), "every line of the wording asks for the dried herb (42120), so the fresh-herb hold proves nothing and the lines stay");
+
+            var nutmeg = LinkRecheckRules.Judge(LinkRecheckRules.PartHerb, "fresh nutmeg", foods[278571], new[] { new GateLine("1/2 teaspoon fresh nutmeg", null, null) }, catalog, Array.Empty<(string, GateFood)>());
+            nutmeg.Outcome.Should().Be(LinkRecheckRules.Keep, "fresh nutmeg is nutmeg freshly grated, the spice (64427)");
+            nutmeg.Holds.Select(h => h.Code).Should().NotContain(LinkGate.FreshHerb);
+        }
+
+        [Theory]
         [InlineData("sugar per quart of juice", "sugar")]
         [InlineData("sugar, 10 oz. for each pound of juice", "sugar, 10 oz.")]
         [InlineData("sugar to a gallon of vinegar", "sugar")]

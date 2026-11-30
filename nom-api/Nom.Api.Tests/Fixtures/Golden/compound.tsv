@@ -121,3 +121,5 @@ r9-10	cranberries, raspberries, or any other jelly	Leave	*	*	agent	agent-review-
 r9-11	blueberries or raspberry jam	Leave	*	*	agent	agent-review-parser-rules-2026-11-20	R9 review PR-1: never the first fruit (went to Blueberries)
 r9-12	milk or orange juice	PickAlternative	*	Milk	agent	agent-review-parser-rules-2026-11-20	R9 review PR-1 guard: milk has no product of its own, so not a list of fruits
 wt-b11-01	the remains of cold ham or tongue	PickAlternative	*	Ham	ok	rule:wording-tiers	links B11: the first alternative resolves by the harder name key ("the remains of", "cold" come off), so the line moves to it (or-first-named)
+ck27-x8-01	juice of oranges and of twenty-four lemons	Leave	*	*	ok	rule:construction	staging checkpoint 12, X8: the juice named first is the part of every fruit of the list; the lemons, which carry their own count, are no whole fruit (was Orange Juice + Lemon)
+ck27-x8-02	a little finely shredded yellow peel of lemons and oranges	Split	and-unquantified	Lemon Peel|Orange Peel	ok	rule:construction	staging checkpoint 12, X8: the peel named first is the part of every fruit of the list, so the oranges are orange peel (was Lemon Peel + Oranges)

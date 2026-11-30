@@ -20,7 +20,9 @@ namespace Nom.Orch.Services.Support
     /// pan ("line", "grease"), a time takes the verb of its own clause, neither an action set beside it ("cook, stirring
     /// now and then, until soft, about 8 minutes" is "cook 8 min") nor a lid's "covered" after a heat ("fry covered for 3
     /// minutes" is "fry 3 min"; staging checkpoint 10, V17), and a time of thawing is named so, never by a freezing word of its sentence ("After
-    /// freezing it ..., let it thaw for about 10-15 minutes" is "thaw 10 to 15 min"; staging checkpoint 9, U16). Text only: no database
+    /// freezing it ..., let it thaw for about 10-15 minutes" is "thaw 10 to 15 min"; staging checkpoint 9, U16), and a time that
+    /// is the moment a later step starts never takes that step's verb ("After 30 minutes, preheat the oven" gives no "preheat 30
+    /// min"; staging checkpoint 12, X14). Text only: no database
     /// and no model.
     /// </summary>
     public static class ProseKeyFacts
@@ -101,7 +103,9 @@ namespace Nom.Orch.Services.Support
                 if (q.Family == ProseQuantities.Temperature && Limit(q, words, sentenceStart)) continue;
                 var inOven = q.Family == ProseQuantities.Temperature
                     && words.Any(w => w.Start >= sentenceStart && w.Start < sentenceEnd && w.Text == "oven");
-                var verb = inOven ? "oven" : VerbFor(prepared, words, texts, q, sentenceStart, sentenceEnd, verbs, q.Family == ProseQuantities.Temperature ? PanWork : null);
+                var point = q.Family == ProseQuantities.Time && PointInTime(words, q, sentenceStart);
+                var verb = inOven ? "oven" : VerbFor(prepared, words, texts, q, sentenceStart, sentenceEnd, verbs, q.Family == ProseQuantities.Temperature ? PanWork : null, ahead: !point);
+                if (point && verb == null) continue;
                 var amount = q.Family == ProseQuantities.Time ? Time(q) : Temperature(q);
                 yield return verb == null ? amount : $"{verb} {amount}";
             }
@@ -127,7 +131,7 @@ namespace Nom.Orch.Services.Support
         private static bool IsDecimalPoint(string text, int index) =>
             text[index] == '.' && index > 0 && index + 1 < text.Length && char.IsDigit(text[index - 1]) && char.IsDigit(text[index + 1]);
 
-        private static string? VerbFor(string text, IReadOnlyList<Word> words, IReadOnlyList<string> texts, ProseQuantity q, int sentenceStart, int sentenceEnd, ProseVerbLexicon verbs, IReadOnlySet<string>? never = null)
+        private static string? VerbFor(string text, IReadOnlyList<Word> words, IReadOnlyList<string> texts, ProseQuantity q, int sentenceStart, int sentenceEnd, ProseVerbLexicon verbs, IReadOnlySet<string>? never = null, bool ahead = true)
         {
             string? aside = null;
             for (var i = words.Count - 1; i >= 0; i--)
@@ -144,7 +148,7 @@ namespace Nom.Orch.Services.Support
                 return GroupName(groups, words[i].Text);
             }
 
-            if (aside != null) return aside;
+            if (aside != null || !ahead) return aside;
 
             for (var i = 0; i < words.Count; i++)
             {
@@ -154,6 +158,21 @@ namespace Nom.Orch.Services.Support
 
             return null;
         }
+
+        /// <summary>Words that make a time the moment a later step starts, not how long it takes ("After 30 minutes, preheat the oven").</summary>
+        private static readonly HashSet<string> PointWords = new(StringComparer.Ordinal) { "after", "once", "within" };
+
+        /// <summary>Words that may stand between a word of <see cref="PointWords"/> and its time ("after about 30 minutes").</summary>
+        private static readonly HashSet<string> Approximately = new(StringComparer.Ordinal) { "about", "around", "approximately", "roughly", "another", "a", "further" };
+
+        /// <summary>
+        /// Whether a time is the point a later step starts ("after 30 minutes, preheat"; "once 10 minutes have passed"): such a time
+        /// belongs to the wait before it, which its own clause names or no verb does, and never to the verb after it (staging
+        /// checkpoint 12, X14: "preheat 30 min" where the 30 minutes were the chill, shown apart).
+        /// </summary>
+        private static bool PointInTime(IReadOnlyList<Word> words, ProseQuantity q, int sentenceStart) =>
+            words.Where(w => w.Start < q.Start && w.Start >= sentenceStart).Reverse().SkipWhile(w => Approximately.Contains(w.Text)).FirstOrDefault() is { } before
+            && PointWords.Contains(before.Text);
 
         /// <summary>A pan's lid on or off ("fry covered for 3 minutes", "simmer uncovered"): the verb of a time only when no other verb of its sentence comes before it (staging checkpoint 10, V17).</summary>
         private static readonly HashSet<string> LidStates = new(StringComparer.Ordinal) { "covered", "uncovered" };

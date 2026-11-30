@@ -361,6 +361,12 @@ namespace Nom.Orch.Services
                     candidateIds.Where(c => foods.ContainsKey(c.Id)).Select(c => (c.Tier, foods[c.Id])));
                 var qualified = promotes && verdict is { Outcome: LinkRecheckRules.Unproven, Candidate: not null, Class: not null } && await QualifiedAsync(verdict.Class);
                 if (qualified) verdict = verdict with { Outcome = verdict.Candidate! };
+                if (verdict.Staying is { Count: > 0 } staying)
+                {
+                    var stay = staying.Select(i => group.Lines[i]).ToHashSet();
+                    group.Lines.RemoveAll(stay.Contains);
+                    result.DriedLinesKept += stay.Count;
+                }
                 decisions.Add(new Decided(group, food, verdict, null, qualified));
             }
             var guard = await DietGuardAsync(cancellationToken);

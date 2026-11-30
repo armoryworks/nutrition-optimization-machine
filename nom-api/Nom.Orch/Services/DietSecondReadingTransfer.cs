@@ -67,6 +67,10 @@ namespace Nom.Orch.Services
         public DateTime Stamp { get; init; }
         public int Undone { get; set; }
         public int Skipped { get; set; }
+
+        /// <summary>Readings an earlier undo of the same stamp already took back and that still stand as it left them; nothing to do, and no skip.</summary>
+        public int AlreadyUndone { get; set; }
+
         public List<string> Lines { get; } = new();
     }
 
@@ -270,7 +274,7 @@ namespace Nom.Orch.Services
             return report;
         }
 
-        /// <summary>Takes back every reading the import stamped <paramref name="stamp"/> took, newest first: the reading before it is put back, or the row is removed when there was none; a reading changed since (read again by the lane, or another import) is skipped. A dry run unless <paramref name="apply"/>.</summary>
+        /// <summary>Takes back every reading the import stamped <paramref name="stamp"/> took, newest first: the reading before it is put back, or the row is removed when there was none; a reading changed since (read again by the lane, or another import) is skipped, and one an earlier undo of the stamp already took back and that still stands so is counted as already undone (staging checkpoint 11, W3). A dry run unless <paramref name="apply"/>.</summary>
         public async Task<DietReadingUndoReport> UndoImportAsync(DateTime stamp, bool apply, long personId, CancellationToken cancellationToken = default)
         {
             stamp = DateTime.SpecifyKind(stamp, DateTimeKind.Utc);
@@ -279,6 +283,14 @@ namespace Nom.Orch.Services
                 .Where(a => a.EntityType == ReadingEntityType && a.ChangeType == ImportChange && a.Timestamp == stamp)
                 .OrderByDescending(a => a.Id)
                 .ToListAsync(cancellationToken);
+            var recipeIds = entries.Select(e => e.EntityId).Distinct().ToList();
+            var undone = new HashSet<(long, string?, string?)>();
+            foreach (var chunk in recipeIds.Chunk(Chunk))
+                undone.UnionWith((await _db.AuditLogEntries.AsNoTracking()
+                        .Where(a => a.EntityType == ReadingEntityType && a.ChangeType == ImportUndoChange && a.Timestamp > stamp && chunk.Contains(a.EntityId))
+                        .Select(a => new { a.EntityId, a.PropertyName, a.OldValue })
+                        .ToListAsync(cancellationToken))
+                    .Select(a => (a.EntityId, a.PropertyName, a.OldValue)));
             var now = DateTime.UtcNow;
             foreach (var chunk in entries.Chunk(Chunk))
             {
@@ -292,6 +304,12 @@ namespace Nom.Orch.Services
                     var label = string.Create(CultureInfo.InvariantCulture, $"{entry.EntityId} {model}");
                     if (row == null || expected == null || !Same(ValueOf(row), expected))
                     {
+                        var before = LaneJournal.Read<ReadingValue>(entry.OldValue);
+                        if (undone.Contains((entry.EntityId, entry.PropertyName, entry.NewValue)) && (before == null ? row == null : row != null && Same(ValueOf(row), before)))
+                        {
+                            report.AlreadyUndone++;
+                            continue;
+                        }
                         report.Skipped++;
                         if (report.Lines.Count < ShownLines) report.Lines.Add($"skipped {label}: changed since");
                         continue;

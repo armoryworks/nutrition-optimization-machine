@@ -2,7 +2,7 @@ import { Component, inject, signal, computed, OnInit, DestroyRef, ChangeDetectio
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { DatePipe, DecimalPipe } from '@angular/common';
 import { RouterLink } from '@angular/router';
-import { Observable } from 'rxjs';
+import { Observable, tap } from 'rxjs';
 
 import { FormControl, FormGroup, ReactiveFormsModule, Validators } from '@angular/forms';
 import { MatButtonModule } from '@angular/material/button';
@@ -90,6 +90,7 @@ export class ScrapingSources implements OnInit {
   removal = signal<RecipeRemovalStatus | null>(null);
   removalResult = signal<RecipeRemovalReport | null>(null);
   backupTaken = new FormControl(false, { nonNullable: true });
+  private purgePlan: { sourceId: number | null; planSignature: string } | null = null;
   /** Source id whose written-permission form is open. */
   permissionFor = signal<number | null>(null);
   permissionError = signal('');
@@ -176,7 +177,20 @@ export class ScrapingSources implements OnInit {
       this.errorMessage.set('A purge cannot be undone: confirm that a database backup was taken first.');
       return;
     }
-    this.removalRequest(this.scrapingSourceService.purgeRecipes(sourceId, apply, apply && this.backupTaken.value), apply);
+    const plan = this.purgePlan;
+    if (apply && (!plan || plan.sourceId !== sourceId)) {
+      this.errorMessage.set('Take the purge dry run of this batch first: a purge applies only the batch its dry run planned.');
+      return;
+    }
+    this.purgePlan = null;
+    this.removalRequest(
+      this.scrapingSourceService.purgeRecipes(sourceId, apply, apply && this.backupTaken.value, apply ? plan!.planSignature : null).pipe(
+        tap((result) => {
+          if (!apply && !result.refused && result.planSignature) this.purgePlan = { sourceId, planSignature: result.planSignature };
+        }),
+      ),
+      apply,
+    );
   }
 
   removalSkipped(result: RecipeRemovalReport): string[] {

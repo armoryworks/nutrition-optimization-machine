@@ -69,6 +69,8 @@ The code is what golden files and reports name.
 | `units` | with lines: the food weighs under 90 % of them, or more than 5 % are liquid measures (gill, pint, gallon, glass, ml) on a dry food | wordings check 6 |
 | `grams` | with lines and a bound: more than 2 % of the lines weigh more than the 99th percentile of their category | wordings check 6 |
 | `period-sense` | a lone answer for a book's wording of one food word whose lines in the corpus sit on unrelated foods (`link-gate/16`, below) | staging checkpoint 10, V5 |
+| `made-product` | the wording names the made product the target is only as the use its food is prepared for ("apple prepared as for apple pie" on Apple Pie), or a food of the wording is only one of the foods the target is a mix of ("sugar syrup" on "Syrups, table blends, corn, refiner, and sugar"; `link-gate/17`, below) | staging checkpoint 11, W5 |
+| `addition` | the target is a made dish whose entry adds a food after "with" that the wording does not name ("1 can lentil soup" on "Soup, lentil with ham"; `link-gate/17`, below) | staging checkpoint 11, W5 |
 
 A target that is the default food of the wording is spared the variety rules (`state`, `lead-noun`,
 `percent`, `generic`): the staple entry of the wording, or, when the wording is only its food words
@@ -168,6 +170,39 @@ yellow beans.
   `senses` gives `book` or `web` and then `food|category|lines` for each food the corpus's lines of the word sit on
   (`-` for an uncurated food). Records re-scored (`scores/link-gate.json`, `scores/wording-tiers.json`,
   `scores/link-recheck-classes.json`): figures unchanged, since no judged pair carries senses.
+
+### `link-gate/17` (staging checkpoint 11, W5; staging checkpoint 12, X12)
+
+Three of 45 fresh accepts were wrong: `sugar syrup, hot` on Table Syrup, `1 can lentil soup` on the lentil soup with
+ham, and `1½ pt. apple prepared as for apple pie` on Apple Pie. A preparation of a food is not a made product of that
+name, and a dish with a named addition is not the plain dish. Each rule holds any answer but a drink's sense identity.
+
+- **`made-product`, a purpose phrase**: "as for", "for", "for a", "for making" or "for use in" followed within two words
+  by a made-product word (`ProductLeads`: pickle, sauce, soup, pie, jam, jelly, relish, pudding, salad, dressing, gravy,
+  stew, cake) names what the food is prepared for. When the wording before the phrase names a food and not the product,
+  and the target is that product (its own name ends in the word, or its entry's lead is the word alone: "Pie, apple"),
+  the pair is held: the food is the apples, not the pie. A part of the product ("crust as for pies" on Pie crust) and a
+  reference to it ("recipe for short cake") pass.
+- **`made-product`, one food of a mix**: an entry that lists three or more foods in one-word segments ending "and
+  ..." ("Syrups, table blends, corn, refiner, and sugar", "Oil, corn, peanut, and olive", "Sausage, turkey, pork, and
+  beef") is a mix; a food word of the wording that the entry and the food's own name give only in that list is one
+  part of it, so "sugar syrup" (a syrup a cook makes of sugar) and "corn syrup" are held on the table blend.
+- **`addition`**: for a target led by a made product, a food the entry adds after "with" (a word that leads foods of its
+  own in the catalog) that the wording lacks holds the pair: lentil soup is not lentil soup with ham, bean soup not bean
+  soup with ham. A medium of preparation ("prepared with equal volume water") and salt, water, sugar and added nutrients
+  set no dish apart.
+- **`fresh-herb`**: on a spice sold only as a dried seed, aril or bark (nutmeg, mace, allspice, cinnamon, cardamom, cumin,
+  caraway) "fresh" and "freshly" are no cue, as on black and white pepper: "fresh nutmeg" is nutmeg freshly grated
+  (staging checkpoint 12, X12; the re-check's side is in `link-recheck.md`).
+- Replayed over the 1,453 accepts the link-holds report listed at checkpoint 11 (frozen catalog, no lines), the rules hold
+  8 more, each one of the kinds above: the three wrong ones of W5 and five more cook's syrups of sugar ("syrup of sugar",
+  "a teacupful of plain sugar syrup", "a thick sugar syrup", "sugar four ounces in syrup", "sugar syrup") on the table
+  blend. A first cut also held "crust as for pies" on pie crust and "recipe for short cake" on shortcake; the product
+  test and the reference words above let them through (golden `ck27-lg-crust-as-for-pies`,
+  `ck27-lg-recipe-for-short-cake`).
+- Golden rows `ck27-lg-*` (`link-gate.tsv`, rule-given). Records re-scored: `scores/link-gate.json` (3,744 of 7,664
+  agreeing, 2,358 accepted, 99.6 % judged right, the same 10 false accepts, no pair regressed),
+  `scores/wording-tiers.json` (figures unchanged) and `scores/link-recheck-classes.json` (figures unchanged).
 
 ## Signature
 

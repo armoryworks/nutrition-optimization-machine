@@ -897,7 +897,10 @@ its own proposal, then the proposals withdrawn with a retired food, which read w
 again. Each recipe's line entries read and write only that recipe's lines and journals, and of foods only
 whether one is live, so they go whole into the later parts. Each copy is given the foods as the food parts
 before it left them (a line moved back needs its food live, and the retirement's undo, which the apply runs
-before the older line entries, brings it back). The counts are the sum of the parts' and equal the apply's. One copy for the whole window held
+before the older line entries, brings it back). A compound split's entry names its foods as `"i"` in its
+journal rows, and the copy is given those foods too: the food a split line came from may be on no line any
+more, and without it the dry run skipped the unsplit its apply made (staging checkpoint 12, X5: C6's dry run
+said 1,827 skips, the apply made none). The counts are the sum of the parts' and equal the apply's. One copy for the whole window held
 every recipe a later entry still named, and the in-memory store reads a whole table for every query, so the
 dry run grew with the square of the window (staging checkpoint 4, P16: T1 took 1,969 s at 440 % CPU and
 1.5 GiB on the API host). On a generated window of 6,000 line entries over 3,000 recipes, each recipe
@@ -1193,7 +1196,14 @@ left alone by reason. `apply` requires the rules it may use, so each rule rolls 
 Split into one row per food (each part line is the source line with words deleted, never added):
 
 - `and-salt-pepper`: unquantified salt and pepper in any order or spelling; both rows unmeasured.
-- `and-unquantified`: an unquantified list of two to four names that are each a different curated food.
+- `and-unquantified`: an unquantified list of two to four names that are each a different curated food. A juice,
+  zest, rind or peel named "of" the first fruit is the part of every later fruit that names no part of its own ("juice of
+  lemons and oranges" is lemon juice and orange juice, "peel of lemons and oranges" lemon peel and orange peel; staging
+  checkpoint 12, X8): each later part line keeps the part phrase, and a list whose later part the catalog does not hold
+  as that part ("juice of lemons and of grapes") or that reads back to another food is left alone. A later name takes the
+  part only by kind: it says "of" itself, the catalog holds that part of it, or it is a food counted in pieces as fruits
+  are; a food of another kind keeps its own name ("juice of lemons and salt" is lemon juice and salt, "juice of a lemon and
+  honey" lemon juice and honey).
 - `and-each`: "1 cup each flour and sugar"; every row gets the full amount.
 - `own-quantity`: "2 tablespoons butter and 2 tablespoons flour"; each row keeps its own amount.
 - `part-pair`: "rind and juice of 1 lemon"; the juice and the peel each get the fruit count.
@@ -1290,8 +1300,15 @@ like every other change of the pass, so `startup-fills/undo` takes them back; th
 entry, so an undone row is filled again on the next start. The pass ends with the log line
 
 ```
-Scraped recipe repair done in <m>m: <n> recipes, <r> rows repaired (<s> of them re-read on their stated unit), ... <h> recipes left alone because a journaled line operation holds their lines
+Scraped recipe repair done in <m>m: <n> recipes, <r> rows repaired (<s> of them re-read on their stated unit), ... <c> cleared RequiresRevision, <f> moved to RequiresRevision (journaled as StartupRevet), <h> recipes left alone because a journaled line operation holds their lines
 ```
+
+The pass re-vets the recipes no person has reviewed, and a status it changes is journaled: one
+`audit."AuditLogEntry"` row per recipe, `EntityType` `Recipe`, `ChangeType` `StartupRevet`,
+`PropertyName` `CurationStatusId`, `OldValue` the status before, `NewValue` the status after with the
+vetting issues; the recipe's `LastModifiedDate` is set (staging checkpoint 12, X11: a restart moved nine
+waiting recipes to RequiresRevision with no trace, and the done line counted only the cleared ones). A
+restart proof that compares statuses reads the `StartupRevet` entries of the start for the ones that moved.
 
 Two rules make it safe to restart the API between any apply and its undo:
 
@@ -1486,15 +1503,35 @@ corn meal and flour") takes no rule and stays untrusted. Nothing is deleted. Eac
 `IngredientAlias`, `ChangeType` `AliasTrust`, `EntityId` the food, `PropertyName`
 `SourceContext`, `OldValue` the alias text, `NewValue` the context written. Running it again
 only looks at what is still without a context.
-`POST api/FoodCatalog/aliases/classify/undo?sinceUtc=<time>` sets each alias marked at or after
-the time back to no context and removes its journal entry; an alias whose context has changed
-since is skipped and its entry kept. The same by SQL:
+
+The marks are written in batches of whole foods (at most 500 aliases, `AliasBatchSize`, unless one food
+has more): each batch is one statement that writes its aliases and their journal entries in its own
+transaction, under one journal stamp (`Timestamp`), listed in the answer's `stamps`. The alias trigger
+of the diet store is a statement trigger that writes every recipe on each written food to the write log,
+so a batch writes each recipe of each of its foods once, and no food is in two batches (staging
+checkpoint 12, X3: the apply then wrote one statement per alias, 500 aliases on 30 foods wrote 3.55 million
+write-log rows, and the second chunk timed out; 7,000 aliases on foods in 100,000 recipes now take about
+1.5 s on the Postgres store test, one write-log row per recipe and food). The dry run gives the apply's
+figures, `batches` included. A run cut off keeps the batches it committed; running it again marks the
+rest. `POST api/FoodCatalog/aliases/classify/undo?sinceUtc=<time>` (or `stamp=<one batch's stamp>`)
+is a dry run unless `apply=true` (it applied at once before checkpoint 12); it sets each alias marked at
+or after the time (or in that batch) back to no context and removes its journal entry, in batches of
+whole foods too; an alias whose context has changed since is skipped and its entry kept, and the dry run
+counts what the apply restores and skips. The same by SQL:
 `UPDATE recipe."IngredientAlias" SET "SourceContext" = NULL WHERE "SourceContext" LIKE 'deterministic:recheck:%';`.
 
 Measured on staging on 2026-11-19: of 32,841 live aliases with no context, the rules confirm
 7,312 (name-key 4,967, name-match 1,845, staple 500), name another food for 875 and are silent
 on 24,654. In the lines judged on 2026-11-12 a rule-confirmed alias was right for 98.8 % of
 lines and an unconfirmed one for about half.
+
+**Pending link groups.** `GET api/FoodCatalog/proposals/link-groups?source=ai&limit=500&skip=<n>` lists the
+pending USDA links grouped by the food they point at, most recipe lines first, then most proposals, then the
+target's id, a page of at most 500 groups after the first `skip`; page until a page is shorter than `limit`
+(staging checkpoint 12, X9: the listing stopped at 500 groups and the reference group, tied at 55 uses, was
+past it). Admin → Food Catalog, "USDA links by food", shows 200 groups a page with previous and next (review
+CK27P1-3). `POST .../link-groups/<target>/apply` applies one group by its target, in transactions of 100 picks whose
+food triggers log and hold each recipe on the target once (`diet-gate.md`, "Link groups and their undo").
 
 ### Line labels and model quantities: veto and correction — BUILT ✅
 The line classification lane labels unquantified lines as an ingredient or as something that

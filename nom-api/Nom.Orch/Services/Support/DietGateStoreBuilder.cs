@@ -166,7 +166,7 @@ namespace Nom.Orch.Services.Support
             return (titleWords.ToArray(), methodWords.ToArray(), lost);
         }
 
-        internal sealed record LineWords(long IngredientId, int[] Words, bool Read, int Group = -1, bool Reference = false, bool Choice = false, bool Unproven = false);
+        internal sealed record LineWords(long IngredientId, int[] Words, bool Read, int Group = -1, bool Reference = false, bool Choice = false, bool Unproven = false, bool Marked = false);
 
         internal sealed record Words(DietFoodWords.Table Table, long Signature)
         {
@@ -251,8 +251,8 @@ namespace Nom.Orch.Services.Support
             /// <summary>Whether the set is a severe set of an allergy type (<see cref="Spec.Allergy"/>), which the allergy tier holds while its setting is on.</summary>
             public bool Allergy { get; set; }
 
-            /// <summary>The second reader's answer the allergy tier reads for the set (<see cref="CoverSecond"/>): its own type's, or that of a type the reader reads whose criteria cover the set's; -1 for none.</summary>
-            public int TierIndex { get; set; } = -1;
+            /// <summary>The second reader's answers the allergy tier reads for the set, together (<see cref="CoverSecond"/>): its own type's, that of a type the reader reads whose criteria cover the set's, or those of the types whose criteria together cover it; empty for none, where condition (c) does not apply.</summary>
+            public int[] TierIndexes { get; set; } = Array.Empty<int>();
 
             public bool Building => Row.State == DietGateStore.Building;
 
@@ -767,15 +767,17 @@ namespace Nom.Orch.Services.Support
 
         /// <summary>
         /// The links an unproven lane made, by food and wording: the applied model picks (<c>ai:</c> link proposals, the lane
-        /// the re-check has not proven, staging checkpoint 7's draws: "Protose" on Fresh Coconut Meat), less the wordings a
-        /// verified wording row gives that same food. A line on such a link whose text names a word no curated food knows
+        /// the re-check has not proven, staging checkpoint 7's draws: "Protose" on Fresh Coconut Meat) that no person applied
+        /// (a pick a person reviewed and applied is confirmed by that person), less the wordings a verified wording row gives
+        /// that same food. A line on such a link whose text names a word no curated food knows
         /// (a brand or trade name no rule knows) is read by its words, not as the food its link sits on.
         /// </summary>
         internal static async Task<IReadOnlyList<(long Food, string Wording)>> UnprovenAsync(ApplicationDbContext db, CancellationToken cancellationToken)
         {
             var picks = await db.FoodCatalogProposals.AsNoTracking()
                 .Where(p => p.Field == FoodCatalogReviewService.FdcLinkField && p.Status == Nom.Data.Curation.FoodProposalStatus.Applied && p.Source.StartsWith("ai:")
-                    && p.ProposedValue != null && p.CurrentValue != null)
+                    && p.ProposedValue != null && p.CurrentValue != null
+                    && (p.ReviewedByPersonId == null || p.ReviewedByPersonId == SystemConstants.SystemPersonId))
                 .Select(p => new { p.CurrentValue, p.ProposedValue })
                 .ToListAsync(cancellationToken);
             var verified = (await db.IngredientWordings.AsNoTracking()
@@ -1077,18 +1079,52 @@ namespace Nom.Orch.Services.Support
         }
 
         /// <summary>
-        /// The second reader's answer each allergy set is read by in the allergy tier: its own type's where the reader reads the
-        /// type, otherwise the answer for a severe type the reader reads whose criteria cover the set's (<see cref="DietTypeCoverage.Covers"/>:
-        /// a recipe clearly free of tree nuts is free of almonds; Soybean Allergy keeps out what Soy Allergy does), the lowest such
-        /// answer; -1 where no type the reader reads covers it (Corn, Mustard, Coconut), so the set is never cleared by the pair.
-        /// What a type restricts decides, never its name.
+        /// The second reader's answers each allergy set is read by in the allergy tier (<see cref="SecondCover"/>). What a type
+        /// restricts decides, never its name.
         /// </summary>
         internal static void CoverSecond(IReadOnlyList<SetState> sets)
         {
-            var read = sets.Where(s => s.Spec.Severe && s.SecondIndex >= 0).OrderBy(s => s.SecondIndex).ToList();
+            var read = sets.Where(s => s.Spec.Severe && s.SecondIndex >= 0).Select(s => (s.SecondIndex, (IReadOnlyCollection<DietDataCriterion>)s.Spec.Criteria)).ToList();
             foreach (var set in sets)
-                set.TierIndex = set.SecondIndex >= 0 || !set.Allergy ? set.SecondIndex
-                    : read.FirstOrDefault(r => DietTypeCoverage.Covers(r.Spec.Criteria, set.Spec.Criteria))?.SecondIndex ?? -1;
+                set.TierIndexes = !set.Allergy ? (set.SecondIndex >= 0 ? new[] { set.SecondIndex } : Array.Empty<int>()) : SecondCover(read, set.SecondIndex, set.Spec.Criteria);
+        }
+
+        /// <summary>
+        /// The answers of the second reader that together cover a type, in ascending order: its own where the reader reads it,
+        /// otherwise the lowest answer of a type the reader reads whose criteria cover the type's (<see cref="DietTypeCoverage.Covers"/>:
+        /// a recipe clearly free of tree nuts is free of almonds; Soybean Allergy keeps out what Soy Allergy does), otherwise the fewest
+        /// answers that together cover each of the type's criteria, each next one the answer that covers most of those left
+        /// (Nut Allergy: the Tree Nut and the Peanut answers, both of which must call the recipe free). Where some criterion of
+        /// severity below 4 no answer covers, the answers that cover the type's criteria of severity 4 and up, so a mild
+        /// criterion never takes from the set of all criteria an answer its severe set is read by. Empty where some criterion of
+        /// severity 4 and up no answer covers (Corn, Mustard, Coconut, Alpha-Gal): no reading of the pair speaks for that type,
+        /// so condition (c) does not apply to it and it is decided by (a), (b) and the third reading. A part covered only by
+        /// dishes' names ("%tortilla%" by Celiac Disease, "%taquito%" by Milk Allergy, both criteria of Corn Allergy) is no cover:
+        /// those answers say nothing of corn.
+        /// </summary>
+        internal static int[] SecondCover(IReadOnlyList<(int Index, IReadOnlyCollection<DietDataCriterion> Criteria)> read, int ownIndex, IReadOnlyCollection<DietDataCriterion> criteria)
+        {
+            if (ownIndex >= 0) return new[] { ownIndex };
+            var cover = Cover(read, criteria);
+            return cover.Length > 0 || !criteria.Any(c => c.Severity < 4) || criteria.Where(c => c.Severity >= 4).ToList() is not { Count: > 0 } severe ? cover : Cover(read, severe);
+        }
+
+        private static int[] Cover(IReadOnlyList<(int Index, IReadOnlyCollection<DietDataCriterion> Criteria)> read, IReadOnlyCollection<DietDataCriterion> criteria)
+        {
+            var ordered = read.OrderBy(r => r.Index).ToList();
+            foreach (var r in ordered)
+                if (DietTypeCoverage.Covers(r.Criteria, criteria)) return new[] { r.Index };
+            var left = criteria.Where(c => c.NutrientId != null || c.LikePattern != null || c.WordPattern != null).ToList();
+            var covered = ordered.Select(r => left.Where(c => DietTypeCoverage.Covers(r.Criteria, new[] { c })).ToHashSet()).ToList();
+            if (left.Count == 0 || left.Any(c => !covered.Any(s => s.Contains(c)))) return Array.Empty<int>();
+            var indexes = new SortedSet<int>();
+            while (left.Count > 0)
+            {
+                var best = Enumerable.Range(0, ordered.Count).OrderByDescending(i => left.Count(covered[i].Contains)).ThenBy(i => ordered[i].Index).First();
+                indexes.Add(ordered[best].Index);
+                left.RemoveAll(covered[best].Contains);
+            }
+            return indexes.ToArray();
         }
 
         /// <summary>The allergy types of the severe sets of the given specs, in ascending order: part of every recipe's fingerprint while the allergy tier is on, so a type classed anew decides every recipe again.</summary>
@@ -1272,7 +1308,8 @@ namespace Nom.Orch.Services.Support
                 var known = words.Table.Read(text);
                 var unproven = words.Unproven.TryGetValue(line.IngredientId, out var links) && OnUnprovenLink(line.RawLine, links);
                 if (!read && known.Length > 0 && known.All(w => w < 0) && unproven) read = true;
-                result[i] = new LineWords(line.IngredientId, known, read, read ? GroupOf(line, food, words) : -1, line.LineKind == RecipeIngredientLineKind.Reference, DietRecipeText.LeavesChoice(line.RawLine) || (read && LinkRecheckRules.HasFreeMarker(line.RawLine)), unproven);
+                result[i] = new LineWords(line.IngredientId, known, read, read ? GroupOf(line, food, words) : -1, line.LineKind == RecipeIngredientLineKind.Reference, DietRecipeText.LeavesChoice(line.RawLine) || (read && LinkRecheckRules.HasFreeMarker(line.RawLine)), unproven,
+                    unproven && LinkRecheckRules.HasFreeMarker(line.RawLine));
             }
             return result;
         }
@@ -1640,23 +1677,39 @@ namespace Nom.Orch.Services.Support
 
         /// <summary>
         /// The allergy tier's hold of a recipe the rules find clear for a severe set of an allergy type (<see cref="DietAllergyTier"/>),
-        /// each failed condition by its own reason, in order: a line read by its words or on an unproven link, not complete, not both second readings
-        /// clearly free, no current third reading that calls it clear; null when every condition holds.
+        /// each failed condition by its own reason, in order: a line read by its words; a line on an unproven link whose own words
+        /// do not read clearly free for the set (<see cref="LinkWordsClear"/>); not complete; not both second readings clearly free
+        /// by the answers that cover the type (none for a type no answer covers); no current third reading that calls it clear;
+        /// null when every condition holds.
         /// </summary>
         internal static Flag? Tiered(Reading reading, TierReading tier, SetState set)
         {
             foreach (var line in reading.Words)
-                if (line.Read || line.Unproven) return new Flag(DietVerdict.Unknown, DietFlagReason.AllergyWords, line.IngredientId, null);
+                if (line.Read) return new Flag(DietVerdict.Unknown, DietFlagReason.AllergyWords, line.IngredientId, null);
+            foreach (var line in reading.Words)
+                if (line.Unproven && !LinkWordsClear(line, set)) return new Flag(DietVerdict.Unknown, DietFlagReason.AllergyLinkWords, line.IngredientId, null);
             if (reading.Referral || reading.Judged.Length > 0 || tier.Lost || reading.DishHolds.Count > 0 || reading.DoughLost || reading.FlourLost || reading.LostDish != null
                 || reading.MethodFood != null || reading.NutRules.Length > 0 || tier.TitleWords.Any(w => NamesUncarried(set, w, false)) || tier.MethodWords.Any(w => NamesUncarried(set, w, true)))
                 return new Flag(DietVerdict.Unknown, DietFlagReason.AllergyIncomplete, null, null);
-            if (set.TierIndex < 0) return new Flag(DietVerdict.Unknown, DietFlagReason.AllergyNotSecondRead, null, null);
-            if (tier.Pair.Length == 0) return new Flag(DietVerdict.Unknown, DietFlagReason.SecondUnread, null, null);
-            if (tier.Pair[set.TierIndex] != 'f') return new Flag(DietVerdict.Unknown, DietFlagReason.SecondReader, null, null);
+            if (set.TierIndexes.Length > 0)
+            {
+                if (tier.Pair.Length == 0) return new Flag(DietVerdict.Unknown, DietFlagReason.SecondUnread, null, null);
+                if (set.TierIndexes.Any(i => tier.Pair[i] != 'f')) return new Flag(DietVerdict.Unknown, DietFlagReason.SecondReader, null, null);
+            }
             if (Array.BinarySearch(tier.ThirdRead, set.Spec.TypeId) < 0) return new Flag(DietVerdict.Unknown, DietFlagReason.ThirdUnread, null, null);
             if (Array.BinarySearch(tier.ThirdClear, set.Spec.TypeId) < 0) return new Flag(DietVerdict.Unknown, DietFlagReason.ThirdReader, null, null);
             return null;
         }
+
+        /// <summary>
+        /// Whether a line on a curated food by an unproven link (<see cref="UnprovenAsync"/>) reads clearly free for the set by its
+        /// own words, as the rules read a line no curated food decides (owner's answer of 2026-11-30): every food word of it known
+        /// only on plain foods the set leaves clear, no kind of the set, no free-of marker ("vegan butter"), no choice left to the
+        /// cook and not a reference to another recipe. A word not understood, known on both sides or flagged, or a line that
+        /// names no food word, is not.
+        /// </summary>
+        internal static bool LinkWordsClear(LineWords line, SetState set) =>
+            set.Vocabulary is { } vocabulary && !line.Marked && !line.Reference && !line.Choice && vocabulary.Read(line.Words).Value == DietFoodWords.WordClass.Clear;
 
         /// <summary>
         /// Whether a word a recipe's title or method names, and no line carries, is a food the lines lost for the set: a word the

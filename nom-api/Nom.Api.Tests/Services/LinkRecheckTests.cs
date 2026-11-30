@@ -261,6 +261,34 @@ namespace Nom.Api.Tests.Services
         }
 
         [Fact]
+        public async Task A_line_that_asks_for_the_dried_herb_stays_on_it_while_the_fresh_lines_of_its_wording_leave()
+        {
+            using var proven = LinkRecheckRules.AssumeProven(LinkGate.FreshHerb);
+            await using var db = NewContext();
+            var oregano = Food("Dried Oregano", "Spices, oregano, dried", "171328", 2);
+            db.Ingredients.Add(oregano);
+            await db.SaveChangesAsync();
+            db.IngredientAliases.Add(new IngredientAliasEntity { IngredientId = oregano.Id, AliasName = "oregano leaves", SourceContext = IngredientAliasTrust.RecheckPrefix + "name-match" });
+            var pizza = Scraped("Pizza", (oregano, "2 tablespoons oregano leaves"));
+            var sauce = Scraped("Sauce", (oregano, "1/2 teaspoon oregano leaves (dried)"));
+            db.Recipes.AddRange(pizza, sauce);
+            await db.SaveChangesAsync();
+            var service = Recheck(db);
+            var before = await FingerprintAsync(db);
+
+            var dry = await service.RunAsync(LinkRecheckRules.PartHerb);
+            (dry!.LinesUnlinked + dry.LinesMoved, dry.DriedLinesKept).Should().Be((1, 1));
+
+            var run = await service.RunAsync(LinkRecheckRules.PartHerb, apply: true);
+            (run!.LinesUnlinked + run.LinesMoved, run.DriedLinesKept).Should().Be((1, 1), "the apply is its dry run");
+            (await FoodOfAsync(db, pizza.Id, "2 tablespoons oregano leaves")).Should().NotBe(oregano.Id, "leaves by the tablespoon are the fresh herb, not the dried spice");
+            (await FoodOfAsync(db, sauce.Id, "1/2 teaspoon oregano leaves (dried)")).Should().Be(oregano.Id, "staging checkpoint 12, X12 (42120): the line says dried");
+
+            await service.UndoAsync(run.Stamp!.Value, apply: true);
+            (await FingerprintAsync(db)).Should().Be(before);
+        }
+
+        [Fact]
         public async Task The_part_and_herb_set_moves_whole_potatoes_off_the_skins_and_takes_a_fresh_herb_off_the_dried_spice()
         {
             using var none = LinkRecheckRules.AssumeProven();

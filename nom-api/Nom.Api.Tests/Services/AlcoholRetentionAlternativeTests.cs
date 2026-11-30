@@ -62,9 +62,9 @@ namespace Nom.Api.Tests.Services
         }
 
         [Fact]
-        public void The_reader_is_version_twelve()
+        public void The_reader_is_version_thirteen()
         {
-            AlcoholRetention.Version.Should().Be("alcohol-retention/12");
+            AlcoholRetention.Version.Should().Be("alcohol-retention/13");
         }
     }
 }

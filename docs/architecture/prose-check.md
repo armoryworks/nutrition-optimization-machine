@@ -348,7 +348,10 @@ meal plans.
   it ..., let it thaw for about 10-15 minutes" gave `freeze 10 to 15 min`). Since staging checkpoint 10 (V17: 2 of 10
   walked recipes) a time takes the verb of its own clause: not an "-ing" action set beside it by a comma (a cooking time
   with "stirring occasionally" before it was `mix 6 min`), nor a lid's "covered" or "uncovered" after a heat (a fry time
-  "covered" was `cover 2 min`); either is the verb only when its sentence names no other. The
+  "covered" was `cover 2 min`); either is the verb only when its sentence names no other. Since staging checkpoint 12 (X14)
+  a time that is the moment a later step starts ("After 30 minutes, preheat the oven") never takes that step's verb: it
+  takes a verb of its own clause before it ("after simmering for 20 minutes" is `simmer 20 min`) or is no fact (it was
+  `preheat 30 min`, the 30 minutes being the chill shown apart). The
   ingredient lines are served with their HTML entities read (`ProseWithholding.Shown`: "&frac14;" is ¼), and so are
   the drink lines of the alcohol note and the diet match (U15: the note served "1 &frac12; ounces clear rum"). The recipe page shows them with "Full method
   at example.com" and the note "We're writing this method in our own words."
@@ -485,7 +488,9 @@ undone, is tagged with a lane version starting `v4-`, `ProseLanePrompts.IsWholeM
   "n | check 8 stock M: queue figure: ..."). The lane takes approved withheld recipes first, then the others, each
   by that figure, most first. No showing decision depends on it, and the repair-by-sentence mode is gone. The figures
   of recipes already withheld are set only by an apply that withholds every earlier paraphrase still shown, so a
-  trial apply of a batch writes no more than its batch.
+  trial apply of a batch writes no more than its batch. Writing only a queue figure, and the undo of one, leaves the
+  recipe's `LastModifiedDate` and `LastModifiedByPersonId` as they were (staging checkpoint 11, W13: the API key's
+  person became the editor of 1,744 recipes whose only change was the figure, and the undo left it).
 - The apply withholds approved recipes first, then the most copied, in batches of 500, each journaled as
   `ProseWithhold` "check 8 stock M: earlier paraphrase, withheld until reworded as a whole: <verdict>: <finding>";
   a withhold clears an unsure mark (journaled). The undo by stamp (`POST /api/ProseRewrite/recheck/undo`) releases

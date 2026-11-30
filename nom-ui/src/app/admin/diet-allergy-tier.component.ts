@@ -7,7 +7,7 @@ import { MatIconModule } from '@angular/material/icon';
 import { MatProgressSpinnerModule } from '@angular/material/progress-spinner';
 import { ErrorBanner } from '../shared/components/error-banner/error-banner.component';
 import { DietAdminService } from '../core/services/diet-admin.service';
-import { DietAllergyTierReport } from '../core/models/diet-admin.model';
+import { DietAllergyTierReport, DietAllergyTierTypeCount } from '../core/models/diet-admin.model';
 
 /**
  * The severe diet tiers at a glance: whether the second reader's gate and the
@@ -30,6 +30,10 @@ export class DietAllergyTier implements OnInit {
   report = signal<DietAllergyTierReport | null>(null);
   loading = signal(true);
   errorMessage = signal('');
+
+  rowId(t: DietAllergyTierTypeCount): string {
+    return t.minimumSeverity ? `${t.typeId}-${t.minimumSeverity}` : `${t.typeId}`;
+  }
 
   ngOnInit(): void {
     this.load();

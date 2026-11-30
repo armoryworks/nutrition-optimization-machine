@@ -54,6 +54,8 @@ namespace Nom.Import.Services
         public const string AliasEntityType = "IngredientAlias";
         public const string RunEntityType = CatalogAdmissionRule.RunEntityType;
         public const string UndoOfProperty = "UndoOf";
+        public const string ChangedSkip = "changed since the run";
+        public const string PurgedPickSkip = "purged with its recipe: a recipe purge deleted its wording for good, so it is not put back";
         public const int MaxChangedFoods = 10_000;
         public const decimal MinEnergyPassRate = 0.99m;
         public const decimal MaxAuditHoldShare = 0.01m;
@@ -370,7 +372,8 @@ namespace Nom.Import.Services
         /// journal is kept, and each value the undo puts back is journaled as
         /// <see cref="UndoChangeType"/> under the undo's own stamp, so the undo can itself be undone.
         /// The run may be an admission run, an undo, or a category grouping that journals
-        /// <see cref="GroupChangeType"/>.
+        /// <see cref="GroupChangeType"/>. Every skip is counted by its reason; a pick a recipe purge rewrote (its value or the
+        /// run's journal of it replaced by the purge's hash) is left with that reason, never put back (staging checkpoint 11, W12).
         /// </summary>
         public async Task<AdmissionUndoReport> UndoAsync(DateTime stamp, bool dryRun, CancellationToken ct = default)
         {
@@ -418,7 +421,7 @@ namespace Nom.Import.Services
                         if (alias == null || alias.SourceContext != IngredientLinkService.UsdaDescriptionContext)
                         {
                             if (alias == null && TakenBack(entry)) report.AlreadyUndone++;
-                            else report.Skipped++;
+                            else Skip(report, ChangedSkip);
                             continue;
                         }
                         report.DescriptionsRemoved++;
@@ -430,7 +433,7 @@ namespace Nom.Import.Services
                             .AnyAsync(a => a.IngredientId == entry.EntityId && a.AliasName == entry.OldValue, ct))
                         {
                             if (entry.OldValue != null && TakenBack(entry)) report.AlreadyUndone++;
-                            else report.Skipped++;
+                            else Skip(report, ChangedSkip);
                             continue;
                         }
                         report.DescriptionsRestored++;
@@ -453,10 +456,21 @@ namespace Nom.Import.Services
                 {
                     var withdrawn = entry.NewValue == bool.TrueString;
                     var pick = await _db.FoodCatalogProposals.IgnoreQueryFilters().FirstOrDefaultAsync(p => p.Id == entry.EntityId, ct);
+                    if (Purged(entry.OldValue) || Purged(entry.NewValue) || Purged(pick?.CurrentValue))
+                    {
+                        Skip(report, PurgedPickSkip);
+                        report.Lines.Add($"left     pick #{entry.EntityId}: {PurgedPickSkip}");
+                        continue;
+                    }
                     if (pick == null || pick.IsDeleted != withdrawn)
                     {
                         if (pick != null && TakenBack(entry)) report.AlreadyUndone++;
-                        else report.Skipped++;
+                        else
+                        {
+                            var why = pick == null ? "no longer there" : ChangedSkip;
+                            Skip(report, why);
+                            report.Lines.Add($"left     pick #{entry.EntityId}: {why}");
+                        }
                         continue;
                     }
                     if (withdrawn) report.PicksRestored++;
@@ -478,7 +492,7 @@ namespace Nom.Import.Services
                         report.AlreadyUndone++;
                         continue;
                     }
-                    report.Skipped++;
+                    Skip(report, ChangedSkip);
                     report.Lines.Add($"left     #{entry.EntityId} {food?.Name}: {entry.PropertyName} changed since the run");
                     continue;
                 }
@@ -786,6 +800,14 @@ namespace Nom.Import.Services
             }
         }
 
+        private static bool Purged(string? value) => value != null && value.StartsWith(RecipeRemovalService.PurgedValuePrefix, StringComparison.Ordinal);
+
+        private static void Skip(AdmissionUndoReport report, string reason)
+        {
+            report.Skipped++;
+            report.SkippedByReason[reason] = report.SkippedByReason.GetValueOrDefault(reason) + 1;
+        }
+
         public sealed class AdmissionUndoReport
         {
             public bool DryRun { get; set; }
@@ -800,6 +822,9 @@ namespace Nom.Import.Services
             public int PicksRestored { get; set; }
             public int PicksWithdrawn { get; set; }
             public int Skipped { get; set; }
+
+            /// <summary>The skips by their reason (<see cref="ChangedSkip"/>, <see cref="PurgedPickSkip"/>, or a pick no longer there).</summary>
+            public Dictionary<string, int> SkippedByReason { get; } = new(StringComparer.Ordinal);
 
             /// <summary>Values an earlier undo of the same run already took back and that still stand as it left them; nothing to do.</summary>
             public int AlreadyUndone { get; set; }

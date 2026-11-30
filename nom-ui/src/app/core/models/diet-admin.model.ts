@@ -49,6 +49,9 @@ export interface DietAllergyTierTypeCount {
   heldByThirdReader: number;
   thirdReadings: number;
   thirdCurrent: number;
+  heldByLinkWords?: number;
+  secondReadBy?: string[];
+  minimumSeverity?: number;
 }
 
 export interface DietAllergyTierReport {

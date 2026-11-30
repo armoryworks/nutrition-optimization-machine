@@ -119,6 +119,41 @@ namespace Nom.Api.Tests.Services
             plan.Parts.Select(p => p.Quantity).Distinct().Should().ContainSingle();
         }
 
+        [Theory]
+        [InlineData("juice of oranges and of lemons", "Orange Juice", "juice of oranges", "Lemon Juice", "juice of lemons")]
+        [InlineData("a little finely shredded yellow peel of lemons and oranges", "Lemon Peel", "a little finely shredded yellow peel of lemons", "Orange Peel", "a little finely shredded yellow peel of oranges")]
+        [InlineData("juice of lemons and oranges", "Lemon Juice", "juice of lemons", "Orange Juice", "juice of oranges")]
+        public void A_part_named_before_a_list_of_fruits_is_the_part_of_each(string line, string food1, string line1, string food2, string line2)
+        {
+            var plan = Plan(line)!;
+
+            plan.Rule.Should().Be(CompoundLineSplitter.AndUnquantified);
+            Parts(plan).Select(p => (p.Food, p.Line)).Should().Equal((food1, line1), (food2, line2));
+        }
+
+        [Theory]
+        [InlineData("juice of lemons and salt", "Lemon Juice", "juice of lemons", "Salt", "salt")]
+        [InlineData("juice of a lemon and honey", "Lemon Juice", "juice of a lemon", "Honey", "honey")]
+        [InlineData("grated peel of oranges and sugar", "Orange Peel", "grated peel of oranges", "Sugar", "sugar")]
+        public void A_later_food_of_another_kind_than_the_fruit_takes_no_part_of_it(string line, string food1, string line1, string food2, string line2)
+        {
+            var plan = Plan(line)!;
+
+            plan.Rule.Should().Be(CompoundLineSplitter.AndUnquantified);
+            Parts(plan).Select(p => (p.Food, p.Line)).Should().Equal((food1, line1), (food2, line2));
+        }
+
+        [Theory]
+        [InlineData("juice of lemons and of grapes")]
+        [InlineData("juice of oranges and of twenty-four lemons")]
+        public void A_shared_part_the_catalog_does_not_hold_for_a_later_fruit_leaves_the_line(string line)
+        {
+            var plan = CompoundLineSplitter.Plan(line, V)!;
+
+            plan.Kind.Should().Be(CompoundKind.Leave);
+            plan.LeaveReason.Should().Be(CompoundLineSplitter.LeaveNotInCatalog);
+        }
+
         [Fact]
         public void A_measured_salt_and_pepper_keeps_the_amount_on_the_salt()
         {

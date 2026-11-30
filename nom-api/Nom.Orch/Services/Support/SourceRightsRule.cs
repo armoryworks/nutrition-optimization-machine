@@ -93,6 +93,9 @@ namespace Nom.Orch.Services.Support
     /// <see cref="NewerRuleVersion"/> marks a report under a newer scraper rule version than NOM reads, classed on the facts NOM knows.
     /// <see cref="NewerLicenceUnread"/> marks the facts-only verdict of such a report whose licence would make the site clear: a
     /// newer version's licence is not one NOM has read, so it never makes a site clear, and a class already held as clear stands.
+    /// <see cref="Refused"/> marks a verdict a refusal decided (a bot challenge, a refused page, robots.txt included, or a page that did not
+    /// answer that day: a failed or timed-out fetch, an HTTP 5xx, robots.txt unreachable): <see cref="Refusal"/>
+    /// and <see cref="RefusalUrl"/> name it, and it is recorded beside the class; it never changes a class the site's own words gave.
     /// </summary>
     public sealed record SourceRightsVerdict(
         string? Class,
@@ -104,7 +107,10 @@ namespace Nom.Orch.Services.Support
         string? AiQuoteUrl,
         bool TermsOnly = false,
         bool NewerRuleVersion = false,
-        bool NewerLicenceUnread = false)
+        bool NewerLicenceUnread = false,
+        bool Refused = false,
+        string? Refusal = null,
+        string? RefusalUrl = null)
     {
         public bool Conclusive => Class != null;
     }
@@ -140,7 +146,7 @@ namespace Nom.Orch.Services.Support
     /// </summary>
     public static class SourceRightsRule
     {
-        public const string Version = "source-rights/4";
+        public const string Version = "source-rights/5";
         public const string Clear = "clear";
         public const string FactsOnly = "facts-only";
         public const string PermissionNeeded = "permission-needed";
@@ -160,6 +166,10 @@ namespace Nom.Orch.Services.Support
         private static readonly string[] AiCrawlerRules = { "blocked", "partly-blocked", "allowed", "not-named" };
 
         private static readonly int[] RefusalStatuses = { 401, 402, 403, 429 };
+
+        private static readonly string[] UnansweredHomepageOutcomes = { "Failed", "OverBudget" };
+
+        private static readonly string[] UnansweredTermsOutcomes = { "failed", "over-budget", "bot-challenge", "refused" };
 
         public static SourceRightsVerdict Derive(ScraperSourceCheckReport? report)
         {
@@ -186,7 +196,8 @@ namespace Nom.Orch.Services.Support
                 return new SourceRightsVerdict(null, $"the host {Host(report)} has no address (DNS gave no A or AAAA record), so nothing could be read", null, null, aiReserved, aiQuote, aiUrl, NewerRuleVersion: newer);
 
             if (Unreadable(report) is { } unread)
-                return new SourceRightsVerdict(PermissionNeeded, unread.Reason, unread.Quote, unread.Url, aiReserved, aiQuote, aiUrl, NewerRuleVersion: newer);
+                return new SourceRightsVerdict(PermissionNeeded, unread.Reason, unread.Quote, unread.Url, aiReserved, aiQuote, aiUrl, NewerRuleVersion: newer,
+                    Refused: unread.Refusal, Refusal: unread.Refusal ? unread.Quote : null, RefusalUrl: unread.Refusal ? unread.Url : null);
 
             var licence = report.Licence;
             var licencePassed = report.Reasons.Any(r => r.Code == "licence" && r.Outcome == SourceAdmissionPolicy.Pass);
@@ -235,54 +246,67 @@ namespace Nom.Orch.Services.Support
             }
         }
 
-        private static (string Reason, string Quote, string? Url)? Unreadable(ScraperSourceCheckReport report)
+        /// <summary>
+        /// Why the report's terms could not be read or the site refuses automated fetches, or null. <c>Refusal</c> marks a reason that
+        /// is a refusal or a failure to answer the site gave this check, not its own words: a bot challenge, a refused page (an HTTP 401,
+        /// 402, 403 or 429 on the homepage, a terms page, a sitemap or a sample), robots.txt refused or unreachable, a homepage or terms
+        /// page that failed, ran out of the check's time or answered an HTTP 5xx. Those depend on the day (staging checkpoint 12, X13,
+        /// and its review), so they never change a class the site's own words gave (<see cref="Derive(ScraperSourceCheckReport?, string?, string?, ScraperSourceCheckReport?, SourceRightsVerdict?)"/>).
+        /// </summary>
+        private static (string Reason, string Quote, string? Url, bool Refusal)? Unreadable(ScraperSourceCheckReport report)
         {
             var access = report.Access;
             if (access?.RefusedBeforeFetch is { Length: > 0 } refused)
-                return ("the check did not fetch the site", $"the scraper refused to fetch it ({refused})", access.HomepageUrl);
+                return ("the check did not fetch the site", $"the scraper refused to fetch it ({refused})", access.HomepageUrl, false);
             if (access == null || access.HomepageOutcome != "Ok")
             {
                 var status = access?.HomepageStatus is { } code ? $" (HTTP {code})" : string.Empty;
-                var how = access?.BotChallengePages.Contains(access.HomepageUrl ?? string.Empty) == true ? "a bot challenge" : access?.HomepageOutcome ?? "nothing";
-                return ("the homepage could not be read, so its terms and footer are unknown", $"the homepage answered {how}{status}", access?.HomepageUrl);
+                var challenged = access?.BotChallengePages.Contains(access.HomepageUrl ?? string.Empty) == true;
+                var how = challenged ? "a bot challenge" : access?.HomepageOutcome ?? "nothing";
+                var refusal = challenged || OfTheDay(access?.HomepageStatus) || UnansweredHomepageOutcomes.Contains(access?.HomepageOutcome)
+                    || (access?.HomepageOutcome == "HttpError" && access.HomepageStatus is null);
+                return ("the homepage could not be read, so its terms and footer are unknown", $"the homepage answered {how}{status}", access?.HomepageUrl, refusal);
             }
 
             if (access.HomepageLinks == 0)
-                return ("the homepage as served carries no links (it is built by scripts), so its terms are unknown", "the homepage as served carries no links", access.HomepageUrl);
+                return ("the homepage as served carries no links (it is built by scripts), so its terms are unknown", "the homepage as served carries no links", access.HomepageUrl, false);
 
             var robots = report.Robots;
             if (robots?.Status is "refused" or "unreachable")
-                return ("the site refuses automated fetches", $"robots.txt was {robots.Status}", robots.Url);
+                return ("the site refuses automated fetches", $"robots.txt was {robots.Status}", robots.Url, true);
             if (robots?.Status is { } robotsStatus && !RobotsStatuses.Contains(robotsStatus))
-                return ("what robots.txt allows is not established", $"robots.txt status \"{robotsStatus}\" is not one this rule knows", robots.Url);
+                return ("what robots.txt allows is not established", $"robots.txt status \"{robotsStatus}\" is not one this rule knows", robots.Url, false);
             if (robots?.NomBot is { } nomBot && (nomBot.DisallowsEverything || !nomBot.AllowsHomepage || nomBot.SamplePathsDisallowed.Count > 0))
-                return ("the site refuses automated fetches", "robots.txt disallows NomBot" + (nomBot.SamplePathsDisallowed.FirstOrDefault() is { } path ? $" ({path})" : string.Empty), robots.Url);
+                return ("the site refuses automated fetches", "robots.txt disallows NomBot" + (nomBot.SamplePathsDisallowed.FirstOrDefault() is { } path ? $" ({path})" : string.Empty), robots.Url, false);
             if (robots?.General is { } general && (general.DisallowsEverything || !general.AllowsHomepage))
-                return ("the site refuses automated fetches", "robots.txt disallows every crawler", robots.Url);
+                return ("the site refuses automated fetches", "robots.txt disallows every crawler", robots.Url, false);
 
-            if (access.BotChallengePages.FirstOrDefault() is { } challenged)
-                return ("the site refuses automated fetches", $"{challenged} answered a bot challenge", challenged);
+            if (access.BotChallengePages.FirstOrDefault() is { } challengedPage)
+                return ("the site refuses automated fetches", $"{challengedPage} answered a bot challenge", challengedPage, true);
             if (access.RefusedPages.FirstOrDefault() is { } refusedPage)
-                return ("the site refuses automated fetches", $"{refusedPage} refused NomBot", refusedPage);
+                return ("the site refuses automated fetches", $"{refusedPage} refused NomBot", refusedPage, true);
             if (report.Enumeration?.RefusedPages.FirstOrDefault() is { } refusedSitemap)
-                return ("the site refuses automated fetches", $"{refusedSitemap} refused NomBot", refusedSitemap);
+                return ("the site refuses automated fetches", $"{refusedSitemap} refused NomBot", refusedSitemap, true);
             if (report.Samples is { Refused: > 0 } samples)
             {
                 var page = samples.Pages.FirstOrDefault(p => p.HttpStatus is { } code && RefusalStatuses.Contains(code))?.Url;
-                return ("the site refuses automated fetches", $"{samples.Refused} sampled recipe page(s) refused NomBot", page ?? access.HomepageUrl);
+                return ("the site refuses automated fetches", $"{samples.Refused} sampled recipe page(s) refused NomBot", page ?? access.HomepageUrl, true);
             }
 
             if (report.Terms?.Pages.FirstOrDefault(p => !IsRead(p)) is { } unreadTerms)
                 return ("the terms could not be read", unreadTerms.Outcome == "off-domain"
                     ? $"{unreadTerms.Url} is linked as the terms but is on another domain, so it was not read"
-                    : $"{unreadTerms.Url} was not read ({unreadTerms.Outcome ?? "no outcome"})", unreadTerms.Url);
+                    : $"{unreadTerms.Url} was not read ({unreadTerms.Outcome ?? "no outcome"})", unreadTerms.Url,
+                    OfTheDay(unreadTerms.HttpStatus) || (unreadTerms.HttpStatus is null && UnansweredTermsOutcomes.Contains(unreadTerms.Outcome)));
 
             if (report.Reservation?.TdmRepStatus == "unreadable")
-                return ("the site's TDM reservation could not be read", "the TDM reservation file could not be read", report.Reservation.TdmRepUrl);
+                return ("the site's TDM reservation could not be read", "the TDM reservation file could not be read", report.Reservation.TdmRepUrl, false);
             if (report.Reservation?.TdmRepStatus is { } tdmStatus && !TdmRepStatuses.Contains(tdmStatus))
-                return ("the site's TDM reservation is not established", $"TDM reservation status \"{tdmStatus}\" is not one this rule knows", report.Reservation.TdmRepUrl);
+                return ("the site's TDM reservation is not established", $"TDM reservation status \"{tdmStatus}\" is not one this rule knows", report.Reservation.TdmRepUrl, false);
             return null;
         }
+
+        private static bool OfTheDay(int? status) => status is { } code && (RefusalStatuses.Contains(code) || code >= 500);
 
         private static (bool Reserved, string? Quote, string? Url) Reservation(ScraperSourceCheckReport report, (string? Text, string? Url) sentence)
         {
@@ -325,10 +349,39 @@ namespace Nom.Orch.Services.Support
         /// last full check) with a forbidding sentence or a refusal, not only the first one quoted; each must have been read
         /// again. Nor can it read a licence on a recipe page, so its facts-only never replaces a held clear class. Its AI flag
         /// can only be raised (<see cref="SourceRightsVerdict.TermsOnly"/>).
+        /// A refusal (<see cref="SourceRightsVerdict.Refused"/>: a bot challenge, a refused page or a page that did not answer that day, on a
+        /// full or a terms-only check) never
+        /// loosens or changes a class an earlier check or a hand record established from the site's own words: a held forbidden,
+        /// facts-only or clear class stands, and so, for a source with no class, does the class of its last earlier check that the
+        /// site's own words decided (<paramref name="earlierWords"/>); the refusal is carried as <see cref="SourceRightsVerdict.Refusal"/>
+        /// to be recorded beside the class (staging checkpoint 12, X13: a challenged homepage made ambitiouskitchen permission-needed
+        /// instead of forbidden, a challenged privacy page made 101cookbooks permission-needed instead of facts-only). A refusal
+        /// confirms a held permission-needed class, and with no class and no earlier reading it gives permission-needed.
         /// </summary>
-        public static SourceRightsVerdict Derive(ScraperSourceCheckReport? report, string? heldClass, string? heldQuoteUrl, ScraperSourceCheckReport? lastFullReport = null)
+        public static SourceRightsVerdict Derive(ScraperSourceCheckReport? report, string? heldClass, string? heldQuoteUrl, ScraperSourceCheckReport? lastFullReport = null, SourceRightsVerdict? earlierWords = null)
         {
             var verdict = Derive(report);
+            if (verdict.Refused && heldClass is Forbidden or FactsOnly or Clear)
+                return verdict with
+                {
+                    Class = null,
+                    Reason = $"{verdict.Reason}; a refusal never changes the {heldClass} class the site's own words gave, so the class stands and the refusal is recorded beside it",
+                    Quote = null,
+                    QuoteUrl = null,
+                    TermsOnly = IsTermsOnly(report),
+                };
+            if (verdict.Refused && heldClass == null && earlierWords is { Conclusive: true, Refused: false } earlier)
+                return earlier with
+                {
+                    Reason = $"{verdict.Reason}; a refusal never changes the {earlier.Class} class an earlier check read in the site's own words, so that class is taken and the refusal is recorded beside it",
+                    AiReserved = earlier.AiReserved || verdict.AiReserved,
+                    AiQuote = verdict.AiReserved ? verdict.AiQuote : earlier.AiQuote,
+                    AiQuoteUrl = verdict.AiReserved ? verdict.AiQuoteUrl : earlier.AiQuoteUrl,
+                    TermsOnly = IsTermsOnly(report),
+                    Refused = true,
+                    Refusal = verdict.Refusal,
+                    RefusalUrl = verdict.RefusalUrl,
+                };
             if (heldClass == Clear && verdict.NewerLicenceUnread)
                 return verdict with
                 {

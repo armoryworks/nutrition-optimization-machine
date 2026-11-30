@@ -3,7 +3,7 @@
 What NOM may do with a web source, and with the recipes it took from it, is decided by rule from
 recorded facts, not by a judgement each time. The facts are the source check's stored report
 (`recipe."SourceCheck"."ReportJson"`, scraper rule `source-check/6`; stored `source-check/5`, `source-check/4` and `source-check/2`
-reports are still read; see `recipe-sources.md`); the rule is `SourceRightsRule` (`source-rights/4`,
+reports are still read; see `recipe-sources.md`); the rule is `SourceRightsRule` (`source-rights/5`,
 `nom-api/Nom.Orch/Services/Support/SourceRightsRule.cs`);
 the engine is `SourceRightsService`. No model takes part anywhere in it.
 
@@ -48,6 +48,22 @@ in `RightsQuote` and where they were found in `RightsQuoteUrl`, the check it cam
    terms page outcome other than `read` is a page not read, an AI crawler rule outside the set raises the AI
    flag, and a `mode` other than `full` is read as terms-only (it can neither lift a bar nor allow a full check
    on its own).
+   **A refusal never changes a class the site's own words gave** (`source-rights/5`, staging checkpoint 12, X13). A
+   reason that is a refusal of the day (a bot challenge on any page, an HTTP 401, 402, 403 or 429 on the homepage, a
+   terms page, a sitemap or a sample, robots.txt refused) is marked as such (`SourceRightsVerdict.Refused`), and so is a
+   page that did not answer that day (robots.txt unreachable; a homepage that failed, ran out of the check's time or
+   answered an HTTP 5xx; a terms page `failed` or `over-budget` with no status or with a 5xx); robots.txt disallowing
+   NomBot, a homepage with no links, an unread terms page the site did answer (a 404, off its domain, a recipe page,
+   barred by robots.txt) and the scraper's own denylist are not refusals. When a source holds forbidden, facts-only or clear, a check whose verdict a refusal decided gives no
+   class: the held class stands. When it holds no class, the class of its last earlier check that the site's own words
+   decided is taken (`SourceRightsService.EarlierWordsVerdictAsync`). Either way the refusal is recorded beside the class
+   (`ScrapingSource.RightsRefusal`, `RightsRefusalUrl`, `RightsRefusalCheckId`, `RightsRefusalAtUtc`; journaled with the
+   class on `Rights`, so its undo restores it; shown on Admin → Scraping Sources as "A check on DATE was refused or not answered: ...",
+   `scraping-source-rights-refusal`), beside a class recorded by hand too, and the next check the site answers clears it.
+   A refusal confirms a held permission-needed class, and with no class and no earlier reading it still gives
+   permission-needed. At checkpoint 12 the terms-only pass met a challenged homepage at ambitiouskitchen (forbidden at
+   checkpoint 11 on its privacy policy's words) and a challenged privacy page at 101cookbooks (facts-only on its
+   homepage's copyright line), and both came out permission-needed.
 4. **clear**: the report's licence is CC0, the Public Domain Mark, a public-domain statement or CC BY,
    and the check's licence reason passed (so no "all rights reserved" stood beside it).
 5. **facts-only**: anything else: nothing grants reuse and nothing forbids automated access. Facts
@@ -126,10 +142,16 @@ per source it sets (`SourceRightsByHand` on `Rights`, the source's old class kep
   `scraping-source-rights-by-lane`), in the list "Classes recorded by hand" (`scraping-sources-by-hand-item`, with
   its undo) and in the journal. `GET api/ScrapingSource/rights/by-hand` lists the records that stand.
 - **Loading a list.** `ops/source-rights-record.py` sends a TSV (host, class, quote, page, date; each quote under 25
-  words) through the route, a dry run unless `--apply`. `ops/source-rights/forbidding-hosts.tsv` holds the seven
-  hosts of the 2026-11-20/21 re-judging (`source-rejudge.md`, resolution (d)) whose own words forbid automated
-  access or reuse: eatingwell, seriouseats, pinchofyum, skinnytaste, budgetbytes (both rows), sallysbakingaddiction,
-  davidlebovitz. A test records every row in a dry run under the rule.
+  words) through the route, a dry run unless `--apply`; a last column `by` names who read the words (kept in the file,
+  not sent). `ops/source-rights/forbidding-hosts.tsv` holds the seven hosts of the 2026-11-20/21 re-judging
+  (`source-rejudge.md`, resolution (d)) whose own words forbid automated access or reuse: eatingwell, seriouseats,
+  pinchofyum, skinnytaste, budgetbytes (both rows), sallysbakingaddiction, davidlebovitz; and, since staging checkpoint
+  12 (X13), ambitiouskitchen on the sentence of its privacy policy the check of 2026-11-21 quoted ("You agree not to
+  reproduce, publish, ... derivative content from this Website ... without prior written consent"), so its class no
+  longer depends on whether its homepage challenges a check. `ops/source-rights/permission-needed-hosts.tsv` holds
+  www.101cookbooks.com, whose privacy page refuses automated fetches with a challenge (the research's own fetch on
+  2026-11-21 and checkpoint 12's check); under the owner's ruling of 2026-11-29 the recipes of a permission-needed
+  source are removed like a forbidden one's. A test records every row of both files in a dry run under the rule.
 
 ## What the class gates
 
@@ -464,11 +486,29 @@ reprocess-journal undo and a rights-step undo (`rights/undo`) skip a removed rec
   entries and items stayed live after the API delete, and a rehearsal's temporary holdings had to be marked deleted by
   SQL).
 
-**Stage 2, purge** (`POST api/ScrapingSource/rights/removal/purge?sourceId=&apply=&backupTaken=`): on retired,
-not undone recipes only, irreversible, refused unless `backupTaken=true` (take a database backup first). A
-`sourceId` selects the recipes retired from that source's host, whichever of its rows (bare or `www.`) is named. A cut-off
-purge run is resumed only with its own scope, as for the retire, and closed as it stands when its source no longer
-qualifies. The purge takes only recipes whose host still qualifies, read again before every batch: a retired
+**Stage 2, purge** (`POST api/ScrapingSource/rights/removal/purge?sourceId=&apply=&backupTaken=&maxRecipes=&planSignature=`):
+on retired, not undone recipes only, irreversible, refused unless `backupTaken=true` (take a database backup first). A
+`sourceId` selects the recipes retired from that source's host, whichever of its rows (bare or `www.`) is named.
+
+**In batches, each after its own dry run (staging checkpoint 11, W10 and W14).** A call purges one batch: the next
+`maxRecipes` (default 200, at most 5,000) retired recipes of its scope in id order. The dry run and the apply compute
+the batch's plan with one function (`PurgePlanAsync`): every target below with its rows, and the row ids of every food,
+alias, deleted wording row, rejection, proposal, journal row and lane decision it clears beyond the recipes' own rows,
+signed together as `planSignature`. The apply must carry the `planSignature` of the batch's own dry run; without it,
+or when the plan changed since (another purge ran between them, a line was written), it is refused and nothing is
+written ("take the dry run again"). So an apply always equals its dry run, and the answers count only rows that change
+(a food already purged, a proposal or journal row whose values are already hashed, a value that is no text are not
+counted). Checkpoint 11 found the cookieandkate apply taking 9 foods and 7 proposals fewer than its dry run, and 943
+aliases deleted against 972 answered, after another purge ran between them; its one call ran 10 minutes. A batch is
+written in one transaction, so a cut-off call leaves whole batches only; the answer gives `remaining`, the recipes of
+the scope still to purge, and the run (one per scope, under one stamp) stays unfinished until the last batch: a dry
+run of the same scope answers `resumed`, and a purge of another scope is refused until it is done ("has retired
+recipes left to purge"). Every food, alias and proposal the purge rewrites gets one journal row
+(`RecipePurgeFood`, `RecipePurgeAlias` with no name, `RecipePurgeProposal`, each "... | run N"), so its figures can
+be proved against the journal.
+
+A purge run whose source no longer qualifies is closed as it stands. The purge takes only recipes whose host still
+qualifies, read again at every call: a retired
 recipe whose source got a written permission or a lifted class since the retire is skipped and counted ("its source
 no longer qualifies ...: undo the retire by its stamp to put it back"), and a `sourceId` of such a source is
 refused, so the way back for it is the retire's undo, never a purge. Its dry run lists every table and column and
@@ -487,10 +527,11 @@ the rows it touches. Per recipe it:
 | `audit.AuditLogEntry` | `OldValue`, `NewValue` of the recipe's rows (`Recipe`, `RecipeStep`, `RecipeIngredient`), its documents' rows (`ScrapedDocument`) and its items' renames | replaced by `(purged with the recipe, sha256:...)`; the removal's own rows stay |
 | `curation.LaneDecision` (subject `recipe:ID`) | `SignalsJson`, `VerdictsJson`, `AuditJson` | cleared |
 | `shopping.ShoppingListItem` | `Name` | renamed to the catalog food or its own food words where it still differs; the household's row stays |
-| `recipe.Ingredient` (the foods the purged lines name, and the retired foods merged away from them: named by a free text below, under that name or under the "X (deleted #id)" name a merge gives; in both cases only when no line of any other recipe names the food, live or retired; a live food merely named like a line is never taken) | `Name`, `NameNormalized`, `PluralName`, `PluralNameNormalized`, `Description` | a food a household or another food holds is renamed by its food words (with its id when another food has that name); any other gets the purged placeholder name and is retired |
+| `recipe.Ingredient` (the foods the purged lines name, and the retired foods merged away from them: named by a free text below, under that name or under the "X (deleted #id)" name a merge gives; since staging checkpoint 11 (W11: 69473 `salt, soy sauce or other desired seasonings, to taste`, live, with no line) also a live uncurated food named by a purged line's whole wording, more than its food words, that no line of another recipe holds; in every case only when no line of any other recipe names the food, live or retired; a live food merely named like a line's food words is never taken) | `Name`, `NameNormalized`, `PluralName`, `PluralNameNormalized`, `Description` | a food a household or another food holds is renamed by its food words (with its id when another food has that name); any other gets the purged placeholder name and is retired; one `RecipePurgeFood` journal row each |
+| `recipe.Ingredient` (any other food, live or deleted, whose `NameNormalized`, `PluralName` or `PluralNameNormalized` is a free text below while its name is not: W11, 13 foods deleted by the duplicate retire of 2026-11-03 kept a purged line's wording there) | `NameNormalized` (set from the food's own name), `PluralName`, `PluralNameNormalized` (cleared) | the food's name and state stay |
 | `recipe.IngredientAlias`, deleted `recipe.IngredientWording` rows, `recipe.IngredientWordingRejection` of those foods; the alias a relink gave the food that took a merged food's lines (`SourceContext` `retired:ID`); and, since staging checkpoint 8 (T17), any alias, live or deleted and on any food (a catalog food too), whose name is a free text below that is a whole line wording, more than the line's food words ("For the glaze" on Glaze, "yellow pepper, chopped or sliced" on Yellow Sweet Peppers, written by the link lanes with no `retired:` context), the line's whole text or, since staging checkpoint 9 (U14: the deleted alias "yellow pepper, chopped or sliced" stayed after the purge of a line "1 yellow pepper, chopped or sliced"), its normalised form, which counts only when it names an alias and no line of another recipe holds it anywhere in its text; a line's food words ("semisweet chocolate chips" of "1 cup semisweet chocolate chips"), or a line that is only food words and no heading ("unsalted butter"), never delete another food's alias, since every other recipe linked to that food matches by it | all | rows deleted |
-| `curation.FoodCatalogProposal` (on those foods, or whose `CurrentValue` is a purged line's text, its normalised text or such a food's name, when no line of another recipe holds that text and no other live food is named by it) | `CurrentValue`, `ProposedValue` (unless a number or an id), `Reason` (when it quotes the text) | replaced by `(purged with the recipe, sha256:...)` |
-| `audit.AuditLogEntry` of those foods (`Ingredient`) and proposals (`FoodCatalogProposal`) | `OldValue`, `NewValue` | replaced by the same hash; the removal's own rows stay |
+| `curation.FoodCatalogProposal` (on those foods, or whose `CurrentValue` or, since checkpoint 11, `ProposedValue` is a purged line's text, its normalised text or such a food's name, when no line of another recipe holds that text and no other live food is named by it) | `CurrentValue`, `ProposedValue` (unless a number or an id), `Reason` (when it quotes the text) | replaced by `(purged with the recipe, sha256:...)`; one `RecipePurgeProposal` journal row each |
+| `audit.AuditLogEntry` of those foods (`Ingredient`), aliases (`IngredientAlias`: every row of a purged food, and the rows of another food whose value, plain or the name in a link journal's alias value, names an alias the purge deletes on it) and proposals (`FoodCatalogProposal`), and, since checkpoint 11 (W11: 3 `AliasTrust` rows kept a purged line's wording as `OldValue`), any food, alias or proposal row whose value is a free whole-line wording, unless it names an alias that stays on its food | `OldValue`, `NewValue` where they are text | replaced by the same hash; a value that is no text (`True`, `False`, a number) stays, since it carries no wording and the undo of the run that wrote it reads it (W12: a pick withdrawal's `True` was hashed, so the admission undo skipped the pick); the removal's own rows stay |
 | `curation.LaneDecision` (subject `wording:` such a text's key, when the key is itself free: no line of another recipe holds it, no other live food is named by it and no live verified wording row has it) | `Subject`, `SignalsJson`, `VerdictsJson`, `AuditJson` | cleared, the subject replaced by the hash |
 
 What stays is the `recipe.RecipeRemoval` row (recipe id, source, host, address, title, with `PurgedAtUtc` and a
@@ -501,8 +542,16 @@ it ("purged"). `RecipeRemovalTests` proves the purge by reading every string col
 the model for the purged recipes' own line wordings (a wording food, a food merged away from a purged line, its
 proposals, a proposal keyed by the wording alone, a wording lane's decision, a food merged away under its tombstoned
 name with its relink journal row and the alias the merge left), while a wording a recipe not removed still uses stays
-(its food, its proposal, and the lane's decision about a key that live recipes link to) (staging checkpoint 7, S20: 24 proposal values and 13 food names were left before). The purge's dry
-run counts, per source, the same household holdings as the retire's dry run (S19).
+(its food, its proposal, and the lane's decision about a key that live recipes link to) (staging checkpoint 7, S20: 24 proposal values and 13 food names were left before). Since
+checkpoint 11 the scan runs over a seeded recipe of each class, forbidden and permission-needed, with its wordings in
+every place one can live (a line's food with an alias, a deleted alias and a journal row; a food merged away; a live
+food with no line named by a whole line; a deleted food's stored name; a catalog food's alias with its alias-trust and
+link journal rows, and a deleted one; proposals keyed by a wording, by a proposed value and by a reason; a pick
+withdrawal's flags; a lane decision; another food's journal row whose value is a whole line), purged batch by batch,
+and finds no fragment of either class left, while the flags stay; each batch's journal rows equal its dry run's
+counts. The purge's dry run counts, per source, the same household holdings as the retire's dry run (S19). An admission
+undo after a purge names the reason it leaves a pick a purge rewrote ("purged with its recipe ..."), never putting it
+back (W12).
 
 **Never taken again.** URL import, the test scrape, a data import naming the address and the staged import the
 harvester uses refuse an address with a removal that is not undone ("This address was removed: its source HOST
@@ -524,7 +573,9 @@ confirmation (`scraping-sources-removal-backup-check`, which the purge
 buttons need), the result with its per-source figures (recipes, approved, approved by a person: a recipe `Approval`
 feedback row by a person other than the system; approver not recorded: curated with no recipe approval row at all,
 such as a curated import or an approval given without notes; edited by a person, in meal plans, favourites, cookbooks and shopping lists) and the purge's tables, the runs with an undo per
-retire run, and an unfinished run (`GET api/ScrapingSource/rights/removal`). Admin → Pipeline, "Source rights":
+retire run, and an unfinished run (`GET api/ScrapingSource/rights/removal`). A purge applies only after its own dry
+run, with that dry run's `planSignature`; the result shows how many are left (`scraping-sources-removal-remaining`), and
+an unfinished purge run offers "Next batch (dry run)". Admin → Pipeline, "Source rights":
 retired and purged totals, per class (`removalByClass` of `GET rights/status`: forbidden and permission-needed, each
 with its qualifying sources, the recipes still taken from them, and the recipes retired and purged under that class;
 `pipeline-rights-removal-class-list`) and, per barred source, taken, retired and purged with the class it is removed

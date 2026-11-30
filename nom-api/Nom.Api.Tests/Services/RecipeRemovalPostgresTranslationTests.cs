@@ -65,5 +65,24 @@ namespace Nom.Api.Tests.Services
             aliases.Should().Contain("\"SourceContext\"");
             namedAliases.Should().Contain("\"AliasName\"").And.Contain("lower(").And.Contain("btrim(");
         }
+
+        [Fact]
+        public void The_queries_that_follow_a_wording_into_live_foods_stored_names_and_journal_values_translate()
+        {
+            using var db = Postgres();
+            var live = RecipeRemovalService.LiveFoodsNamedOf(db, new List<string> { "salt, pepper or other seasonings, to taste" }).ToQueryString();
+            var stale = RecipeRemovalService.StaleNamesOf(db, new List<string> { "mixed peppercorns, cracked" }).ToQueryString();
+            var journal = RecipeRemovalService.WordedAuditRowsOf(db, new List<string> { "for the glaze" }).Select(a => new { a.Id, a.EntityType, a.EntityId, a.OldValue, a.NewValue }).ToQueryString();
+            var foods = RecipeRemovalService.FoodAuditRowsOf(db, new List<long> { 1 }, new List<long> { 2 }).Select(a => a.Id).ToQueryString();
+            _output.WriteLine(live);
+            _output.WriteLine(stale);
+            _output.WriteLine(journal);
+            _output.WriteLine(foods);
+
+            live.Should().Contain("\"Ingredient\"").And.Contain("lower(").And.Contain("btrim(");
+            stale.Should().Contain("\"NameNormalized\"").And.Contain("\"PluralName\"").And.Contain("\"PluralNameNormalized\"");
+            journal.Should().Contain("\"AuditLogEntry\"").And.Contain("\"OldValue\"").And.Contain("btrim(");
+            foods.Should().Contain("\"EntityType\"");
+        }
     }
 }

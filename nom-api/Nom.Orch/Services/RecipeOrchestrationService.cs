@@ -743,18 +743,20 @@ namespace Nom.Orch.Services
         /// (<see cref="ProseWithholding.LineName(string?, string?, string?, decimal, string?, bool)"/>).
         /// Where requests read the diet gate's stored results, the foods come from the stored facts of each type's set
         /// (<see cref="Support.DietGateStore.PageAsync"/>) and no probe runs; a type whose set is not built yet flags the
-        /// recipe as not checked, and a severe type flags a recipe it could not decide (no ingredient line, or a food not
-        /// decided yet) as unknown.
+        /// recipe as not checked, and a severe type, or a type the person holds at severity 4 or 5 (with the unknowns of the
+        /// severe types its criteria cover, as the household's plans hold them: staging checkpoint 11, W1), flags a recipe
+        /// it could not decide (no ingredient line, or a food not decided yet) as unknown, at the person's severity.
         /// </summary>
         private async Task<List<(long RecipeId, RecipeDietMatchModel Match)>> DataDietMatchesAsync(
             IQueryable<Nom.Data.Plan.RestrictionEntity> activeRestrictions, IQueryable<RecipeIngredientEntity> recipeIngredients, IReadOnlyCollection<long> requestedRecipeIds)
         {
             var restrictions = await activeRestrictions
                 .Where(r => r.RestrictionTypeId != null)
-                .Select(r => new { r.Name, TypeId = r.RestrictionTypeId!.Value, TypeName = r.RestrictionType != null ? r.RestrictionType.Name : null })
+                .Select(r => new { r.Name, TypeId = r.RestrictionTypeId!.Value, TypeName = r.RestrictionType != null ? r.RestrictionType.Name : null, r.Severity })
                 .ToListAsync();
             var criteria = await Support.DietCriteriaMatcher.CriteriaAsync(_context, restrictions.Select(r => r.TypeId).Distinct().ToList());
             if (criteria.Count == 0) return new List<(long, RecipeDietMatchModel)>();
+            var severeTypes = restrictions.Where(r => (r.Severity ?? 0) >= 4).Select(r => r.TypeId).ToHashSet();
 
             var lineRows = await recipeIngredients
                 .Select(ri => new { ri.RecipeId, ri.IngredientId, ri.RawLine, ri.Quantity, ri.MeasurementId })
@@ -782,7 +784,7 @@ namespace Nom.Orch.Services
                 Shown = ProseWithholding.LineName(factsOnly.Contains(l.RecipeId) ? SourceRightsRule.FactsOnly : null, l.RawLine, l.Name, l.Quantity, units.GetValueOrDefault(l.MeasurementId), catalogFoods.Contains(l.IngredientId)),
             }).ToList();
             var shown = lines.GroupBy(l => (l.RecipeId, l.IngredientId)).ToDictionary(g => g.Key, g => g.First().Shown);
-            var page = await Support.DietGateStore.PageAsync(_context, criteria, lines.Select(l => l.IngredientId).Distinct().ToList(), requestedRecipeIds);
+            var page = await Support.DietGateStore.PageAsync(_context, criteria, lines.Select(l => l.IngredientId).Distinct().ToList(), requestedRecipeIds, severeTypes);
             var probes = page?.Probes ?? await Support.DietCriteriaMatcher.ProbeAsync(_context, criteria, lines.Select(l => l.IngredientId).Distinct().ToList());
             var foods = criteria
                 .Where(c => probes.TryGetValue(c.RestrictionTypeId, out var p) && p.Foods.ContainsKey(c.Id))
@@ -870,7 +872,7 @@ namespace Nom.Orch.Services
                 {
                     var type = criteria.Where(c => c.RestrictionTypeId == r.TypeId).ToList();
                     if (type.Count == 0) continue;
-                    var severity = type.Max(c => c.Severity);
+                    var severity = severeTypes.Contains(r.TypeId) ? Math.Max(type.Max(c => c.Severity), r.Severity ?? 0) : type.Max(c => c.Severity);
                     var held = page.PendingTypes.Contains(r.TypeId) ? requestedRecipeIds
                         : page.UnknownByType.TryGetValue(r.TypeId, out var unknown) ? unknown
                         : (IReadOnlyCollection<long>)Array.Empty<long>();
@@ -916,7 +918,7 @@ namespace Nom.Orch.Services
             Nom.Data.Plan.DietFlagReason.SecondReader => "Not clearly free to the second reader",
             Nom.Data.Plan.DietFlagReason.Judged => "Judged to contain",
             Nom.Data.Plan.DietFlagReason.AllergyWords or Nom.Data.Plan.DietFlagReason.AllergyIncomplete or Nom.Data.Plan.DietFlagReason.AllergyNotSecondRead
-                or Nom.Data.Plan.DietFlagReason.ThirdUnread or Nom.Data.Plan.DietFlagReason.ThirdReader => Support.DietAllergyTier.NameOf(reason),
+                or Nom.Data.Plan.DietFlagReason.ThirdUnread or Nom.Data.Plan.DietFlagReason.ThirdReader or Nom.Data.Plan.DietFlagReason.AllergyLinkWords => Support.DietAllergyTier.NameOf(reason),
             _ => "Named in the method",
         };
 

@@ -311,19 +311,21 @@ namespace Nom.Api.Services
                         if (ids.Count == 0) continue;
                     }
                     var review = scope.ServiceProvider.GetRequiredService<IFoodCatalogReviewService>();
-                    foreach (var id in ids)
+                    var done = new HashSet<long>();
+                    try
                     {
-                        try
+                        await review.ApplyProposalsAsync(ids, Nom.Data.SystemConstants.SystemPersonId, (id, ok) =>
                         {
-                            if (await review.ApplyProposalAsync(id, Nom.Data.SystemConstants.SystemPersonId)) applied++;
+                            done.Add(id);
+                            if (ok) applied++;
                             else _unappliable.Add(id);
-                        }
-                        catch (Exception ex) when (ex is not OperationCanceledException)
-                        {
-                            _unappliable.Add(id);
-                            _logger.LogWarning(ex, "Applying proposal {Id} of the {What} failed; it is left for a person", id, what);
-                            break;
-                        }
+                        });
+                    }
+                    catch (Exception ex) when (ex is not OperationCanceledException)
+                    {
+                        var failed = ids.FirstOrDefault(id => !done.Contains(id));
+                        _unappliable.Add(failed);
+                        _logger.LogWarning(ex, "Applying proposal {Id} of the {What} failed; it is left for a person", failed, what);
                     }
                 }
             }

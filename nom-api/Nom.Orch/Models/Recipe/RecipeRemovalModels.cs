@@ -43,6 +43,12 @@ namespace Nom.Orch.Models.Recipe
 
         /// <summary>The first 500 recipe ids the stage acts on, in id order.</summary>
         public List<long> RecipeIds { get; set; } = new();
+
+        /// <summary>For a purge: the signature of the batch's plan (its recipes and every row its targets count); the apply of the batch must carry the one its dry run gave, and is refused when the plan changed since.</summary>
+        public string? PlanSignature { get; set; }
+
+        /// <summary>For a purge: the retired recipes of the scope still to purge after this batch.</summary>
+        public int Remaining { get; set; }
     }
 
     /// <summary>One source's share of a removal stage, with what households and people hold of its recipes.</summary>

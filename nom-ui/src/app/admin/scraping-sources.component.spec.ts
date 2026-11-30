@@ -442,20 +442,32 @@ describe('ScrapingSources', () => {
     (byId(el, 'scraping-sources-removal-purge-dry-btn') as HTMLButtonElement).click();
     const purgeDry = http.expectOne((r) => r.url.endsWith('/ScrapingSource/rights/removal/purge'));
     expect(purgeDry.request.params.get('apply')).toBe('false');
-    purgeDry.flush(report('purge', false, { warning: 'It cannot be undone.', targets: [{ table: 'recipe.RecipeStep', columns: 'Description, Summary (whole rows)', action: 'deleted', rows: 9000 }] }));
+    purgeDry.flush(report('purge', false, { recipes: 200, remaining: 959, planSignature: 'abc123', warning: 'It cannot be undone.', targets: [{ table: 'recipe.RecipeStep', columns: 'Description, Summary (whole rows)', action: 'deleted', rows: 9000 }] }));
     fixture.detectChanges();
     expect(byId(el, 'scraping-sources-removal-warning')?.textContent).toContain('cannot be undone');
     expect(byId(el, 'scraping-sources-removal-target-item')?.textContent).toContain('recipe.RecipeStep');
+    expect(byId(el, 'scraping-sources-removal-remaining')?.textContent).toContain('959 left after this batch');
 
     (byId(el, 'scraping-sources-removal-backup-check') as HTMLInputElement).click();
     fixture.detectChanges();
+    (items[0].querySelector('[data-testid="scraping-sources-taken-purge-btn"]') as HTMLButtonElement | null)?.click();
+    http.expectNone((r) => r.url.endsWith('/ScrapingSource/rights/removal/purge'));
     (byId(el, 'scraping-sources-removal-purge-btn') as HTMLButtonElement).click();
     const purge = http.expectOne((r) => r.url.endsWith('/ScrapingSource/rights/removal/purge'));
     expect(purge.request.params.get('apply')).toBe('true');
     expect(purge.request.params.get('backupTaken')).toBe('true');
+    expect(purge.request.params.get('planSignature')).toBe('abc123');
     expect(purge.request.params.has('sourceId')).toBe(false);
-    purge.flush(report('purge', true));
+    purge.flush(report('purge', true, { recipes: 200, remaining: 959 }));
     flush(review(), taken);
+    fixture.detectChanges();
+
+    (byId(el, 'scraping-sources-removal-backup-check') as HTMLInputElement).click();
+    fixture.detectChanges();
+    (byId(el, 'scraping-sources-removal-purge-btn') as HTMLButtonElement).click();
+    http.expectNone((r) => r.url.endsWith('/ScrapingSource/rights/removal/purge'));
+    fixture.detectChanges();
+    expect(byId(el, 'scraping-sources-error')?.textContent ?? el.textContent).toContain('Take the purge dry run of this batch first');
   });
 
   it('offers the retire for a permission-needed source with no permission, shows the figures per class, and retires both classes at once', () => {
@@ -526,6 +538,61 @@ describe('ScrapingSources', () => {
     flush(review(), []);
     fixture.detectChanges();
     expect(byId(el, 'scraping-sources-removal-summary')?.textContent).toContain('retire applied (resumed): 51 recipe(s)');
+  });
+
+  it('closes an open purge run whose scope has no recipes left by applying its empty batch after the dry run', () => {
+    TestBed.configureTestingModule({
+      imports: [ScrapingSources],
+      providers: [provideHttpClient(), provideHttpClientTesting(), provideNoopAnimations(), provideRouter([])],
+    });
+    http = TestBed.inject(HttpTestingController);
+    const fixture = TestBed.createComponent(ScrapingSources);
+    fixture.detectChanges();
+    const run = { id: 6, kind: 'purge', stamp: '2026-11-24T13:00:00Z', sourceId: 9, personId: 7, planned: 500, done: 200, skipped: 0, startedAtUtc: '2026-11-24T13:00:00Z', finishedAtUtc: null, undoable: 0 };
+    flush(review(), [], { retired: 0, purged: 200, bySource: [], runs: [run], unfinished: run });
+    fixture.detectChanges();
+    const el = fixture.nativeElement as HTMLElement;
+    const empty = (applied: boolean): RecipeRemovalReport => ({
+      stage: 'purge', applied, stamp: run.stamp, sourceId: 9, runId: 6, resumed: true, refused: null, recipes: 0, remaining: 0, skipped: 0, alreadyDone: 200,
+      skippedByReason: {}, recipeIds: [], sources: [], targets: [], warning: null, planSignature: 'e0',
+    });
+
+    (byId(el, 'scraping-sources-removal-resume-btn') as HTMLButtonElement).click();
+    const dry = http.expectOne((r) => r.url.endsWith('/ScrapingSource/rights/removal/purge'));
+    expect(dry.request.params.get('apply')).toBe('false');
+    expect(dry.request.params.get('sourceId')).toBe('9');
+    dry.flush(empty(false));
+    fixture.detectChanges();
+
+    (byId(el, 'scraping-sources-removal-backup-check') as HTMLInputElement).click();
+    fixture.detectChanges();
+    (byId(el, 'scraping-sources-removal-resume-apply-btn') as HTMLButtonElement).click();
+    const apply = http.expectOne((r) => r.url.endsWith('/ScrapingSource/rights/removal/purge'));
+    expect(apply.request.params.get('apply')).toBe('true');
+    expect(apply.request.params.get('sourceId')).toBe('9');
+    expect(apply.request.params.get('planSignature')).toBe('e0');
+    apply.flush(empty(true));
+    flush(review(), [], { retired: 0, purged: 200, bySource: [], runs: [{ ...run, finishedAtUtc: '2026-11-24T14:00:00Z' }] });
+    fixture.detectChanges();
+    expect(byId(el, 'scraping-sources-removal-unfinished')).toBeNull();
+  });
+
+  it('shows a refusal a later check met beside the class it did not change', () => {
+    const refused = {
+      ...blog, rightsClass: 'facts-only' as const, effectiveRightsClass: 'facts-only' as const,
+      rightsRefusal: 'https://www.101cookbooks.com/privacy.html answered a bot challenge', rightsRefusalUrl: 'https://www.101cookbooks.com/privacy.html',
+      rightsRefusalAtUtc: '2026-11-30T05:00:00Z',
+    };
+    const fixture = create(review({ approved: [blog, refused] }));
+    const el = fixture.nativeElement as HTMLElement;
+
+    const items = el.querySelectorAll('[data-testid="scraping-source-item"]');
+    expect(items[0].querySelector('[data-testid="scraping-source-rights-refusal"]')).toBeNull();
+    expect(items[1].querySelector('[data-testid="scraping-source-rights-class"]')?.textContent).toContain('facts-only');
+    expect(items[1].querySelector('[data-testid="scraping-source-rights-refusal"]')?.textContent).toContain('privacy.html answered a bot challenge');
+    expect(items[1].querySelector('[data-testid="scraping-source-rights-refusal"]')?.textContent).toContain('never changes a class');
+    expect(items[1].querySelector('[data-testid="scraping-source-rights-refusal"]')?.textContent).toContain('was refused or not answered');
+    expect(items[1].querySelector('[data-testid="scraping-source-rights-refusal-link"]')?.getAttribute('href')).toBe('https://www.101cookbooks.com/privacy.html');
   });
 
   it('marks a class recorded by hand beside one derived by rule, offers no terms-only check for it, and withdraws it from its entry', () => {

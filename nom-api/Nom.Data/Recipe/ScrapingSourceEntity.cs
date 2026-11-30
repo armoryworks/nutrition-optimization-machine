@@ -133,6 +133,20 @@ namespace Nom.Data.Recipe
         public long? RightsRecordId { get; set; }
 
         /// <summary>
+        /// A refusal the site gave a later check (a bot challenge or a refused page), recorded beside a class an earlier check
+        /// or a hand record established from the site's own words: the refusal never changes that class (staging checkpoint 12, X13).
+        /// </summary>
+        public string? RightsRefusal { get; set; }
+
+        /// <summary>The page that refused or challenged the check.</summary>
+        public string? RightsRefusalUrl { get; set; }
+
+        /// <summary>The source check that met the refusal.</summary>
+        public long? RightsRefusalCheckId { get; set; }
+
+        public DateTime? RightsRefusalAtUtc { get; set; }
+
+        /// <summary>
         /// The site reserves its content against AI use: named AI crawlers blocked in robots.txt, a
         /// <c>noai</c> robots meta or header, a TDM reservation, a Content-Signal against AI, or terms
         /// that reserve against AI use. While set, no model reads the source's method or description.

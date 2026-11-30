@@ -265,11 +265,12 @@ namespace Nom.Api.Controllers
             return Removed(await _removal.UndoRetireAsync(utc, apply, _currentUser.RequiredPersonId, cancellationToken));
         }
 
-        /// <summary>Deletes for good the stored source wording and copies of retired recipes (one source's or all) whose source still qualifies; it cannot be undone, so the apply needs backupTaken=true after a database backup; a dry run unless apply=true.</summary>
+        /// <summary>Deletes for good the stored source wording and copies of the next batch of retired recipes (one source's or all, maxRecipes at a time, default 200) whose source still qualifies; it cannot be undone, so the apply needs backupTaken=true after a database backup and the planSignature of the batch's own dry run (refused when the plan changed since); a dry run unless apply=true. Call again for the next batch until remaining is 0.</summary>
         [HttpPost("rights/removal/purge")]
-        public async Task<ActionResult<RecipeRemovalReportModel>> Purge([FromQuery] long? sourceId = null, [FromQuery] bool apply = false, [FromQuery] bool backupTaken = false, CancellationToken cancellationToken = default)
+        public async Task<ActionResult<RecipeRemovalReportModel>> Purge([FromQuery] long? sourceId = null, [FromQuery] bool apply = false, [FromQuery] bool backupTaken = false,
+            [FromQuery] int? maxRecipes = null, [FromQuery] string? planSignature = null, CancellationToken cancellationToken = default)
         {
-            return Removed(await _removal.PurgeAsync(sourceId, apply, backupTaken, _currentUser.RequiredPersonId, cancellationToken));
+            return Removed(await _removal.PurgeAsync(sourceId, apply, backupTaken, _currentUser.RequiredPersonId, maxRecipes, planSignature, cancellationToken));
         }
 
         [HttpGet("rights/status")]

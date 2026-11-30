@@ -205,6 +205,10 @@ namespace Nom.Api.Tests.Services.MealPlan
             (await copy.RecipeDietReadings.CountAsync()).Should().Be(2);
             (await Lane(copy, new Host()).UndoImportAsync(applied.Stamp, apply: true, PersonId)).Undone.Should().Be(2);
             (await copy.RecipeDietReadings.CountAsync()).Should().Be(0, "the readings the import added are removed; there was none before");
+
+            var again = await Lane(copy, new Host()).UndoImportAsync(applied.Stamp, apply: false, PersonId);
+            (again.Undone, again.Skipped, again.AlreadyUndone).Should().Be((0, 0, 2), "staging checkpoint 11, W3: a repeated undo answered every reading as changed since");
+            again.Lines.Should().BeEmpty();
         }
 
         [Fact]

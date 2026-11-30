@@ -19,6 +19,17 @@ const report = (over: Partial<DietAllergyTierReport> = {}): DietAllergyTierRepor
     {
       typeId: 60700, name: 'Milk Allergy #60700', approved: 21920, shown: 0, heldByRules: 12000, heldByWords: 5000, heldIncomplete: 2000,
       heldNotSecondRead: 0, heldSecondUnread: 1500, heldBySecondReader: 200, heldThirdUnread: 1200, heldByThirdReader: 20, thirdReadings: 0, thirdCurrent: 0,
+      heldByLinkWords: 340, secondReadBy: ['Milk Allergy'],
+    },
+    {
+      typeId: 2012, name: 'Nut Allergy #2012', approved: 21920, shown: 0, heldByRules: 9000, heldByWords: 4000, heldIncomplete: 2500,
+      heldNotSecondRead: 0, heldSecondUnread: 1500, heldBySecondReader: 100, heldThirdUnread: 1100, heldByThirdReader: 5, thirdReadings: 0, thirdCurrent: 0,
+      heldByLinkWords: 410, secondReadBy: ['Peanut Allergy', 'Tree Nut Allergy'],
+    },
+    {
+      typeId: 60725, name: 'Corn Allergy #60725', approved: 21920, shown: 0, heldByRules: 8000, heldByWords: 4000, heldIncomplete: 2500,
+      heldNotSecondRead: 0, heldSecondUnread: 0, heldBySecondReader: 0, heldThirdUnread: 2900, heldByThirdReader: 0, thirdReadings: 0, thirdCurrent: 0,
+      heldByLinkWords: 420, secondReadBy: [],
     },
   ],
   ...over,
@@ -62,9 +73,27 @@ describe('DietAllergyTier', () => {
     expect(byId(el, 'diet-allergy-tier-second-60700')?.textContent).toContain('1,700');
     expect(byId(el, 'diet-allergy-tier-third-unread-60700')?.textContent).toContain('1,200');
     expect(byId(el, 'diet-allergy-tier-third-not-clear-60700')?.textContent).toContain('20');
-    for (const col of ['name', 'shown', 'rules', 'words', 'incomplete', 'second', 'third-unread', 'third-not-clear'])
+    expect(byId(el, 'diet-allergy-tier-link-words-60700')?.textContent).toContain('340');
+    expect(byId(el, 'diet-allergy-tier-second-by-60700')?.textContent).toContain('Milk Allergy');
+    expect(byId(el, 'diet-allergy-tier-second-by-2012')?.textContent).toContain('Peanut Allergy + Tree Nut Allergy');
+    expect(byId(el, 'diet-allergy-tier-second-by-60725')?.textContent).toContain('none (not applicable)');
+    for (const col of ['name', 'shown', 'rules', 'words', 'link-words', 'incomplete', 'second-by', 'second', 'third-unread', 'third-not-clear'])
       expect(byId(el, `diet-allergy-tier-col-${col}`)).not.toBeNull();
     expect(byId(el, 'diet-allergy-tier-unclassed')).toBeNull();
+  });
+
+  it('shows the two severe sets of one type as two rows, each with the answers that read it', () => {
+    const almond = report().types[1];
+    const el = create(report({
+      types: [
+        { ...almond, typeId: 60709, name: 'Almond Allergy #60709', secondReadBy: ['Peanut Allergy', 'Tree Nut Allergy'], minimumSeverity: 0 },
+        { ...almond, typeId: 60709, name: 'Almond Allergy #60709', secondReadBy: ['Tree Nut Allergy'], minimumSeverity: 4 },
+      ],
+    })).nativeElement as HTMLElement;
+    expect(byId(el, 'diet-allergy-tier-name-60709')?.textContent).not.toContain('severity');
+    expect(byId(el, 'diet-allergy-tier-second-by-60709')?.textContent).toContain('Peanut Allergy + Tree Nut Allergy');
+    expect(byId(el, 'diet-allergy-tier-name-60709-4')?.textContent).toContain('(severity 4 and up)');
+    expect(byId(el, 'diet-allergy-tier-second-by-60709-4')?.textContent?.trim()).toBe('Tree Nut Allergy');
   });
 
   it('says the work list is counted only while the tier is on, warns of unclassed types and shows an empty state', () => {

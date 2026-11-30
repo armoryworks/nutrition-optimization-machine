@@ -103,6 +103,17 @@ namespace Nom.Api.Tests.Services.MealPlan
         [InlineData("%noix%", "1 cup noix", true)]
         [InlineData("% nut%", "rye nuts + rye nuts", false)]
         [InlineData("% nut%", "rye bread with nuts", true)]
+        [InlineData("%flower%", "2 qts. bell-flower apples", false)]
+        [InlineData("%flower%", "Sesbania flower, raw", false)]
+        [InlineData("%flower%", "Gourd, white-flowered (calabash), raw", false)]
+        [InlineData("%flower%", "1 lb. of flower", true)]
+        [InlineData("% nut%", "1 cup nut-like cereal nuggets (Grapenuts)", false)]
+        [InlineData("% nut%", "Cereals ready-to-eat, POST, GRAPE-NUTS Cereal", false)]
+        [InlineData("% nut%", "1/2 cup grape-nuts", false)]
+        [InlineData("% nut%", "1/2 cup chopped nuts", true)]
+        [InlineData("% nut%", "1 cup chopped nuts (like whatever you have on hand)", true)]
+        [InlineData("% nut%", "1/2 cup nuts like you would use for trail mix", true)]
+        [InlineData("% nut%", "1 cup nut like cereal", true)]
         public void A_term_counts_where_it_begins_a_word_or_is_a_whole_compound_part_and_not_in_a_named_exception(string pattern, string text, bool expected)
         {
             DietPatternRule.For(pattern).IsMatch(text).Should().Be(expected, $"{pattern} on \"{text}\"");

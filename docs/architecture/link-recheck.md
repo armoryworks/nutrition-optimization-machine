@@ -651,3 +651,39 @@ writes now make the recipes held at once (`diet-gate.md`, "Every writer, every p
 Tests: `LineMoveGateReadingTests` (the Franco-American relink with its dry run, the mayonnaise move, plain drinks and
 liqueurs, the held approval and its preview); `recheck-diet.tsv` rows `rd-ck11-01` to `rd-ck11-07` run the alcohol set
 too.
+
+### Dried lines stay on the dried herb (link-recheck/9, staging checkpoint 12, X12)
+
+The fresh-herb rule decides a wording on a dried spice by the wording and by the share of its lines with a fresh
+cue, and the class writes every line of the wording. At checkpoint 12 that moved lines off the dried herb that ask for
+it: 2 of 15 fresh lines of the `part-herb` set were wrong (`1/2 teaspoon oregano leaves (dried)` off Dried Oregano,
+the wording "oregano leaves" carrying the cue "leaves"; `1/2 teaspoon fresh nutmeg` off Nutmeg), and the journal held
+`1/4 teaspoon tarragon (dried)` too.
+
+- **A line that asks for the dried form stays** (`LinkRecheckRules.StatesDried`): it says dried, dry, dehydrated,
+  ground, rubbed, powdered or crumbled, and says it before any "fresh" and before any word that offers an
+  alternative (or, sub, substitute, use, instead). "1 tsp dried thyme or 1 tbsp fresh" and "sweet Marjoram powder'd"
+  ask for the dried herb; "2 tbsp fresh basil (or 2 tsp dried)", "4 sprigs rosemary (or 1/4 cup dry)" and "1
+  tablespoon oregano leaves (crushed or 1 tsp dried oregano)" ask for the fresh one and offer the dried; "patted dry"
+  is a state the recipe brings the herb to (`LinkGate.WithoutReachedState`), no form. A wording whose lines all ask for
+  the dried form is no proof (the fresh-herb hold proves nothing and the lines stay); in a wording with fresh lines
+  too, the verdict names the lines that stay (`RecheckVerdict.Staying`) and the run takes them out of the move before
+  it writes, counting them (`DriedLinesKept` in the run's answer); the aliases and picks of the wording are decided as
+  before.
+- **"fresh" on a spice sold only dried** (nutmeg, mace, allspice, cinnamon, cardamom, cumin, caraway) is freshly
+  ground or grated, as on black and white pepper (`link-gate/17`, `link-gate.md`): "fresh nutmeg" stays on Nutmeg.
+
+What it does on the checkpoint's own set: the 1,483 lines the `part-herb` apply of 2026-11-30 moved (journal stamp
+`2026-11-30T04:31:15.785Z` on the staging copy, read through the read-only role), grouped again by food and wording
+key and decided with the frozen catalog of `gate-catalog.tsv`, keep 5 lines on their dried food and move the rest:
+42120 and 41755 (dried), and the three fresh-nutmeg lines (36953, 64427, 117732). A fresh draw of 40 of those lines
+(one per recipe, `md5(recipe-sort-ck27)`, recipes off every earlier re-check sample) was read with each recipe's
+method: **right 27, wrong 2, doubtful 11**. Both wrong lines are bare ("sweet marjoram") while the method says the
+herb is dried ("rubbed fine", "powder'd"), which a rule that reads the line cannot see; the doubtful ones are bare herbs
+of seventeenth- to nineteenth-century books and teaspoon measures with no word of their form (the kind checkpoint 12
+counted at about 46 lines: they still move, as before). 2 of 40 is 1 in 20, at the bar and not over it. The verdicts
+are with the staging evidence (`ck27-readers.part-herb-draw40.tsv`), outside the repository.
+
+Golden rows `lr-ck27-01` to `lr-ck27-03` (`agent`, the checkpoint operator's readings) hold the three kinds: each
+stays. `scores/link-recheck-classes.json` was re-recorded twice with a build between, as above: the class figures are
+unchanged (fresh-herb 55 of 55 checkpoint-judged rows and its rule row right; 1,071 rows).

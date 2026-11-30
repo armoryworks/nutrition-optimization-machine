@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using System.Threading.Tasks;
 using Nom.Orch.Models.Curation;
@@ -37,8 +38,8 @@ namespace Nom.Orch.Interfaces
 
         Task<List<FoodProposalModel>> GetProposalsAsync(string? batch, string? status, int limit);
 
-        /// <summary>Pending USDA link proposals grouped by the food they point at, most recipe lines first.</summary>
-        Task<List<FoodProposalGroupModel>> GetLinkGroupsAsync(string? source, bool? verified, int limit);
+        /// <summary>Pending USDA link proposals grouped by the food they point at, most recipe lines first (then most proposals, then the target's id), a page of <paramref name="limit"/> after the first <paramref name="skip"/>, so every group can be reached (staging checkpoint 12, X9).</summary>
+        Task<List<FoodProposalGroupModel>> GetLinkGroupsAsync(string? source, bool? verified, int limit, int skip = 0);
 
         /// <summary>Applies up to <paramref name="max"/> pending link proposals that point at one food; Remaining says how many are left.</summary>
         Task<FoodProposalGroupApplyResult> ApplyLinkGroupAsync(long targetIngredientId, string? source, bool? verified, int max, long reviewerPersonId);
@@ -55,7 +56,14 @@ namespace Nom.Orch.Interfaces
 
         Task<bool> RejectProposalAsync(long proposalId, long reviewerPersonId);
 
-        /// <summary>Applies each proposal in turn; ones that no longer apply are skipped, not failed.</summary>
-        Task<FoodProposalBatchResult> ApplyProposalsAsync(IEnumerable<long> proposalIds, long reviewerPersonId);
+        /// <summary>
+        /// Applies each proposal in turn; ones that no longer apply are skipped, not failed. On a relational database the proposals
+        /// go in transactions of <see cref="Nom.Orch.Services.FoodCatalogReviewService.ApplyBatchSize"/>, each proposal in a savepoint
+        /// with its own journal, and the diet triggers log and hold each recipe on the foods a batch wrote once for the batch
+        /// (<see cref="Nom.Orch.Services.Support.DietGateFoodWrites"/>, review CK27P1-1). A proposal that throws is rolled back alone,
+        /// the ones before it are kept and the exception is thrown on. <paramref name="applied"/> is told each proposal's outcome once
+        /// its batch is committed.
+        /// </summary>
+        Task<FoodProposalBatchResult> ApplyProposalsAsync(IEnumerable<long> proposalIds, long reviewerPersonId, Action<long, bool>? applied = null);
     }
 }

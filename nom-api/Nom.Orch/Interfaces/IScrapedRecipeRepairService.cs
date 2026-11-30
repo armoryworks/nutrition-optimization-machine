@@ -29,6 +29,9 @@ namespace Nom.Orch.Interfaces
 
         /// <summary>The held amounts by the guard's reason.</summary>
         public IReadOnlyDictionary<string, int> GuardHeldByReason { get; init; } = new Dictionary<string, int>();
+
+        /// <summary>Waiting recipes the re-vetting moved to RequiresRevision, each journaled (staging checkpoint 12, X11).</summary>
+        public int Flagged { get; init; }
     }
 
     /// <summary>
