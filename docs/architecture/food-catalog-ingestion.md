@@ -1499,7 +1499,14 @@ USDA entry (`staple`); the name matcher places it on the food (`name-match`); or
 food's name once the preparation words are off (`name-key`). An alias a staple or the matcher
 gives to another food is counted as a conflict and stays as it is, as does one no rule covers.
 An alias that names a utensil ("jelly-bag", "pudding cloth", "sieve") or holds "each of" ("each of
-corn meal and flour") takes no rule and stays untrusted. Nothing is deleted. Each mark is one `audit."AuditLogEntry"` row: `EntityType`
+corn meal and flour") takes no rule and stays untrusted, and so, since `alias-naming/1` (staging checkpoint 13, Y1), does
+one that does not name its food (`Support/AliasNaming.cs`, the rule the diet gate reads too): one that offers an
+alternative or joins foods where one of its parts is the food by itself ("arrowroot or flour", "each corn-meal and
+flour"; unless the food's own name joins foods; an alias none of whose parts is the food, "basil and pine nut sauce" on
+Pesto, describes the food and names it), and
+one made of a measure named after a drink or a food, now with a grain of something that is no cereal ("few grains of
+pepper", `DietMeasureWords`). The marks of an earlier run stay; the diet gate does not read such an alias as its food's
+words (`diet-gate.md`, "An alias names its food"). Nothing is deleted. Each mark is one `audit."AuditLogEntry"` row: `EntityType`
 `IngredientAlias`, `ChangeType` `AliasTrust`, `EntityId` the food, `PropertyName`
 `SourceContext`, `OldValue` the alias text, `NewValue` the context written. Running it again
 only looks at what is still without a context.

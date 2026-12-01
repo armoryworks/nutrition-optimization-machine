@@ -25,7 +25,7 @@ namespace Nom.Orch.Services.Support
     /// </summary>
     public static class DietRecipeText
     {
-        public const string Version = "recipe-text/10";
+        public const string Version = "recipe-text/11";
 
         /// <summary>The terms the method is not read for: words a method uses as a verb, a shape, a meat's juices or a word for what a line already names more often than as the food ("roll it in a cloth", "make into little flat cakes", "the pig's own gravy", "a smooth batter of rice", "a dough of peanut butter", "mix the nuts" of walnut meats).</summary>
         public static readonly IReadOnlyList<string> MethodSkips = new[] { "roll", "cake", "gravy", "batter", "dough", "paste", "nut", "sandwich" };
@@ -311,6 +311,26 @@ namespace Nom.Orch.Services.Support
             var word = last.Groups[1].Value.ToLowerInvariant();
             return Staples.Any(s => s.Length > word.Length && s.StartsWith(word, StringComparison.Ordinal));
         }
+
+        /// <summary>A recipe line without the dish a bracket offers to make in its place ("1/2 cup rolled oats ((Or make these Keto Pancakes))": staging checkpoint 13, Y3, 38981 Flourless Pancakes held for Egg by the other recipe's "pancakes"): only the dish word is taken out, and only where the bracket says "or make these", "this" or "those", ends on a baked or fried dish (<see cref="OfferedDishes"/>) and the line outside the bracket does not name that dish; every other word of the bracket is read ("(Or make these Peanut Butter Cookies)" still names peanut butter). A bracket that offers another food ("(or try the soy sauce)", "(or try this peanut milk)"), says what to make it with, from or instead of ("(or make these with an egg)") or offers the line's own dish ("crushed cookies (or make these Sugar Cookies)") is read as it stands (review ADW-1).</summary>
+        public static string WithoutOtherDish(string line) => string.IsNullOrEmpty(line) || line.IndexOf('(') < 0 ? line : OtherDish.Replace(line, m =>
+        {
+            var dish = Singular(m.Groups["dish"].Value);
+            if (!OfferedDishes.Contains(dish)) return m.Value;
+            var outside = line.Remove(m.Index, m.Length);
+            if (Regex.IsMatch(outside, @"(?<![\p{L}])" + Regex.Escape(dish), RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)) return m.Value;
+            return m.Value.Remove(m.Groups["dish"].Index - m.Index, m.Groups["dish"].Length);
+        });
+
+        /// <summary>The dishes a bracket offers to make in a line's place whose word <see cref="WithoutOtherDish"/> takes out, in the singular: baked and fried dishes a recipe is, never a food a line uses.</summary>
+        public static readonly IReadOnlySet<string> OfferedDishes = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            "pancake", "waffle", "crepe", "muffin", "cupcake", "cookie", "brownie", "blondie", "scone", "cake", "pie", "tart", "donut", "doughnut", "fritter",
+        };
+
+        private static string Singular(string word) => word.Length > 3 && word.EndsWith("s", StringComparison.OrdinalIgnoreCase) ? word[..^1] : word;
+
+        private static readonly Regex OtherDish = new(@"\(+\s*or\s+make\s+(?:these|this|those)\s+(?![^()]*(?<![\p{L}])(?:with|using|use|add|adding|from|of|instead|plus|without|and|or)(?![\p{L}]))[^()]*?(?<![\p{L}])(?<dish>\p{L}+)\s*\)+", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled);
 
         /// <summary>Whether a line is only a placeholder an extraction wrote where it found no ingredients ("Not specified in the text", "N/A", "Ingredients as in 'Sponge Cake Roly-Poly'": proof draw 9 of the ck11 review): it names no food, and a recipe whose every line is one has no ingredient line the gate can read (proof draw 1 of ck11). A line with no text is not one: a recipe written in the app stores its lines as foods with no text, and the food is what the gate reads.</summary>
         public static bool IsPlaceholder(string? rawLine) => !string.IsNullOrWhiteSpace(rawLine) && Placeholder.IsMatch(rawLine);

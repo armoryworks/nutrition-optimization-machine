@@ -49,6 +49,36 @@ namespace Nom.Orch.Models.Recipe
 
         /// <summary>For a purge: the retired recipes of the scope still to purge after this batch.</summary>
         public int Remaining { get; set; }
+
+        /// <summary>
+        /// For a purge: the scan of every place the batch's plan reads, by the one definition of a wording still in use the plan
+        /// itself uses (staging checkpoint 13, Y7): per place, the values that hold a text of the batch, planned or kept with why.
+        /// </summary>
+        public List<RecipeRemovalScanModel> Scan { get; set; } = new();
+
+        /// <summary>For a purge: the values of the scan that hold a free wording of the batch the plan neither changes nor keeps for a reason; 0 when the plan leaves no purged wording behind.</summary>
+        public int ScanUnproven { get; set; }
+    }
+
+    /// <summary>
+    /// One place of a purge's scan: the values that hold a text of the batch (a wording anywhere in it, any text as the whole
+    /// value), how many the purge changes, and how many stay because a line of a recipe not purged holds every such text
+    /// (live, or a deleted line of a recipe not purged, as written or normalized), a catalog food's name holds it, it is only food
+    /// words, an applied link that moved a line of a recipe not purged keeps it for its undo, or (in the wording table and the
+    /// lane decisions) it is the key of a live row of the wording table; the rest are unproven.
+    /// </summary>
+    public class RecipeRemovalScanModel
+    {
+        public string Place { get; set; } = string.Empty;
+        public int Rows { get; set; }
+        public int Planned { get; set; }
+        public int KeptLiveLine { get; set; }
+        public int KeptRetainedLine { get; set; }
+        public int KeptCatalogName { get; set; }
+        public int KeptFoodWords { get; set; }
+        public int KeptAppliedLink { get; set; }
+        public int KeptWordingRow { get; set; }
+        public int Unproven { get; set; }
     }
 
     /// <summary>One source's share of a removal stage, with what households and people hold of its recipes.</summary>

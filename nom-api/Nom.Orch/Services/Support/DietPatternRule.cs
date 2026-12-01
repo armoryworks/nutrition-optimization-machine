@@ -137,7 +137,7 @@ namespace Nom.Orch.Services.Support
     public sealed class DietPatternRule
     {
         /// <summary>The version of the rule and its exceptions, part of every cache key that holds a reading.</summary>
-        public const string Version = "diet-patterns/8";
+        public const string Version = "diet-patterns/9";
 
         /// <summary>The endings a whole word may take and still be the word.</summary>
         public const string Inflection = "(?:s|es|ed|ing)";
@@ -291,12 +291,13 @@ namespace Nom.Orch.Services.Support
         /// is read from a word boundary at its start, so a pattern that reads a term where a word begins ("% nut%") reads a
         /// line that opens with it ("nut meats": proof draw 10), while a USDA description's category head ("Nuts, coconut
         /// milk") stays unread. What a line says it is used for is not read ("12 ounces chopped chocolate (for dipping
-        /// cookies)", "Avocado oil, (for greasing pan and brushing on tortillas)": proof draws 9 and 14).
+        /// cookies)", "Avocado oil, (for greasing pan and brushing on tortillas)": proof draws 9 and 14), nor the dish a
+        /// bracket offers to make in its place (<see cref="DietRecipeText.WithoutOtherDish"/>).
         /// </summary>
         public bool IsLineMatch(string? line)
         {
             if (string.IsNullOrWhiteSpace(line)) return false;
-            line = " " + UseClause.Replace(line, " ");
+            line = " " + UseClause.Replace(DietRecipeText.WithoutOtherDish(line), " ");
             if (!IsMatch(line)) return false;
             if (_blank == null || line!.IndexOf(',') < 0) return true;
             var text = Fold(WithoutMaker(line));

@@ -18,6 +18,17 @@ namespace Nom.Orch.Models.Person
         [Required(ErrorMessage = "Restriction Type ID is required.")]
         public long RestrictionTypeId { get; set; } // Reference to a RestrictionType in Reference Data
 
+        /// <summary>
+        /// Severity level (1-5 scale, as on RestrictionEntity). Null keeps the severity already stored for a restriction
+        /// of the same name, or the default (3) for a new one; a value outside the range is refused.
+        /// </summary>
+        [Range(MinSeverity, MaxSeverity, ErrorMessage = "Severity must be between 1 and 5.")]
+        public int? Severity { get; set; }
+
+        public const int MinSeverity = 1;
+
+        public const int MaxSeverity = 5;
+
         // New properties for conditional restriction allocation
         public bool AppliesToEntirePlan { get; set; } = false; // Indicates if this restriction applies to the whole plan
         public List<long>? AffectedPersonIds { get; set; } // List of Person IDs if AppliesToEntirePlan is false

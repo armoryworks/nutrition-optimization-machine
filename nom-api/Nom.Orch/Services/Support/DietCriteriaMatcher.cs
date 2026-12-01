@@ -53,7 +53,8 @@ namespace Nom.Orch.Services.Support
     /// (staging checkpoint 1, K9): a food
     /// counts by its own name, by its USDA category (<see cref="CategoryPatterns"/>: Pork Products
     /// for <c>%pork%</c>) or by an alias a rule or a person gave it (<see cref="IngredientAliasTrust"/>:
-    /// its USDA description, an admin's alias, a deterministic rule's, a retired duplicate's name),
+    /// its USDA description, an admin's alias, a deterministic rule's, a retired duplicate's name)
+    /// that names the food rather than an alternative or a second food (<see cref="AliasNaming"/>),
     /// never by an alias with no such source, which is a wording once seen on a recipe line ("bacon
     /// or butter" on Butter); a word pattern's alias needs such a source too. A recipe with a line on
     /// a food a pattern of a type matches only through an alias that does not count is read line by
@@ -167,6 +168,9 @@ namespace Nom.Orch.Services.Support
         /// <summary>Whether an alias a pattern matched may count for its food by its source: only one a rule or a person gave it (<see cref="IngredientAliasTrust.IsTrusted"/>); an alias with no such source is a wording seen on a recipe line, and that line decides for itself.</summary>
         public static bool AliasSourceCounts(string? sourceContext) => IngredientAliasTrust.IsTrusted(sourceContext);
 
+        /// <summary>Whether an alias a pattern matched counts as its food's own words: a trusted source (<see cref="AliasSourceCounts"/>) and an alias that names the food, not an alternative or a second food (<see cref="AliasNaming.NamesFood"/>, staging checkpoint 13, Y1); an alias that does not is read as one with no source, and the recipe's lines decide.</summary>
+        public static bool AliasNamesFood(string? sourceContext, string alias, string? foodName) => AliasSourceCounts(sourceContext) && AliasNaming.NamesFood(alias, sourceContext, foodName);
+
         /// <summary>Whether a name a word pattern matched counts: a name with no alcohol word counts as it is, a name with one only when it reads as a drink or a dish named after one.</summary>
         public static bool NameCounts(string name)
         {
@@ -177,7 +181,7 @@ namespace Nom.Orch.Services.Support
         /// <summary>Whether an alias a word pattern matched counts for its food: only when it holds no alcohol word, since an alias with one is a recipe line or a drink's name that the food's own name and stored alcohol decide.</summary>
         public static bool AliasCounts(string alias) => AlcoholLineContext.Read(alias).Kind == AlcoholSenseKind.None;
 
-        private static bool WordAliasCounts(NamedFood alias) => AliasSourceCounts(alias.Context) && AliasCounts(alias.Text);
+        private static bool WordAliasCounts(NamedFood alias) => AliasNamesFood(alias.Context, alias.Text, alias.FoodName) && AliasCounts(alias.Text);
 
         /// <summary>An alias as a pattern reads it: every measure named after a drink or a food blanked out (<see cref="DietMeasureWords"/>), so "wine glassful of salt" and "Wineglass Water" name no wine (staging checkpoint 4, P5).</summary>
         public static string AliasText(string alias) => DietMeasureWords.Blank(alias);
@@ -453,7 +457,7 @@ namespace Nom.Orch.Services.Support
 
         internal sealed record NutrientFood(long IngredientId, string Name, int? CategoryId);
 
-        internal sealed record NamedFood(long Id, string Text, bool IsAlias = false, string? Context = null);
+        internal sealed record NamedFood(long Id, string Text, bool IsAlias = false, string? Context = null, string? FoodName = null);
 
         internal static IQueryable<NutrientFood> NutrientRows(ApplicationDbContext db, long nutrientId, IReadOnlyCollection<long>? scope)
         {
@@ -525,7 +529,7 @@ namespace Nom.Orch.Services.Support
                 .Select(ri => new RecipeLine(ri.RecipeId, ri.IngredientId, ri.RawLine));
 
         internal static string CacheKey(IEnumerable<DietDataCriterion> criteria) =>
-            DietPatternRule.Version + ";" + StatementLabelTerms.Version + ";" + DietDishes.Version + ";" + DietMeasureWords.Version + ";" + string.Join(';', criteria.OrderBy(c => c.Id).Select(c => string.Create(CultureInfo.InvariantCulture, $"{c.Id}:{c.WordPattern}:{c.LikePattern}:{c.NutrientId}:{c.NutrientName}:{c.MaxAmountPerServing}:{c.Rule?.TypeName}")));
+            DietPatternRule.Version + ";" + StatementLabelTerms.Version + ";" + DietDishes.Version + ";" + DietMeasureWords.Version + ";" + AliasNaming.Version + ";" + string.Join(';', criteria.OrderBy(c => c.Id).Select(c => string.Create(CultureInfo.InvariantCulture, $"{c.Id}:{c.WordPattern}:{c.LikePattern}:{c.NutrientId}:{c.NutrientName}:{c.MaxAmountPerServing}:{c.Rule?.TypeName}")));
 
         private static async Task<TypeProbe> TypeFoodsAsync(ApplicationDbContext db, IReadOnlyList<DietDataCriterion> criteria, IReadOnlyCollection<long>? scope, bool lines = true)
         {
@@ -589,12 +593,12 @@ namespace Nom.Orch.Services.Support
                 {
                     var regex = string.Join("|", worded.Select(r => r.Rule.Expression(DietRegexDialect.Postgres)).Distinct(StringComparer.Ordinal));
                     var names = await RuleNameRows(db, regex, scope).ToListAsync();
-                    var aliases = await RuleAliasRows(db, regex, scope).ToListAsync();
+                    var aliases = await WithFoodNamesAsync(db, await RuleAliasRows(db, regex, scope).ToListAsync());
                     foreach (var (c, rule) in worded)
-                        byRule[c] = (names.Where(n => rule.IsMatch(n.Text)).ToList(), aliases.Where(n => rule.IsAliasMatch(AliasText(n.Text), n.Context)).ToList());
+                        byRule[c] = (names.Where(n => rule.IsMatch(n.Text)).ToList(), aliases.Where(n => AliasNaming.IsMatch(rule, AliasText(n.Text), n.Context)).ToList());
                 }
                 foreach (var (c, rule) in rules.Where(r => r.Rule.Substring))
-                    byRule[c] = (await LikeNameRows(db, rule.Pattern, scope).ToListAsync(), (await LikeAliasRows(db, rule.Pattern, scope).ToListAsync()).Where(a => rule.IsMatch(AliasText(a.Text))).ToList());
+                    byRule[c] = (await LikeNameRows(db, rule.Pattern, scope).ToListAsync(), await WithFoodNamesAsync(db, (await LikeAliasRows(db, rule.Pattern, scope).ToListAsync()).Where(a => rule.IsMatch(AliasText(a.Text))).ToList()));
             }
             else
             {
@@ -603,14 +607,14 @@ namespace Nom.Orch.Services.Support
                 var all = await foods.Select(i => new { i.Id, i.Name, Aliases = i.Aliases.Where(a => !a.IsDeleted).Select(a => new { a.AliasName, a.SourceContext }).ToList() }).ToListAsync();
                 foreach (var (c, rule) in rules)
                     byRule[c] = (all.Where(i => rule.IsMatch(i.Name)).Select(i => new NamedFood(i.Id, i.Name)).ToList(),
-                        all.SelectMany(i => i.Aliases.Where(a => rule.IsAliasMatch(AliasText(a.AliasName), a.SourceContext)).Select(a => new NamedFood(i.Id, a.AliasName, true, a.SourceContext))).ToList());
+                        all.SelectMany(i => i.Aliases.Where(a => AliasNaming.IsMatch(rule, AliasText(a.AliasName), a.SourceContext)).Select(a => new NamedFood(i.Id, a.AliasName, true, a.SourceContext, i.Name))).ToList());
             }
 
             var result = new List<(DietDataCriterion, HashSet<long>, HashSet<long>)>();
             foreach (var (c, rule) in rules)
             {
                 var (names, aliases) = byRule[c];
-                var counted = names.Select(n => n.Id).Concat(aliases.Where(a => AliasSourceCounts(a.Context)).Select(a => a.Id)).ToHashSet();
+                var counted = names.Select(n => n.Id).Concat(aliases.Where(a => AliasNamesFood(a.Context, a.Text, a.FoodName)).Select(a => a.Id)).ToHashSet();
                 if (CategoryPatterns.TryGetValue(rule.Pattern, out var categories))
                 {
                     var inCategory = db.Ingredients.AsNoTracking().Where(i => i.FdcCategoryId != null && categories.Contains(i.FdcCategoryId.Value));
@@ -818,7 +822,7 @@ namespace Nom.Orch.Services.Support
             if (db.Database.IsRelational())
             {
                 var names = await WordNameRows(db, pattern, scope).ToListAsync();
-                if (aliases) names.AddRange(await WordAliasRows(db, pattern, scope).ToListAsync());
+                if (aliases) names.AddRange(await WithFoodNamesAsync(db, await WordAliasRows(db, pattern, scope).ToListAsync()));
                 return names;
             }
 
@@ -826,7 +830,19 @@ namespace Nom.Orch.Services.Support
             var foods = db.Ingredients.AsNoTracking();
             if (scope != null) foods = foods.Where(i => scope.Contains(i.Id));
             var all = await foods.Select(i => new { i.Id, i.Name, Aliases = i.Aliases.Where(a => !a.IsDeleted).Select(a => new AliasRow(a.AliasName, a.SourceContext)).ToList() }).ToListAsync();
-            return all.SelectMany(i => (aliases ? i.Aliases : new()).Select(a => new NamedFood(i.Id, a.AliasName, true, a.SourceContext)).Prepend(new NamedFood(i.Id, i.Name, false)).Where(n => word.IsMatch(n.Text))).ToList();
+            return all.SelectMany(i => (aliases ? i.Aliases : new()).Select(a => new NamedFood(i.Id, a.AliasName, true, a.SourceContext, i.Name)).Prepend(new NamedFood(i.Id, i.Name, false)).Where(n => word.IsMatch(n.Text))).ToList();
+        }
+
+        /// <summary>The aliases with the name of their food where the alias joins foods (<see cref="AliasNaming.JoinsFoods"/>), whose reading the food's own name decides; a deleted food's name too, since the alias probe never joins the food.</summary>
+        private static async Task<List<NamedFood>> WithFoodNamesAsync(ApplicationDbContext db, List<NamedFood> aliases)
+        {
+            var ids = aliases.Where(a => a.IsAlias && a.FoodName == null && AliasNaming.JoinsFoods(a.Text)).Select(a => a.Id).Distinct().ToList();
+            if (ids.Count == 0) return aliases;
+            var names = new Dictionary<long, string>();
+            foreach (var batch in ids.Chunk(5000))
+                foreach (var f in await db.Ingredients.IgnoreQueryFilters().AsNoTracking().Where(i => batch.Contains(i.Id)).Select(i => new { i.Id, i.Name }).ToListAsync())
+                    names[f.Id] = f.Name ?? string.Empty;
+            return aliases.Select(a => a.IsAlias && a.FoodName == null && names.TryGetValue(a.Id, out var name) ? a with { FoodName = name } : a).ToList();
         }
 
         private static async Task<List<long>> StoringAsync(ApplicationDbContext db, IReadOnlyCollection<long> ids, IReadOnlyCollection<long> nutrientIds)

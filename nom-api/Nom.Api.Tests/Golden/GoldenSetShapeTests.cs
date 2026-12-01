@@ -73,6 +73,7 @@ namespace Nom.Api.Tests.Golden
             { "source-check-5.tsv", 23, new[] { "status" } },
             { "source-check-6.tsv", 5, new[] { "status" } },
             { "diet-second-reader.tsv", 450, new[] { "status" } },
+            { "diet-book-referral.tsv", 12, new[] { "status" } },
         };
 
         [Theory]
@@ -140,6 +141,7 @@ namespace Nom.Api.Tests.Golden
         [InlineData("source-check-5.tsv", "source", "status")]
         [InlineData("source-check-6.tsv", "source", "status")]
         [InlineData("diet-second-reader.tsv", "source", "status")]
+        [InlineData("diet-book-referral.tsv", "source", "status")]
         public void No_row_judged_by_a_model_reviewer_is_marked_ok(string file, string judgeColumn, string statusColumn)
         {
             GoldenSet.Read(file).Rows.Where(r => GoldenSet.ByModel(r[judgeColumn]) && r[statusColumn] == GoldenSet.Ok).Select(r => r.Id)

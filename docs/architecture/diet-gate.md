@@ -1541,6 +1541,66 @@ open, as at checkpoint 12; nothing ended without the lock; a running read left),
 `A_process_that_starts_while_another_builds_never_ends_the_live_cycles_transaction` and `A_cycle_stopped_on_shutdown_cancels_its_command_and_closes_its_connection_at_any_point_of_the_cycle`
 (stopped inside its write transaction three times: none left holding one after 0.1 s).
 
+## An alias names its food (staging checkpoint 13, Y1 and Y3; `cleanup2/alias-diet-words`)
+
+A trusted alias is read as its food's own words (above, K9). The alias classification (C1) marked 6,861 aliases with
+no context as trusted, each a right link, and three kinds of them gave their food words it does not hold: a measure
+("few grains of pepper", "grain of cayenne", "few grains of mace", "grain of Saffron" put Pepper, Cayenne Pepper, Mace,
+Cardamom Seeds and Saffron under Carnivore's `%grain%`: 14,071 more recipes held), an alternative ("arrowroot or
+flour", "flour or arrowroot" put Arrowroot flour under `%flour%` for Celiac, Wheat and the other gluten and grain
+types) and another food's words or word order ("milk of the rice" put rice milk under `%milk%`; "each corn-meal and
+flour" held Fine Yellow Cornmeal for Celiac and Wheat, 104365 SOUTHERN BATTER-BREAD). The relink guard then held
+right moves off those foods as lowering (C5 64646, C6's 25 arrowroot lines). All were over-holds: an alias only adds
+words.
+
+A trusted alias now counts as its food's words only when it names that food, by one rule (`Support/AliasNaming.cs`,
+`alias-naming/1`) the classification and the gate share:
+
+- a measure named after a drink or a food is blanked first (`DietMeasureWords`, `diet-measures/3`), now with a grain
+  or a few grains of something that is no cereal ("a few grains of cayenne", "grains of paradise"); grains of a cereal
+  ("grains of barley", "grains of pearl barley", "grains of the wheat") are the cereal and stay read;
+- an alias a rule gave (`deterministic:`, `link:deterministic:`) that offers an alternative or joins foods ("or",
+  "and", "nor", "each", "&", a slash between words) does not name its food when one of its parts is the food by itself
+  (every word of the part is a word of the food's name: "arrowroot" of "arrowroot or flour" on Arrowroot flour,
+  "corn-meal" of "each corn-meal and flour" on Fine Yellow Cornmeal), since the other parts are then other foods;
+  unless the food's own name joins foods too ("Surf and Turf", "Macaroni & Cheese"). An alias none of whose parts is
+  the food ("basil and pine nut sauce" on Pesto) describes the food as a whole and still counts (review ADW-3: refusing
+  every joined alias could take the only word that holds a food, and a line "1/4 cup pesto" names no pine nut). A
+  refused alias is read as one with no source: the food is matched only through it, and the recipe's own lines decide
+  (a line "1 tbsp arrowroot or flour" keeps its recipe out);
+- an alias a rule gave written "x of the y" counts for a name pattern only where the pattern reads it in its order of
+  speech too ("milk of the rice" is rice milk, a named exception of `%milk%`; "milk of the cow" is milk either way),
+  as a USDA description is read in each of its orders;
+- the food's USDA description (`fdc:`), an admin's alias and a retired duplicate's name name the food by their source
+  and are read as written.
+
+The classification gives no rule to an alias that does not name its food (`food-catalog-ingestion.md`). The marks
+already written stay: the gate reads them by this rule, so nothing in the alias table needs to change. The rule only
+reads fewer alias words than before; no food's own name, category, contents or brands are read differently, and a line
+is read by its own text as before, so a recipe a line keeps out stays out.
+
+**A bracket that offers another dish (Y3, 38981).** "1/2 cup rolled oats ((Or make these Keto Pancakes))" held
+Flourless Pancakes for Egg Allergy by the other recipe's "pancakes". Only the dish word of such a bracket is not read
+(`DietRecipeText.WithoutOtherDish`, in `DietPatternRule.IsLineMatch`, `diet-patterns/9`), and only where the bracket
+says "or make these", "this" or "those", ends on a baked or fried dish (`DietRecipeText.OfferedDishes`: pancake,
+waffle, muffin, cookie, cake, pie and the like) and the line outside the bracket does not name that dish. Every other
+word of the bracket is read ("(Or make these Peanut Butter Cookies)" still names peanut butter). A bracket that offers
+another food is read as it stands: "2 tbsp coconut aminos (or try the soy sauce)" still holds for Soy, "1/4 cup oil
+(or try the melted butter)" for Milk (review ADW-1: the first form of the rule took out any "(or make / try / see the
+...)" bracket and with it an alternative ingredient, a miss), as is one that says what to make it with, using, from or
+instead of, and one that offers the line's own dish ("1 cup crushed cookies (or make these Sugar Cookies)"). Because
+`IsLineMatch` is read by the link re-check's diet guard too, `diet-patterns/9` moves the re-check's decision signature;
+the per-class record was scored again on the same judged rows.
+
+**Left as they are (Y3).** "corn-flour" (a deterministic link) and "Flour, corn, yellow, fine meal, enriched" (the USDA
+description) on Fine Yellow Cornmeal are not read as flour: the first is the named exception "corn flour", and the
+description clears in its order of speech; the cornmeal was held by "each corn-meal and flour" alone. 25449 (`brown
+gravy` on Brown Gravy Mix, Soy) and 130801 (Acton's `soup` on Fish Soup, Fish) are links, held by what they are linked
+to: the link lanes' business, not the gate's.
+
+The store version moves (`diet-patterns/9`, `diet-measures/3`, `alias-naming/1`): the first cycle after the deploy builds a
+whole store beside the active one and switches to it when it is complete.
+
 ## Golden set
 
 `diet-gate.tsv` (see `golden-sets.md`): one food with its aliases and sources and one recipe line on
@@ -1565,7 +1625,12 @@ by its description and a "coconut flour or flour" line out. Row dg-71 (review CK
 description out of Celiac Disease, as `% oat%` reads it as written. Rows dg-cov-01 to dg-cov-10 (checkpoint 5,
 Q19) put corn tortillas, apple butter, broccoli florets, sorghum flour, meatless bacon and spaghetti squash with
 their USDA descriptions on the types that over-flagged them (offered), and keep flour tortillas, meatless bacon
-for Soy Allergy, pizza rolls and maraschino cherries out.
+for Soy Allergy, pizza rolls and maraschino cherries out. Rows dg-aw-01 to dg-aw-14 (staging checkpoint 13, Y1 and Y3)
+put Pepper and Cayenne Pepper with "a few grains of" aliases under Carnivore, Arrowroot flour with its "or" aliases
+under Celiac and Wheat, rice milk with "milk of the rice" under Milk Allergy, Fine Yellow Cornmeal with its three
+aliases under Celiac and Wheat, and a rolled-oats line whose bracket offers Keto Pancakes under Egg Allergy (offered),
+and keep pearl barley by "grains of pearl barley", an "arrowroot or flour" line, "milk of the cow", Surf and Turf by
+"steak and lobster", Beechnuts for Tree Nut and an oats line "(or make these with an egg)" out.
 
 `diet-coverage.tsv` (`GoldenDietCoverageTests`): the severe types measured on a judged sample, see the
 checkpoint 5 section above.
@@ -1965,3 +2030,103 @@ no longer an unproven link, one such pick on the staging copy). On staging, with
 other types no answer covers; Peanut and Tree Nut for Nut Allergy); `/diet` of a recipe held by the new reason says
 "Ingredient match not confirmed". `ops/diet-third-readings.py work` now gives about 51 files of 200 on that copy, the types no
 answer covers among them.
+
+### An alias names its food (since `cleanup2/alias-diet-words`)
+
+No schema change; nothing to run on the alias table. Production holds C1's marks already; the rule changes how the
+store reads them.
+
+1. **Dry run, read only (production or staging).** List the trusted aliases the store may no longer read as their
+   food's words, for review (a superset: the rule's exemption for a food whose own name joins foods, for an alias none
+   of whose parts is the food, and its "x of the y" reading are not in it):
+
+   ```sql
+   SELECT a."IngredientId", i."Name", a."AliasName", a."SourceContext"
+   FROM recipe."IngredientAlias" a JOIN recipe."Ingredient" i ON i."Id" = a."IngredientId"
+   WHERE NOT a."IsDeleted" AND NOT i."IsDeleted"
+     AND (a."SourceContext" LIKE 'deterministic:%' OR a."SourceContext" LIKE 'link:deterministic:%')
+     AND (a."AliasName" ~* '\m(or|and|nor|each)\M|&|[[:alpha:]]\s*/\s*[[:alpha:]]' OR a."AliasName" ~* '\mgrains?\s+of\M')
+   ORDER BY i."Name", a."AliasName";
+   ```
+
+   **Food by food, on staging first** (a fresh production copy that ran the rollout). Before the deploy, save the active
+   build's food holds (read only, to a file on the operator's machine):
+
+   ```sql
+   \copy (SELECT s."CriteriaKey", s."RestrictionTypeId", f."IngredientId", f."Source" FROM plan."DietFoodFact" f JOIN plan."DietGateSet" s ON s."Id" = f."SetId" JOIN plan."DietGateBuild" b ON b."Id" = s."BuildId" AND b."State" = 'active' WHERE f."Verdict" = 1 ORDER BY 1, 3) TO 'holds-before.tsv'
+   ```
+
+   Note `GET /api/DietAdmin/gate-counts` per set, deploy, wait for the whole build's switch (`GET
+   /api/DietAdmin/gate-build`), run the same `\copy` to `holds-after.tsv` and the counts again. The food holds lost are
+   the `(CriteriaKey, IngredientId)` pairs of `holds-before.tsv` with none in `holds-after.tsv`
+   (`join -v1 <(cut -f1,3 holds-before.tsv | sort -u) <(cut -f1,3 holds-after.tsv | sort -u)` after joining the two
+   columns into one key). Read every lost pair whose old source is `alias` against the food's aliases: it may only be a
+   food Y1 and Y3 name (Pepper, Cayenne Pepper, Mace, Cardamom Seeds and Saffron for Carnivore's grain; Arrowroot flour
+   for the gluten and grain types; rice milk for the milk types; Fine Yellow Cornmeal for Celiac and Wheat) or another
+   food whose lost word is a measure, an alternative it is offered beside, or another food's order of speech. A lost
+   pair where the food really holds the restricted thing (its only word for it was a joined alias) is a stop: do not
+   deploy to production; report it with the alias. Expected counts: Carnivore holds far fewer recipes (Pepper's 23,374
+   recipes no longer held for `%grain%`), Celiac and Wheat show a few dozen more (Arrowroot flour, Fine Yellow
+   Cornmeal), Milk a few more (rice milk); no severe set holds fewer than its judged holds, and the diet golden sets are
+   green in CI. A type that drops more than that is a stop: read its dropped recipes before going on.
+2. **Deploy.** The store version moves (`diet-patterns/9;diet-measures/3;alias-naming/1`): the first cycle builds a whole
+   store beside the active one, which keeps answering until the new one is complete. No cycle, rebuild or step is started
+   by hand. Undo: deploy the earlier image; its version builds again the same way. The link re-check's decision
+   signature moves with `diet-patterns/9`; the committed per-class record in the release was scored under it, so
+   `GET /api/FoodCatalog/link-recheck/status` shows `provenProblem` null.
+3. **The moves the old reading held (optional, after the switch).** `GET /api/FoodCatalog/relink/preview` and
+   `GET /api/FoodCatalog/compound/preview?rules=or-independent` now show the right moves the guard held as lowering
+   (checkpoint 13: C5 64646 `finely chopped red bell pepper` off Cayenne Pepper; C6's 25 `arrowroot or cornstarch` lines
+   off Arrowroot flour); apply each only as its preview shows (`relink/apply?maxLines=5000`,
+   `compound/apply?rules=or-independent`), and its undo is `relink/undo?sinceUtc=<T>&restoreLowered=true` (a dry run
+   first).
+4. **C1 again** (only on a copy where C1 has not run): `aliases/classify?apply=false` now counts fewer marks; the
+   difference is the aliases this rule refuses (no rule, counted as unchanged).
+
+### Another recipe of the same book, named in words (since `cleanup2/referral-same-book`)
+
+Staging checkpoint 13, Y2: three misses in 270 fresh allergy picks were book recipes whose method sends the cook to another
+recipe of the same book by its name, not by its number: a jelly omelet "mix and cook plain omelet" (the book's plain omelet
+is fried in butter: Milk), a caramel pudding that is added "to the cornstarch mixture" (the book's cornstarch pudding holds an
+egg) and a chocolate ice cream strained "into the ice cream" (the book's ice cream takes eggs). `referral/2` reads only a
+recipe named by its number. `DietBookReferral` (`referral/3`, part of `IngredientLineParser.ReferralSignature` and so of the
+store version) reads it by rule, with no model:
+
+- **Two forms.** A method sentence names another recipe of the book (same `SourceAttribution`) by its whole title, two words
+  or more as the gate reads a title (numbering, a parenthesis and a leading "To make" dropped), not a name the recipe's own
+  lines carry (the lines or their foods carry a word of it and every word of it the curated catalog knows as a food: "2 cups
+  boiled rice" is no referral to Boiled Rice, "pour melted butter over" none to Melted Butter, but a coffee ice cream with
+  cream on a line that is frozen "as vanilla ice cream" refers to Vanilla Ice Cream), and not a vessel after it ("the ice
+  cream freezer"). Or the method, or a line that is
+  itself such a phrase, names a preparation by a food: "the X mixture", "with X sauce", "filling of X" (mixture, batter,
+  dough, paste, foundation, filling, custard, sauce, dressing, icing, frosting, syrup, stuffing, forcemeat, crust, pastry,
+  meringue), where X is a word the curated catalog knows, the lines do not carry it as above, it is no modifier ("the hot syrup", "the
+  following sauce") and no class word standing alone ("the fruit mixture"), and it is not the recipe's own dish ("the cake
+  batter" of a cake).
+- **Resolved in the book.** A mixture, batter, dough, paste or foundation is the recipe of the book whose title holds X ("the
+  cornstarch mixture": Cornstarch Pudding), those that also name the preparation first; any other preparation only a recipe
+  whose title names that kind and X ("filling of raisins": Nut and Raisin Filling), with a recipe whose whole title is X. A
+  preparation that is itself a curated food's name and no recipe of the book ("with maple syrup") is read as that food by the
+  method rules, not as a referral.
+- **Three values.** No referral; found (at most 8 recipes); not found (none, or more than 8). For a severe set a recipe whose
+  referral is not found is unknown with the reason `Referral`; one whose referral is found is read with each recipe it names,
+  read alone by the same rules (its lines, title, method and judged holds), and is unknown with the reason `Referral` and that
+  recipe's food when one of them is held for the set. A named recipe with a book referral of its own holds the recipe that
+  names it. A diet of choice reads the recipe by its lines. The rule only holds: it never takes a flag or a hold away. The
+  allergy tier counts any book referral as incomplete.
+- **Kept current.** A recipe's fingerprint carries its referral, and each named recipe's lines, text, words, judged types and
+  own referral. A cycle over the changes reads again every recipe whose named recipe is in its scope (the build keeps which
+  recipe names which). A recipe added to a book later is found by the next whole cycle (every start runs one). Between a write
+  to a named recipe and the next cycle, that recipe is held at once (as any written recipe is) and the recipe naming it keeps
+  its decision for those seconds, as it did before this rule.
+- **Measured on a copy of staging (read only, 2026-12-01, the store of v0.3.139):** of the 21,713 Approved recipes, 18,907
+  are book recipes; 1,550 name a recipe of their book that is found and 77 one that is not. Newly held per type (shown
+  before / newly held): Celiac 7,496 / 158, Wheat 7,845 / 163, Milk 4,711 / 92, Egg 8,155 / 210, Peanut 15,148 / 390, Tree
+  Nut 14,538 / 385, Soy 12,501 / 349, Sesame 14,459 / 365, Fish 14,829 / 367, Shellfish 15,036 / 384, Sulfite 12,478 / 357
+  (2.0 % to 2.9 % of each type's shown recipes; Milk 1.95 % to Sulfite 2.86 %). Most of the found holds come from a named recipe that is itself held as
+  unknown (a word not understood, or one that builds on yet another recipe). All three Y2 recipes, checkpoint 12's fruit salad
+  (120507) and checkpoint 13's side note (96962) are held. Golden rows: `diet-book-referral.tsv`.
+
+No schema change. The store version moves (`referral/3`): the deploy starts a whole store build beside the active one, which
+switches when complete. Operator check after it: `gate-counts` `recipesByReferral` rises by about the figures above for the
+eleven measured types, and `/diet` of 139034, 57551 and 140984 says "Refers to another recipe" for Milk, Egg and Egg.

@@ -144,6 +144,7 @@ namespace Nom.Orch.Services
         public async Task<OnboardingCompleteResponse> CompleteOnboardingAsync(OnboardingCompleteRequest request)
         {
             _logger.LogInformation("Completing onboarding for person {PersonId}", request.PersonId);
+            RefuseSeverityOutOfRange(request.Restrictions);
 
             // During onboarding, we work with the person directly rather than requiring user authentication
             PersonEntity primaryPerson;
@@ -380,6 +381,7 @@ namespace Nom.Orch.Services
                             Name = restriction.Name,
                             Description = restriction.Description,
                             RestrictionTypeId = restriction.RestrictionTypeId,
+                            Severity = restriction.Severity ?? DefaultSeverity,
                             CreatedDate = DateTime.UtcNow,
                             CreatedByPersonId = primaryPerson.Id
                         };
@@ -397,6 +399,7 @@ namespace Nom.Orch.Services
                                 Name = restriction.Name,
                                 Description = restriction.Description,
                                 RestrictionTypeId = restriction.RestrictionTypeId,
+                                Severity = restriction.Severity ?? DefaultSeverity,
                                 CreatedDate = DateTime.UtcNow,
                                 CreatedByPersonId = primaryPerson.Id
                             };
@@ -461,7 +464,8 @@ namespace Nom.Orch.Services
                 AppliesToEntirePlan = false,
                 AffectedPersonIds = new List<long>(),
                 Locked = r.Locked,
-                LockedBy = r.LockedBy
+                LockedBy = r.LockedBy,
+                Severity = r.Severity
             }).ToList();
 
             // Check household membership
@@ -798,6 +802,8 @@ namespace Nom.Orch.Services
 
         public async Task SaveRestrictionsAsync(long personId, List<RestrictionRequest> restrictions)
         {
+            RefuseSeverityOutOfRange(restrictions);
+
             var person = await _dbContext.Persons.FindAsync(personId)
                 ?? throw new KeyNotFoundException($"Person with ID {personId} not found.");
 
@@ -811,6 +817,10 @@ namespace Nom.Orch.Services
                 .Where(r => r.PersonId == person.Id && r.PlanId == null && !r.Locked)
                 .ToListAsync();
             _dbContext.Restrictions.RemoveRange(oldRestrictions);
+            var storedSeverity = oldRestrictions
+                .Where(r => r.Severity != null)
+                .GroupBy(r => r.Name, StringComparer.OrdinalIgnoreCase)
+                .ToDictionary(g => g.Key, g => g.Max(r => r.Severity), StringComparer.OrdinalIgnoreCase);
 
             var lockedNames = await _dbContext.Restrictions
                 .Where(r => r.PersonId == person.Id && r.PlanId == null && r.Locked)
@@ -835,6 +845,7 @@ namespace Nom.Orch.Services
                         Name = restriction.Name,
                         Description = restriction.Description,
                         RestrictionTypeId = restriction.RestrictionTypeId,
+                        Severity = restriction.Severity ?? storedSeverity.GetValueOrDefault(restriction.Name) ?? DefaultSeverity,
                         CreatedDate = DateTime.UtcNow,
                         CreatedByPersonId = person.Id
                     });
@@ -843,6 +854,15 @@ namespace Nom.Orch.Services
 
             await _dbContext.SaveChangesAsync();
             _logger.LogInformation("Saved {Count} restrictions for person {PersonId}", restrictions?.Count ?? 0, person.Id);
+        }
+
+        private static readonly int? DefaultSeverity = new RestrictionEntity().Severity;
+
+        private static void RefuseSeverityOutOfRange(IEnumerable<RestrictionRequest>? restrictions)
+        {
+            var bad = restrictions?.FirstOrDefault(r => r.Severity is < RestrictionRequest.MinSeverity or > RestrictionRequest.MaxSeverity);
+            if (bad != null)
+                throw new ArgumentOutOfRangeException(nameof(restrictions), bad.Severity, $"Severity of restriction '{bad.Name}' must be between {RestrictionRequest.MinSeverity} and {RestrictionRequest.MaxSeverity}.");
         }
 
         private async Task<List<PersonAttributeModel>> GetPersonAttributesAsync(long personId)

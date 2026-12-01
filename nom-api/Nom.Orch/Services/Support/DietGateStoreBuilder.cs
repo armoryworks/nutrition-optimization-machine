@@ -96,6 +96,15 @@ namespace Nom.Orch.Services.Support
 
             public bool Referral { get; init; }
 
+            /// <summary>What the method refers to in its book by name (<see cref="DietBookReferral"/>): none, found or not found.</summary>
+            public DietBookReferral.Kind BookReferral { get; init; }
+
+            /// <summary>The readings of the recipes of the book a found referral names, each read alone (without its own referrals), in the order of <see cref="ReferredIds"/>.</summary>
+            public Reading[] Referred { get; init; } = Array.Empty<Reading>();
+
+            /// <summary>The ids of <see cref="Referred"/>.</summary>
+            public long[] ReferredIds { get; init; } = Array.Empty<long>();
+
             public string? LostDish { get; init; }
 
             public IReadOnlyDictionary<string, (string Place, string Word)> DishHolds { get; init; } = new Dictionary<string, (string, string)>(StringComparer.Ordinal);
@@ -213,6 +222,114 @@ namespace Nom.Orch.Services.Support
 
         internal sealed record BookText(string? Name, string? Method, string? Book = null);
 
+        /// <summary>
+        /// The book referrals of a cycle's recipes (<see cref="DietBookReferral"/>): each read recipe's outcome, and the lines
+        /// and text of every recipe a found referral names, with that recipe's own outcome, so it is read alone and a referral
+        /// of its own holds the recipe that names it.
+        /// </summary>
+        internal sealed class Referrals
+        {
+            public static readonly Referrals None = new(new Dictionary<string, DietBookReferral.Book>(StringComparer.Ordinal));
+
+            public Referrals(IReadOnlyDictionary<string, DietBookReferral.Book> books) => Books = books;
+
+            public IReadOnlyDictionary<string, DietBookReferral.Book> Books { get; }
+
+            public System.Collections.Concurrent.ConcurrentDictionary<long, DietBookReferral.Outcome> Outcomes { get; } = new();
+
+            public Dictionary<long, (List<LineRow> Lines, BookText Book)> Texts { get; } = new();
+
+            public DietBookReferral.Outcome Of(long id, BookText? book, IReadOnlyList<LineRow> lines, Words words, IReadOnlyDictionary<long, DietFoodCatalog.Food> foods) =>
+                book == null || string.IsNullOrWhiteSpace(book.Book) || !Books.TryGetValue(book.Book, out var index)
+                    ? DietBookReferral.Outcome.Nothing
+                    : Outcomes.GetOrAdd(id, _ => DietBookReferral.Read(id, book.Name, book.Method, lines.Select(l => l.RawLine).ToList(),
+                        lines.Select(l => foods.GetValueOrDefault(l.IngredientId)?.Name).ToList(), index, words.Table));
+
+            /// <summary>What a recipe's book referral adds to its fingerprint: the outcome, and each named recipe's lines, text, words, judged types and own outcome; 0 for none.</summary>
+            public long Print(DietBookReferral.Outcome outcome, Words words, IReadOnlyDictionary<long, DietFoodCatalog.Food> foods, IReadOnlyDictionary<long, long[]> judged)
+            {
+                if (outcome.Kind == DietBookReferral.Kind.None) return 0;
+                var hash = new DietFoodCatalog.Fnv().Add((long)outcome.Kind);
+                foreach (var id in outcome.Referred)
+                {
+                    if (!Texts.TryGetValue(id, out var text)) { hash.Add(id).Add("-"); continue; }
+                    hash.Add(id).Add(DietGateStoreBuilder.Print(text.Lines, string.Empty, text.Book, WordsPrint(words, text.Lines, foods), null, judged.GetValueOrDefault(id)))
+                        .Add((long)Of(id, text.Book, text.Lines, words, foods).Kind);
+                }
+                return hash.Value;
+            }
+
+            /// <summary>The reading with the recipes its found referral names, each read alone.</summary>
+            public Reading With(Reading reading, DietBookReferral.Outcome outcome, Readers readers, Words words, IReadOnlyDictionary<long, DietFoodCatalog.Food> foods, IReadOnlyDictionary<long, long[]> judged)
+            {
+                if (outcome.Kind == DietBookReferral.Kind.None) return reading;
+                var ids = outcome.Referred.Where(Texts.ContainsKey).ToArray();
+                var referred = ids.Select(id =>
+                {
+                    var text = Texts[id];
+                    return Read(readers, id, text.Lines, 0, text.Book, words, foods) with
+                    {
+                        Judged = judged.GetValueOrDefault(id) ?? Array.Empty<long>(),
+                        BookReferral = Of(id, text.Book, text.Lines, words, foods).Kind,
+                    };
+                }).ToArray();
+                return reading with
+                {
+                    BookReferral = ids.Length == outcome.Referred.Count ? outcome.Kind : DietBookReferral.Kind.NotFound,
+                    Referred = referred,
+                    ReferredIds = ids,
+                };
+            }
+
+            /// <summary>Loads the lines and text of the recipes the given outcomes name that <paramref name="known"/> does not hold.</summary>
+            public async Task LoadAsync(ApplicationDbContext db, IEnumerable<DietBookReferral.Outcome> outcomes, Func<long, (List<LineRow> Lines, BookText Book)?> known, CancellationToken cancellationToken)
+            {
+                var wanted = outcomes.SelectMany(o => o.Referred).Where(id => !Texts.ContainsKey(id)).Distinct().ToList();
+                var missing = new List<long>();
+                foreach (var id in wanted)
+                    if (known(id) is { } text) Texts[id] = text;
+                    else missing.Add(id);
+                if (missing.Count == 0) return;
+                var loaded = await RecipeLinesAsync(db, missing, cancellationToken);
+                foreach (var id in missing)
+                    if (loaded.Books.TryGetValue(id, out var book)) Texts[id] = (loaded.Lines.GetValueOrDefault(id) ?? new List<LineRow>(), book);
+            }
+        }
+
+        /// <summary>The titles of the books' recipes (a recipe read from a book, with its book's name), indexed per book for <see cref="DietBookReferral"/>.</summary>
+        internal static Dictionary<string, DietBookReferral.Book> BooksOf(IEnumerable<(long Id, string? Name, string? Book)> recipes) =>
+            recipes.Where(r => !string.IsNullOrWhiteSpace(r.Book)).GroupBy(r => r.Book!, StringComparer.Ordinal)
+                .ToDictionary(g => g.Key, g => new DietBookReferral.Book(g.Select(r => (r.Id, r.Name))), StringComparer.Ordinal);
+
+        /// <summary>The book referrals of a cycle over the changes: the titles of the books its book recipes belong to, each recipe's outcome, and the recipes they name.</summary>
+        private static async Task<Referrals> ReferralsAsync(ApplicationDbContext db, RecipeLines recipes, Words words, IReadOnlyDictionary<long, DietFoodCatalog.Food> foods, CancellationToken cancellationToken)
+        {
+            var books = recipes.Books.Values.Select(b => b.Book).Where(b => !string.IsNullOrWhiteSpace(b)).Select(b => b!).Distinct(StringComparer.Ordinal).ToList();
+            if (books.Count == 0) return Referrals.None;
+            var referrals = new Referrals(await BooksAsync(db, books, cancellationToken));
+            var outcomes = recipes.Books.AsParallel().Select(b => referrals.Of(b.Key, b.Value, recipes.Lines.GetValueOrDefault(b.Key) ?? new List<LineRow>(), words, foods)).ToList();
+            await referrals.LoadAsync(db, outcomes, id => recipes.Books.TryGetValue(id, out var b) ? (recipes.Lines.GetValueOrDefault(id) ?? new List<LineRow>(), b) : null, cancellationToken);
+            return referrals;
+        }
+
+        /// <summary>Whether a food of a recipe a found referral names moved.</summary>
+        private static bool ReferredMoved(DietBookReferral.Outcome outcome, Referrals referrals, HashSet<long> moved) =>
+            outcome.Referred.Any(id => referrals.Texts.TryGetValue(id, out var text) && text.Lines.Any(x => moved.Contains(x.IngredientId)));
+
+        /// <summary>The titles of every recipe of the given books.</summary>
+        private static async Task<Dictionary<string, DietBookReferral.Book>> BooksAsync(ApplicationDbContext db, IReadOnlyCollection<string> books, CancellationToken cancellationToken)
+        {
+            var rows = new List<(long, string?, string?)>();
+            foreach (var batch in books.Chunk(200))
+                rows.AddRange((await db.Recipes.IgnoreQueryFilters().AsNoTracking()
+                        .Where(r => !r.IsDeleted && r.SourceAttribution != null && batch.Contains(r.SourceAttribution))
+                        .Select(r => new { r.Id, r.Name, r.SourceUrl, r.ScrapedAtUtc, r.SourceAttribution })
+                        .ToListAsync(cancellationToken))
+                    .Where(r => DietRecipeText.FromBook(r.SourceUrl, r.ScrapedAtUtc))
+                    .Select(r => (r.Id, (string?)r.Name, (string?)r.SourceAttribution)));
+            return BooksOf(rows);
+        }
+
         internal sealed record Readers(DietLineRules.Matcher Lines, DietLineRules.Matcher Method, DietLineRules.Matcher Echo, Dictionary<string, DietPatternRule?> RuleOf);
 
         internal sealed class SetState
@@ -272,6 +389,7 @@ namespace Nom.Orch.Services.Support
         private readonly Dictionary<long, long> _foodPrints = new();
         private readonly Dictionary<long, long> _recipePrints = new();
         private readonly Dictionary<long, long> _foodInputs = new();
+        private Dictionary<long, long[]> _refers = new();
         private readonly Dictionary<long, SetState> _sets = new();
         private Words? _words;
         private bool? _secondOn;
@@ -464,7 +582,8 @@ namespace Nom.Orch.Services.Support
             var tierOn = await DietAllergyTier.OnAsync(db, cancellationToken);
             var tier = await TierAsync(db, tierOn, second, null, specs, cancellationToken);
             var judged = await JudgedAsync(db, cancellationToken);
-            var (live, changedRecipes, readings) = await ReadLinesAsync(db, buildId, readers, moved, built.Count > 0, words, catalog.Foods, second, judged, cancellationToken, tier);
+            var (live, changedRecipes, readings, refers) = await ReadLinesAsync(db, buildId, readers, moved, built.Count > 0, words, catalog.Foods, second, judged, cancellationToken, tier);
+            _refers = refers;
             if (AfterLinesRead != null) await AfterLinesRead(cancellationToken);
             var goneRecipes = _recipePrints.Keys.Where(id => !live.Contains(id)).ToList();
             await RemoveRecipesAsync(db, buildId, goneRecipes, cancellationToken);
@@ -597,6 +716,8 @@ namespace Nom.Orch.Services.Support
                         .ToListAsync(cancellationToken));
                 windowed = recipeScope.Count > LargeScopeLimit;
             }
+            recipeScope.UnionWith(_refers.Where(r => r.Value.Any(recipeScope.Contains)).Select(r => r.Key).ToList());
+            windowed = recipeScope.Count > LargeScopeLimit;
             HashSet<long> live, changed;
             Dictionary<long, Reading> readings;
             DietFoodCatalog recipeCatalog;
@@ -606,7 +727,9 @@ namespace Nom.Orch.Services.Support
                 recipeCatalog = await DietFoodCatalog.LoadAsync(db, NutrientIds(specs), cancellationToken);
                 var second = secondOn ? new SecondReads(await DietSecondGate.LoadAsync(db, null, cancellationToken)) : null;
                 var tier = await TierAsync(db, tierOn, second, null, specs, cancellationToken);
-                (live, changed, readings) = await ReadLinesAsync(db, buildId, readers, moved, false, words, recipeCatalog.Foods, second, judged, cancellationToken, tier);
+                Dictionary<long, long[]> refers;
+                (live, changed, readings, refers) = await ReadLinesAsync(db, buildId, readers, moved, false, words, recipeCatalog.Foods, second, judged, cancellationToken, tier);
+                _refers = refers;
             }
             else
             {
@@ -620,14 +743,25 @@ namespace Nom.Orch.Services.Support
                 live = recipes.Servings.Keys.ToHashSet();
                 var second = secondOn ? new SecondReads(await DietSecondGate.LoadAsync(db, recipeScope, cancellationToken)) : null;
                 var tier = await TierAsync(db, tierOn, second, recipeScope, specs, cancellationToken);
-                (changed, readings) = ReadScope(readers, recipes, storedPrints, moved, words, recipeCatalog.Foods, second, judged, tier);
+                var referrals = await ReferralsAsync(db, recipes, words, recipeCatalog.Foods, cancellationToken);
+                (changed, readings) = ReadScope(readers, recipes, storedPrints, moved, words, recipeCatalog.Foods, second, judged, tier, referrals);
+                foreach (var id in recipes.Servings.Keys)
+                {
+                    var referred = referrals.Of(id, recipes.Books.GetValueOrDefault(id), recipes.Lines.GetValueOrDefault(id) ?? new List<LineRow>(), words, recipeCatalog.Foods).Referred;
+                    if (referred.Count > 0) _refers[id] = referred.ToArray();
+                    else _refers.Remove(id);
+                }
             }
             if (AfterLinesRead != null) await AfterLinesRead(cancellationToken);
             var gone = windowed
                 ? _recipePrints.Keys.Where(id => !live.Contains(id)).ToList()
                 : recipeScope.Where(id => !live.Contains(id) && _recipePrints.ContainsKey(id)).ToList();
             await RemoveRecipesAsync(db, buildId, gone, cancellationToken);
-            foreach (var id in gone) _recipePrints.Remove(id);
+            foreach (var id in gone)
+            {
+                _recipePrints.Remove(id);
+                _refers.Remove(id);
+            }
             var (decided, late) = await DecideRecipesAsync(db, buildId, recipeCatalog, sets, live, changed, readings, mark, cancellationToken);
             await WriteFoodStatesAsync(db, buildId, catalog, changedFoods, goneFoods, cancellationToken);
             _words = words;
@@ -660,8 +794,9 @@ namespace Nom.Orch.Services.Support
         /// is decided again when it has no stored state, its fingerprint moved, or one of its foods' decisions moved.
         /// </summary>
         private static (HashSet<long> Changed, Dictionary<long, Reading> Readings) ReadScope(Readers readers, RecipeLines recipes, Dictionary<long, long> storedPrints, HashSet<long> moved, Words words, IReadOnlyDictionary<long, DietFoodCatalog.Food> foods, SecondReads? second,
-            IReadOnlyDictionary<long, long[]> judged, TierReads? tier = null)
+            IReadOnlyDictionary<long, long[]> judged, TierReads? tier = null, Referrals? referrals = null)
         {
+            referrals ??= Referrals.None;
             var ids = recipes.Servings.Keys.ToArray();
             var outcome = new Reading?[ids.Length];
             Parallel.For(0, ids.Length, i =>
@@ -673,9 +808,10 @@ namespace Nom.Orch.Services.Support
                 var secondOf = second?.Of(id, text.Name, lines, text.Method, foods);
                 var judgedOf = judged.GetValueOrDefault(id) ?? Array.Empty<long>();
                 var tierOf = tier?.Of(id, text.Name, lines, text.Method, foods, words);
-                var print = Print(lines, recipes.Servings[id], book, WordsPrint(words, lines, foods), secondOf, judgedOf, tierOf?.Print(tier!.Allergies));
-                if (storedPrints.TryGetValue(id, out var was) && was == print && !lines.Any(x => moved.Contains(x.IngredientId))) return;
-                outcome[i] = Read(readers, id, lines, print, book, words, foods) with { Second = secondOf, Judged = judgedOf, Tier = tierOf };
+                var referred = referrals.Of(id, book, lines, words, foods);
+                var print = Print(lines, recipes.Servings[id], book, WordsPrint(words, lines, foods), secondOf, judgedOf, tierOf?.Print(tier!.Allergies), referrals.Print(referred, words, foods, judged));
+                if (storedPrints.TryGetValue(id, out var was) && was == print && !lines.Any(x => moved.Contains(x.IngredientId)) && !ReferredMoved(referred, referrals, moved)) return;
+                outcome[i] = referrals.With(Read(readers, id, lines, print, book, words, foods) with { Second = secondOf, Judged = judgedOf, Tier = tierOf }, referred, readers, words, foods, judged);
             });
             var changed = new HashSet<long>();
             var readings = new Dictionary<long, Reading>();
@@ -1275,7 +1411,7 @@ namespace Nom.Orch.Services.Support
             return result;
         }
 
-        internal static long Print(IReadOnlyList<LineRow> lines, string servings, BookText? book, long words, string? second = null, long[]? judged = null, string? tier = null)
+        internal static long Print(IReadOnlyList<LineRow> lines, string servings, BookText? book, long words, string? second = null, long[]? judged = null, string? tier = null, long referral = 0)
         {
             var hash = new DietFoodCatalog.Fnv();
             foreach (var line in lines)
@@ -1286,6 +1422,7 @@ namespace Nom.Orch.Services.Support
             if (second != null) hash.Add("|second:").Add(second);
             if (judged is { Length: > 0 }) hash.Add("|judged:").Add(string.Join(',', judged));
             if (tier != null) hash.Add("|tier:").Add(tier);
+            if (referral != 0) hash.Add("|referral:").Add(referral);
             return hash.Value;
         }
 
@@ -1449,7 +1586,7 @@ namespace Nom.Orch.Services.Support
             return new RecipeLines(servings, lines, books) { Texts = texts };
         }
 
-        private static async Task<(HashSet<long> Live, HashSet<long> Changed, Dictionary<long, Reading> Readings)> ReadLinesAsync(
+        private static async Task<(HashSet<long> Live, HashSet<long> Changed, Dictionary<long, Reading> Readings, Dictionary<long, long[]> Refers)> ReadLinesAsync(
             ApplicationDbContext db, long buildId, Readers readers, HashSet<long> movedFoods, bool all, Words words, IReadOnlyDictionary<long, DietFoodCatalog.Food> foods, SecondReads? second,
             IReadOnlyDictionary<long, long[]> judged, CancellationToken cancellationToken, TierReads? tier = null)
         {
@@ -1462,6 +1599,8 @@ namespace Nom.Orch.Services.Support
             var live = servings.Keys.ToHashSet();
             var changed = new HashSet<long>();
             var readings = new Dictionary<long, Reading>();
+            var refers = new Dictionary<long, long[]>();
+            var referrals = new Referrals(BooksOf(recipeRows.Values.Where(r => DietRecipeText.FromBook(r.SourceUrl, r.ScrapedAtUtc)).Select(r => (r.Id, (string?)r.Name, (string?)r.SourceAttribution))));
             var max = live.Count == 0 ? 0 : live.Max();
             for (var after = 0L; after < max; after += LineWindow)
             {
@@ -1482,27 +1621,33 @@ namespace Nom.Orch.Services.Support
                     .Select(s => new { s.RecipeId, s.Fingerprint })
                     .ToDictionaryAsync(s => s.RecipeId, s => s.Fingerprint, cancellationToken);
                 var ids = live.Where(id => id > after && id <= upTo).ToArray();
+                BookText? BookOf(long id) => recipeRows[id] is var row && DietRecipeText.FromBook(row.SourceUrl, row.ScrapedAtUtc) ? new BookText(row.Name, methods.GetValueOrDefault(id), row.SourceAttribution) : null;
+                List<LineRow> LinesOf(long id) => byRecipe.TryGetValue(id, out var l) ? l : new List<LineRow>();
+                var referred = new DietBookReferral.Outcome[ids.Length];
+                Parallel.For(0, ids.Length, new ParallelOptions { CancellationToken = cancellationToken }, i => referred[i] = referrals.Of(ids[i], BookOf(ids[i]), LinesOf(ids[i]), words, foods));
+                await referrals.LoadAsync(db, referred, id => id > after && id <= upTo && recipeRows.ContainsKey(id) && BookOf(id) is { } b ? (LinesOf(id), b) : null, cancellationToken);
                 var outcome = new (bool Changed, Reading? Reading)[ids.Length];
                 Parallel.For(0, ids.Length, new ParallelOptions { CancellationToken = cancellationToken }, i =>
                 {
                     var id = ids[i];
-                    var recipe = byRecipe.TryGetValue(id, out var l) ? l : new List<LineRow>();
+                    var recipe = LinesOf(id);
                     var row = recipeRows[id];
-                    var book = DietRecipeText.FromBook(row.SourceUrl, row.ScrapedAtUtc) ? new BookText(row.Name, methods.GetValueOrDefault(id), row.SourceAttribution) : null;
+                    var book = BookOf(id);
                     var secondOf = second?.Of(id, row.Name, recipe, methods.GetValueOrDefault(id), foods);
                     var judgedOf = judged.GetValueOrDefault(id) ?? Array.Empty<long>();
                     var tierOf = tier?.Of(id, row.Name, recipe, methods.GetValueOrDefault(id), foods, words);
-                    var print = Print(recipe, servings[id], book, WordsPrint(words, recipe, foods), secondOf, judgedOf, tierOf?.Print(tier!.Allergies));
-                    var isChanged = !stored.TryGetValue(id, out var was) || was != print || (movedFoods.Count > 0 && recipe.Any(x => movedFoods.Contains(x.IngredientId)));
-                    outcome[i] = (isChanged, isChanged || all ? Read(readers, id, recipe, print, book, words, foods) with { Second = secondOf, Judged = judgedOf, Tier = tierOf } : null);
+                    var print = Print(recipe, servings[id], book, WordsPrint(words, recipe, foods), secondOf, judgedOf, tierOf?.Print(tier!.Allergies), referrals.Print(referred[i], words, foods, judged));
+                    var isChanged = !stored.TryGetValue(id, out var was) || was != print || (movedFoods.Count > 0 && (recipe.Any(x => movedFoods.Contains(x.IngredientId)) || ReferredMoved(referred[i], referrals, movedFoods)));
+                    outcome[i] = (isChanged, isChanged || all ? referrals.With(Read(readers, id, recipe, print, book, words, foods) with { Second = secondOf, Judged = judgedOf, Tier = tierOf }, referred[i], readers, words, foods, judged) : null);
                 });
                 for (var i = 0; i < ids.Length; i++)
                 {
                     if (outcome[i].Changed) changed.Add(ids[i]);
                     if (outcome[i].Reading is { } reading) readings[ids[i]] = reading;
+                    if (referred[i].Referred.Count > 0) refers[ids[i]] = referred[i].Referred.ToArray();
                 }
             }
-            return (live, changed, readings);
+            return (live, changed, readings, refers);
         }
 
         private async Task RemoveRecipesAsync(ApplicationDbContext db, long buildId, List<long> recipeIds, CancellationToken cancellationToken)
@@ -1666,12 +1811,30 @@ namespace Nom.Orch.Services.Support
                 if (reading.Lines == 1 && reading.MethodWords.Any(p => (words.ClassOf(p.Word) is DietFoodWords.WordClass.Flagged or DietFoodWords.WordClass.Both || words.FormOf(p.Word) == DietFoodWords.FormKind.Dish) && Lost(set, reading.Table!.WordAt(p.Word)))) return new Flag(DietVerdict.Unknown, DietFlagReason.Method, null, null);
             }
             if (reading.Referral) return new Flag(DietVerdict.Unknown, DietFlagReason.Referral, null, null);
+            if (BookReferred(reading, set, retained) is { } referred) return referred;
             if (reading.Tier is { } tier && set.Allergy) return Tiered(reading, tier, set);
             if (reading.Second != null && set.SecondIndex >= 0)
             {
                 if (reading.Second.Length == 0) return new Flag(DietVerdict.Unknown, DietFlagReason.SecondUnread, null, null);
                 if (reading.Second[set.SecondIndex] != 'f') return new Flag(DietVerdict.Unknown, DietFlagReason.SecondReader, null, null);
             }
+            return null;
+        }
+
+        /// <summary>
+        /// A severe set's hold of a recipe whose method names another recipe of its book (<see cref="DietBookReferral"/>,
+        /// staging checkpoint 13, Y2): unknown with the reason <see cref="DietFlagReason.Referral"/> when the named recipe is not
+        /// found, and when a recipe it names is held for the set as that recipe is read alone (its lines, title, method and
+        /// judged holds; a referral of its own holds it), with that recipe's food. Null when the method refers to no recipe of
+        /// the book or every recipe it names is clear for the set. It only holds: it never takes a flag or a hold away.
+        /// </summary>
+        internal Flag? BookReferred(Reading reading, SetState set, Dictionary<long, Dictionary<long, RecipeAlcohol>> retained)
+        {
+            if (reading.BookReferral == DietBookReferral.Kind.None) return null;
+            if (reading.BookReferral == DietBookReferral.Kind.NotFound || reading.Referred.Length == 0) return new Flag(DietVerdict.Unknown, DietFlagReason.Referral, null, null);
+            for (var i = 0; i < reading.Referred.Length; i++)
+                if (Decide(reading.Referred[i], reading.ReferredIds[i], set, retained) is { } flag)
+                    return new Flag(DietVerdict.Unknown, DietFlagReason.Referral, flag.IngredientId, flag.CriterionId);
             return null;
         }
 
@@ -1688,7 +1851,7 @@ namespace Nom.Orch.Services.Support
                 if (line.Read) return new Flag(DietVerdict.Unknown, DietFlagReason.AllergyWords, line.IngredientId, null);
             foreach (var line in reading.Words)
                 if (line.Unproven && !LinkWordsClear(line, set)) return new Flag(DietVerdict.Unknown, DietFlagReason.AllergyLinkWords, line.IngredientId, null);
-            if (reading.Referral || reading.Judged.Length > 0 || tier.Lost || reading.DishHolds.Count > 0 || reading.DoughLost || reading.FlourLost || reading.LostDish != null
+            if (reading.Referral || reading.BookReferral != DietBookReferral.Kind.None || reading.Judged.Length > 0 || tier.Lost || reading.DishHolds.Count > 0 || reading.DoughLost || reading.FlourLost || reading.LostDish != null
                 || reading.MethodFood != null || reading.NutRules.Length > 0 || tier.TitleWords.Any(w => NamesUncarried(set, w, false)) || tier.MethodWords.Any(w => NamesUncarried(set, w, true)))
                 return new Flag(DietVerdict.Unknown, DietFlagReason.AllergyIncomplete, null, null);
             if (set.TierIndexes.Length > 0)

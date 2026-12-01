@@ -472,9 +472,47 @@ side, after the two kinds the draw found were fixed (they read 85 % for a cold c
 gently, both on the low side). Rule rows `ar-ck27pr-01` to `-13` (`-04`, `-10` and `-11` are the other side), and
 `ar-ck15-r25509-1` changed by hand from `timed:simmer:60` to `up-to:simmer:60` (same factor; the note says why).
 
+### Staging checkpoint 13: no heat means no cooking reading, and the heat of the drink's part found (`alcohol-retention/14`)
+
+Checkpoint 13 read 40 fresh recipes on `/13` and found Y4, one reading on the low side (a cordial: more brandy added
+to a cold infusion "till you reduce it to the temper you like", read 85 % `up-to:simmer::lines` though nothing is
+heated), and Y5, five bounds clearly too high (bar: 4): a braise, a boiled panada and a baked custard read 100 %
+`up-to:no-heat::parts`, and two risottos whose 20 to 25 minutes of broth stand in the step after the wine read 85 %
+`up-to:simmer`. The rules:
+
+| Kind | Rule |
+|---|---|
+| A "reduce" that measures nothing, in a method with no other heat word and no pan, pot, skillet, kettle, stove or fire | No heat ("reduce it to the strength wanted" dilutes). A reduce by or to an amount, until or over something, in a liquid, or of the sauce, wine, stock and the like stays heat. So with no heat anywhere no line gets a cooking reading, however many lines name the drink. |
+| A step with no heat word that goes on stirring the pan the step before heated on the stove ("Add the broth a ladle at a time, stirring, until creamy, 20 to 25 minutes") | Its heat, timed by it. Not when it or the step before takes the pan off the heat, or it cools, rests, works the food cold, or moves it to a bowl, dish or mould. "The rest" of the stock is no rest. |
+| The drink's part made apart while another food is browned or prepared, then poured back ("Pour the braising liquid over the meat ... simmer 2 hours") | The run goes on from that step: "the liquid", "the sauce", "the mixture" or "the marinade", qualified by a word the run names or by braising, cooking, reserved or prepared; unqualified only when no step since the stop names that noun or, for "the mixture", makes a mixture of its own ("Beat the yolks with the sugar. Pour the mixture over ..." is not the drink's). Never when the part is kept cold or chilled (except "the marinade"), or a later step serves the dish with it ("Serve with the brandy cream"); "the liquid" is not the part's when a step since the stop heats another food in water, stock or broth the part does not hold (review of wave 39, RB-1: a cold dressing read 10 % from the meat's braising liquid, the low side). |
+| A separate preparation put into the drink's mixture ("Meanwhile, crumble some bread. When the mixture boils, put in the bread") | Joins back, in the certain run and in the full reading. |
+| A new mixture that ends "and fold all together" or "mix gently all together" | Joins back from that clause. |
+| "Upon the fire" | On the fire. |
+| A drink that bastes a roast ("roste them, and baste them with the claret"; "roste", "rosted", "rosting" read as roast) | On the heat for a time not stated: up to 85 % (`up-to:hot-liquid`). |
+| A time not reached ("nearly two hours", "under an hour", "almost", "not quite") | A minute short of it, so the row below holds (`timed:bake:119`, 20 %). Found by the fresh draw (69214, read 10 %: the low side). "Not less than", "no less than" and "not under" are at least that long: the time itself (review of wave 39, RB-2). |
+| A drink no step names, among "the remaining", "the above" or "the following" ingredients, or "all the ingredients" a step lays or places in the pan | Read from that step (found by the fresh draws: gravies given one boil and a fish simmered half an hour read 100 %). |
+| A drink only listed in its sentence ("Take three quarts of water, a pint of white wine ...") | A later step that mixes the other, remaining or above ingredients is not a new mixture of something else. |
+| A heat whose object is given by its amount ("Boil two quarts of water with the sugar") | That food is the object: when the run never names it, its heat is not the drink's (found by the replay: brandy steeped apart and strained into the cold syrup read 25 %, the low side). |
+
+**Measured offline on the local copy of a fresh production copy** (11,118 recipes, 12,061 drink lines, no stored
+retention; `/13` against `/14`): 59 lines on 56 recipes change, 8 up, 33 down, 18 keep their factor. Every changed
+line was read against its steps; the 33 that come down are risottos and other pans whose time stands in the next step,
+the custard, the panada, gravies and a fish whose drink is among "the remaining" or "all the" ingredients, puddings and a
+wine jelly boiled or baked for a stated time, and roasts basted with the drink; one is doubtful (a white wine put to the
+gravy of a spit-roasted calf's head, read 45 % `up-to:bake`, whose stored method breaks off mid-sentence). **Two fresh
+draws** of 40 recipes with a line on a curated drink food (Dry White Wine #164 and the alcoholic foods
+287396 to 287461; not extracts), off every judged list, read against their steps: the first (`md5(id||'rb39-ar40')`)
+on the Y4 and Y5 build gave 1 low side (the "nearly two hours" pie) and 4 bounds too high (two unnamed gravies, the
+wine jelly, a potato pudding baked or boiled); the rules for the first three kinds and the low side were added; the
+second draw (`md5(id||'rb39-ar40b')`, the first draw excluded) gave **no low side and 1 bound too high** (a fish laid in
+the pan with "all the ingredients but the butter and flour", since read 35 %), 2 single values too high (a sack posset
+of warmed sack, a claret added to a liver pan on the fire) and 3 doubtful. On `/13` the second draw had one low side (a
+fish stewed "nearly an hour", 25 %). Rule rows `ar-rb39-01` to `-15` (`-02`, `-05` and `-07` are the other side), and
+from the branch's review `ar-rb39-16` to `-22` (`-20` and `-22` are the other side).
+
 ## Golden set and scorer
 
-`alcohol-retention.tsv` (282 rows since `alcohol-retention/13`: ar-ck27pr-01 to -13 rule-given; 260 rows since `alcohol-retention/11`: ar-ck23r-01 to -12 rule-given; 241 rows since `alcohol-retention/10`: the 189 below, 49 of them changed by hand to the upper
+`alcohol-retention.tsv` (304 rows since `alcohol-retention/14`: ar-rb39-01 to -22 rule-given; 282 rows since `alcohol-retention/13`: ar-ck27pr-01 to -13 rule-given; 260 rows since `alcohol-retention/11`: ar-ck23r-01 to -12 rule-given; 241 rows since `alcohol-retention/10`: the 189 below, 49 of them changed by hand to the upper
 bound (the note of each says what it was), ar-ck15-01 to ar-ck15-20 (rule-given, step texts written for the rule) and
 32 cookbook recipes of the fresh draws, `agent-review-alcohol-retention-2026-11-24-ck15`, `agent`; earlier: 189 rows since `alcohol-retention/9`: 162 rule-given, `rule:alcohol-retention`, `ok`, ar-ck10s-01 to ar-ck10s-11 from staging checkpoint 5 and its review, ar-ck11-01 to ar-ck11-15 from staging checkpoint 6, ar-ck12a-01 to ar-ck12a-36 from the fresh draws and their review; 9 realistic methods
 judged by the builder, `agent-review-alcohol-retention-2026-11-21`, `agent`, and 17 cookbook recipes from the fresh

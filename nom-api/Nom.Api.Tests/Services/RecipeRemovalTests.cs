@@ -44,7 +44,7 @@ namespace Nom.Api.Tests.Services
     /// holds source text afterwards. A removed address is refused by URL import and by the staged import the harvester uses.
     /// </summary>
     [Collection(RecipeRemovalTests.Gate)]
-    public class RecipeRemovalTests
+    public partial class RecipeRemovalTests
     {
         public const string Gate = "recipe removal gate";
 

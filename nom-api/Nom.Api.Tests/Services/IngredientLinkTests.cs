@@ -1085,6 +1085,29 @@ namespace Nom.Api.Tests.Services
         }
 
         [Fact]
+        public async Task Classification_never_trusts_an_alias_that_offers_an_alternative_joins_foods_or_measures_by_the_grain()
+        {
+            using var db = NewContext();
+            var (salt, _, _, carrots, _) = await SeedAliasedFoodsAsync(db);
+            var cornmeal = new IngredientEntity { Name = "Fine Yellow Cornmeal", FdcId = "790276", FdcDataType = "foundation_food", CurationStatusId = 9003 };
+            db.Ingredients.Add(cornmeal);
+            await db.SaveChangesAsync();
+            await AliasAsync(db, salt, "few grains of salt");
+            await AliasAsync(db, salt, "salt or pepper");
+            await AliasAsync(db, carrots, "chopped carrots or parsnips");
+            await AliasAsync(db, carrots, "carrots and celery");
+            await AliasAsync(db, cornmeal, "each corn-meal and flour");
+            await AliasAsync(db, carrots, "chopped carrots");
+
+            var result = await Linker(db, new FakeMatcher()).ClassifyAliasesAsync(apply: true, Reviewer);
+
+            foreach (var (food, wording) in new[] { (salt, "few grains of salt"), (salt, "salt or pepper"), (carrots, "chopped carrots or parsnips"), (carrots, "carrots and celery"), (cornmeal, "each corn-meal and flour") })
+                (await ContextOfAsync(db, food, wording)).Should().BeNull("staging checkpoint 13, Y1: " + wording + " does not name " + food.Name + " (AliasNaming)");
+            (await ContextOfAsync(db, carrots, "chopped carrots")).Should().NotBeNull();
+            (result.NameKey + result.Staple + result.NameMatch).Should().Be(1);
+        }
+
+        [Fact]
         public async Task Classification_samples_stop_at_the_sample_size_for_each_rule()
         {
             using var db = NewContext();

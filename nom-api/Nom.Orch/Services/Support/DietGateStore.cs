@@ -60,7 +60,7 @@ namespace Nom.Orch.Services.Support
         public const string Superseded = "superseded";
 
         /// <summary>The rule version a build is made under: a change builds a new build beside the active one.</summary>
-        public static string Version => string.Join(';', StoreVersion, DietPatternRule.Version, StatementLabelTerms.Version, DietDishes.Version, DietVocabulary.Version, DietFoodWords.Version, DietRecipeText.Version, DietTypeCoverage.Version, DietMeasureWords.Version, AlcoholLineContext.Version, IngredientStatementReader.Version, BrandedConsensus.Signature, DietDishWords.Signature, IngredientLineParser.ReferralSignature, DietSecondGate.StoreEntry, DietAllergyTier.StoreEntry);
+        public static string Version => string.Join(';', StoreVersion, DietPatternRule.Version, StatementLabelTerms.Version, DietDishes.Version, DietVocabulary.Version, DietFoodWords.Version, DietRecipeText.Version, DietTypeCoverage.Version, DietMeasureWords.Version, AliasNaming.Version, AlcoholLineContext.Version, IngredientStatementReader.Version, BrandedConsensus.Signature, DietDishWords.Signature, IngredientLineParser.ReferralSignature, DietSecondGate.StoreEntry, DietAllergyTier.StoreEntry);
 
         /// <summary>The criteria of a set as the gate reads them, without the rule version.</summary>
         public static string CriteriaText(IEnumerable<DietDataCriterion> criteria) =>

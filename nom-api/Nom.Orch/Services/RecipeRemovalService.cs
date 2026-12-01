@@ -44,7 +44,9 @@ namespace Nom.Orch.Services
         public const string PurgeWarning = "A purge deletes the source's wording and copies for good: it cannot be undone. Take a database backup first.";
         public const int BatchSize = 200;
         public const int MaxPurgeRecipes = 5000;
+        public const int MinQuotedWords = 2;
         public const string PurgeFoodChangeType = "RecipePurgeFood";
+        public const string PurgeFoodNameChangeType = "RecipePurgeFoodName";
         public const string PurgeAliasChangeType = "RecipePurgeAlias";
         public const string PurgeProposalChangeType = "RecipePurgeProposal";
         public const string AliasEntityType = IngredientLinkService.AliasEntityType;
@@ -58,7 +60,7 @@ namespace Nom.Orch.Services
         private static readonly SemaphoreSlim Gate = new(1, 1);
         private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
         private static readonly string[] RecipeAuditTypes = { ProseRecheckService.RecipeEntityType, "RecipeStep", "RecipeIngredient" };
-        private static readonly string[] OwnChangeTypes = { RetireChangeType, RetireUndoChangeType, PurgeChangeType, FoodRetireChangeType, PurgeFoodChangeType, PurgeAliasChangeType, PurgeProposalChangeType };
+        private static readonly string[] OwnChangeTypes = { RetireChangeType, RetireUndoChangeType, PurgeChangeType, FoodRetireChangeType, PurgeFoodChangeType, PurgeFoodNameChangeType, PurgeAliasChangeType, PurgeProposalChangeType };
 
         /// <summary>The recipe columns a purge clears; the title (<c>Name</c>), the address and the site stay.</summary>
         public static readonly string[] PurgedRecipeColumns =
@@ -533,8 +535,11 @@ namespace Nom.Orch.Services
                 report.RecipeIds = batch.Select(r => r.RecipeId).OrderBy(id => id).Take(500).ToList();
                 foreach (var group in batch.GroupBy(r => r.ScrapingSourceId))
                     report.Sources.Add(await PurgeSourceAsync(group.ToList(), cancellationToken));
-                var plan = await PurgePlanAsync(batch.Select(r => r.RecipeId).ToList(), cancellationToken);
+                var going = due.Select(r => r.RecipeId).ToHashSet();
+                var plan = await PurgePlanAsync(batch.Select(r => r.RecipeId).ToList(), going, cancellationToken);
                 report.Targets = plan.Targets;
+                report.Scan = plan.Wording.Scan;
+                report.ScanUnproven = plan.Wording.Scan.Sum(p => p.Unproven);
                 report.PlanSignature = plan.Signature;
                 if (!apply) return report;
 
@@ -599,7 +604,7 @@ namespace Nom.Orch.Services
         /// table and column it deletes or clears with the rows it touches, the row ids of what it clears beyond the recipes' own rows
         /// (<see cref="WordingPlanAsync"/>), and a signature of both that the apply must match.
         /// </summary>
-        private async Task<PurgePlan> PurgePlanAsync(List<long> ids, CancellationToken cancellationToken)
+        private async Task<PurgePlan> PurgePlanAsync(List<long> ids, HashSet<long> going, CancellationToken cancellationToken)
         {
             var targets = new List<RecipeRemovalTargetModel>();
             async Task Count(string table, string columns, string action, Func<long[], Task<int>> rows)
@@ -639,20 +644,24 @@ namespace Nom.Orch.Services
             await Count("shopping.ShoppingListItem", "Name: served by its catalog food or its own food words (rows stay with the household)", "renamed where it differs",
                 c => _db.ShoppingListItems.IgnoreQueryFilters().CountAsync(i => i.RecipeId != null && c.Contains(i.RecipeId.Value), cancellationToken));
 
-            var plan = await WordingPlanAsync(ids, cancellationToken);
+            var plan = await WordingPlanAsync(ids, going, cancellationToken);
             void Add(string table, string columns, string action, int rows) => targets.Add(new RecipeRemovalTargetModel { Table = table, Columns = columns, Action = action, Rows = rows });
-            Add("recipe.Ingredient", "Name, NameNormalized, PluralName, PluralNameNormalized, Description of the foods named from the purged lines that no other recipe uses (a line's food, a food merged away from a line, or a live food with no line named by a purged line's whole wording)",
+            Add("recipe.Ingredient", "Name, NameNormalized, PluralName, PluralNameNormalized, Description of the foods named from the purged lines that no other recipe uses, whose name is free (no line of a recipe not purged and no catalog food's name holds it) and that no applied link keeps (a line's food, a food merged away from a line, or a live food with no line named by a purged line's whole wording)",
                 "renamed by their food words where a household or another food holds them, otherwise cleared and the food retired; one RecipePurgeFood journal row each", plan.Foods.Count);
-            Add("recipe.Ingredient (other names)", "NameNormalized, PluralName, PluralNameNormalized of any other food, live or deleted, that still holds a purged line's wording no other recipe uses",
-                "set from the food's own name, or cleared", plan.StaleNames.Count);
-            Add("recipe.IngredientAlias", "AliasName of those foods, the aliases a relink gave another food under the name of one of them, and any alias, live or deleted, whose name is a purged line's wording that no other recipe uses (whole rows)",
+            Add("recipe.Ingredient (other names)", "Name (an uncurated food's, by its food words), NameNormalized, PluralName, PluralNameNormalized, Description of any other food, live or deleted, that still holds a free text of the purged lines (a wording anywhere in it, any text as a stored name)",
+                "renamed, set from the food's own name, or cleared; one RecipePurgeFoodName journal row each", plan.OtherFoods.Count);
+            Add("recipe.IngredientAlias", "AliasName of those foods, the aliases a relink gave another food under the name of one of them, and any alias, live or deleted, that is or holds a free wording of the purged lines (whole rows)",
                 "deleted; one RecipePurgeAlias journal row each", plan.Aliases.Count);
             Add("recipe.IngredientWording, recipe.IngredientWordingRejection", "Wording of deleted rows and rejections on those foods (whole rows)", "deleted", plan.Wordings.Count + plan.Rejections.Count);
-            Add("curation.FoodCatalogProposal", "CurrentValue, ProposedValue, Reason of proposals on those foods or keyed by a purged line's wording that no other recipe uses",
-                "replaced by " + PurgedValuePrefix + "...); one RecipePurgeProposal journal row each", plan.Proposals.Count);
-            Add("audit.AuditLogEntry (foods, aliases, proposals)", "OldValue, NewValue of those foods', aliases' and proposals' journal rows, and of any food, alias or proposal journal row whose value is a purged line's wording that no other recipe uses (a value that is no text, such as true or a number, stays)",
+            Add("curation.FoodCatalogProposal", "CurrentValue, ProposedValue, Reason of proposals on those foods or keyed by a free text, and of any proposal whose value is or quotes a free wording; an applied link that moved a line of a recipe not purged keeps its values and only its reason's quotes are replaced",
+                "replaced by " + PurgedValuePrefix + "...) (a reason's quote alone where the proposal stays); one RecipePurgeProposal journal row each", plan.Proposals.Count);
+            Add("audit.AuditLogEntry (foods, aliases, proposals)", "OldValue, NewValue of those foods', aliases' and proposals' journal rows, and of any food, alias or proposal journal row whose value is or holds a free wording of the purged lines (a value that is no text, such as true or a number, and the journal of an applied link the purge keeps, stay)",
                 "replaced by " + PurgedValuePrefix + "...)", plan.AuditRows.Count);
             Add("curation.LaneDecision (wordings)", "Subject, SignalsJson, VerdictsJson, AuditJson of decisions about those wordings", "cleared (the subject replaced by " + PurgedValuePrefix + "...))", plan.Decisions.Count);
+            Add("curation.LaneDecision (quotes)", "Subject and the strings of SignalsJson, VerdictsJson, AuditJson of any other lane decision that hold a free wording of the purged lines (a re-check's example lines)",
+                "the wording replaced by " + PurgedValuePrefix + "...) where it stands", plan.RedactedDecisions.Count);
+            Add("kept: applied links", "the link proposals the purge keeps with their wording, food (with its names), target, the aliases their journal added and their journal because they moved a line of a recipe not purged, so their undo still works",
+                "kept", plan.KeptLinks.Count);
             return new PurgePlan(targets, plan, Sign(ids, targets, plan));
         }
 
@@ -665,7 +674,8 @@ namespace Nom.Orch.Services
             var text = string.Join('\n',
                 Ids(recipeIds),
                 string.Join(';', targets.Select(t => t.Table + "=" + t.Rows.ToString(CultureInfo.InvariantCulture))),
-                Ids(plan.Foods), Ids(plan.Held), Ids(plan.StaleNames), string.Join(',', plan.Aliases.Select(a => a.Food.ToString(CultureInfo.InvariantCulture) + ":" + a.Name).OrderBy(a => a, StringComparer.Ordinal)), Ids(plan.Wordings), Ids(plan.Rejections), Ids(plan.Proposals), Ids(plan.AuditRows), Ids(plan.Decisions),
+                Ids(plan.Foods), string.Join(',', plan.Held.OrderBy(h => h.Key).Select(h => h.Key.ToString(CultureInfo.InvariantCulture) + ":" + h.Value)), Ids(plan.OtherFoods.Keys), string.Join(',', plan.Aliases.Select(a => a.Food.ToString(CultureInfo.InvariantCulture) + ":" + a.Name).OrderBy(a => a, StringComparer.Ordinal)), Ids(plan.Wordings), Ids(plan.Rejections), Ids(plan.Proposals.Keys), Ids(plan.AuditRows), Ids(plan.Decisions),
+                Ids(plan.RedactedDecisions.Keys), Ids(plan.KeptLinks),
                 string.Join('|', plan.Texts.OrderBy(t => t, StringComparer.Ordinal)));
             return SourceRecord.Sha256(text)[..16];
         }
@@ -1064,12 +1074,10 @@ namespace Nom.Orch.Services
                         && a.OldValue == "false" && a.Timestamp == i.DeletedAt))
                 .Select(i => i.Id);
 
-        /// <summary>The texts among <paramref name="texts"/> (trimmed, lower case) that a line of a recipe outside <paramref name="recipeIds"/> holds.</summary>
-        internal static IQueryable<string> TextsInUseOf(ApplicationDbContext db, IReadOnlyCollection<long> recipeIds, IReadOnlyCollection<string> texts) =>
-            db.RecipeIngredients.IgnoreQueryFilters()
-                .Where(l => !recipeIds.Contains(l.RecipeId) && texts.Contains(l.RawLine.ToLower().Trim()))
-                .Select(l => l.RawLine.ToLower().Trim())
-                .Distinct();
+        /// <summary>The lines an applied link moved (its <see cref="LinkApplyJournal.Line"/> journal rows) for <paramref name="proposals"/>: the proposal and the line's place after the move.</summary>
+        internal static IQueryable<AuditLogEntryEntity> AppliedLinkLinesOf(ApplicationDbContext db, IReadOnlyCollection<long> proposals) =>
+            db.AuditLogEntries.Where(a => a.ChangeType == LinkApplyJournal.ChangeType && a.EntityType == LinkApplyJournal.EntityType
+                && a.PropertyName == LinkApplyJournal.Line && proposals.Contains(a.EntityId));
 
         /// <summary>The link proposals whose current or proposed value is one of <paramref name="texts"/> (trimmed, lower case).</summary>
         internal static IQueryable<long> ProposalsWordedOf(ApplicationDbContext db, IReadOnlyCollection<string> texts) =>
@@ -1078,47 +1086,74 @@ namespace Nom.Orch.Services
         /// <summary>
         /// What a purge of a batch clears beyond the recipes' own rows (staging checkpoint 7, S20), each by its row ids, so the
         /// apply acts on exactly the rows its dry run counted (staging checkpoint 11, W10): the foods and of those the ones a
-        /// household or another food holds, other foods whose stored names still hold a purged wording, the aliases, the deleted
-        /// wording rows and rejections of the foods, the proposals and journal rows one of whose values changes, the wording
-        /// lanes' decisions, the free texts the proposals' reasons are read against and the free whole-line wordings.
+        /// household or another food holds with the name each takes, other foods whose stored names or description still hold
+        /// a purged wording with what each is set to, the aliases, the deleted wording rows and rejections of the foods, the proposals one of whose values
+        /// changes with their new values, the journal rows one of whose values changes, the wording lanes' decisions cleared and
+        /// the other lane decisions redacted, the free texts the proposals' reasons are read against, the free whole-line
+        /// wordings, the applied links kept for their undo, and the scan of every place the plan reads (staging checkpoint 13, Y7).
         /// </summary>
         private sealed record WordingPlan(
-            HashSet<long> Foods, HashSet<long> Held, HashSet<long> StaleNames, HashSet<(long Food, string Name)> Aliases, HashSet<long> Wordings, HashSet<long> Rejections,
-            HashSet<long> Proposals, HashSet<long> AuditRows, HashSet<long> Decisions, HashSet<string> Texts, HashSet<string> LineWordings);
+            HashSet<long> Foods, Dictionary<long, string> Held, Dictionary<long, FoodNames> OtherFoods, HashSet<(long Food, string Name)> Aliases, HashSet<long> Wordings, HashSet<long> Rejections,
+            Dictionary<long, ProposalTexts> Proposals, HashSet<long> AuditRows, HashSet<long> Decisions, Dictionary<long, DecisionTexts> RedactedDecisions,
+            HashSet<string> Texts, HashSet<string> LineWordings, HashSet<long> KeptLinks, List<RecipeRemovalScanModel> Scan);
+
+        /// <summary>What a purge sets the names and description of a food it does not purge to.</summary>
+        private sealed record FoodNames(string Name, string? NameNormalized, string? PluralName, string? PluralNameNormalized, string? Description);
+
+        /// <summary>What a purge sets a proposal's texts to, and whether its own journal rows go with it.</summary>
+        private sealed record ProposalTexts(string? Current, string? Proposed, string? Reason, bool Journal);
+
+        /// <summary>What a purge sets a lane decision's subject and JSON to.</summary>
+        private sealed record DecisionTexts(string Subject, string? Signals, string? Verdicts, string? Audit);
 
         /// <summary>
-        /// The source's line wordings of <paramref name="recipeIds"/> that the purge follows out of the recipes' own rows: the foods
-        /// named from those lines (no FDC id, not curated: a line's food, a retired food merged away from a line, named by such a
-        /// text below, under that name or its tombstoned "X (deleted #id)" name, or a live food that no line names whose name is a
-        /// line's whole wording, such as "salt, soy sauce or other desired seasonings, to taste": staging checkpoint 11, W11) that no
-        /// line of any other recipe names, live or retired; the line texts no line of any other recipe holds and no other live food
-        /// is named by; any other food whose NameNormalized or plural still holds such a text; the link proposals on those foods or
-        /// whose current or proposed value is such a text; the aliases of those foods, the aliases a relink gave another food under
-        /// the name of one of them and the aliases, live or deleted, named by a free whole-line wording; the journal rows of those
-        /// foods, aliases and proposals, and any food, alias or proposal journal row whose value is a free whole-line wording (the
-        /// alias trust rows of checkpoint 11, W11), each only where a value that is text changes; and the wording lanes' decisions
-        /// about such a text's key when the key is free too and no live verified wording has it. A line's wording, more than its
-        /// food words, is its whole text and also its normalised form ("yellow pepper, chopped or sliced" of "1 yellow pepper,
-        /// chopped or sliced", the form a link lane gave an alias, staging checkpoint 9, U14); the normalised form counts only when it
-        /// names an alias and no line of another recipe holds it anywhere in its text. Read before the recipes' lines are deleted,
-        /// so a food two purged batches share goes with the later one.
+        /// The source's line wordings of <paramref name="recipeIds"/> that the purge follows out of the recipes' own rows, and
+        /// where each stands after it. The texts of the batch are its lines' whole texts and normalised forms, the names, stored
+        /// names and plurals of the foods named from them (no FDC id, not curated) and the current values of those foods'
+        /// proposals; a text is free when no line of a recipe the purge does not take and no catalog food's name holds it, as
+        /// <see cref="WordingInUse"/> defines for the purge and its scan alike (staging checkpoint 13, Y7). A text more than its
+        /// food words, of at least <see cref="MinQuotedWords"/> words ("Optional:" is none), is a wording, followed into every place a value can quote it; a free text that is only food words is
+        /// followed only where it is the whole value. The purge then takes: the foods named from those lines (a line's food, a
+        /// retired food merged away from a line, named by a free text under that name or its tombstoned "X (deleted #id)" name,
+        /// or a live food that no line names whose name is a free whole-line wording: staging checkpoint 11, W11) that no line of
+        /// any other recipe names, live or retired, whose name is free, and that no applied link keeps; the proposals on those
+        /// foods or worded by a free text, and in any proposal the values that are or quote a free wording; the aliases of
+        /// those foods, the aliases a relink gave another food under the name of one of them and every alias, live or deleted,
+        /// that is or holds a free wording; the stored names, plurals and description of any other food that hold a free text,
+        /// and the name of an uncurated food that holds a free wording (renamed by its food words); the journal rows of those
+        /// foods, aliases and proposals and any food, alias or proposal journal row whose value is or holds a free wording; the
+        /// wording lanes' decisions about a free key no live verified wording has, and in every other lane decision the strings
+        /// that hold a free wording, except within the key of a live verified wording. An applied link that moved a line of a
+        /// recipe the purge does not take keeps its wording, its food (with its names), its target, the aliases its journal
+        /// added and its journal, so its undo still works after the purge (staging checkpoint 13, Y8); only a quote in its
+        /// reason is replaced. Every name the plan gives a food is unique among the names stored and given. Read before the
+        /// recipes' lines are deleted, so a food two purged batches share goes with the later one.
         /// </summary>
-        private async Task<WordingPlan> WordingPlanAsync(List<long> recipeIds, CancellationToken cancellationToken)
+        private async Task<WordingPlan> WordingPlanAsync(List<long> recipeIds, HashSet<long> going, CancellationToken cancellationToken)
         {
             var lines = new List<(long Food, string Raw)>();
             foreach (var chunk in recipeIds.Chunk(5000))
                 lines.AddRange((await _db.RecipeIngredients.IgnoreQueryFilters().Where(l => chunk.Contains(l.RecipeId)).Select(l => new { l.IngredientId, l.RawLine }).ToListAsync(cancellationToken))
                     .Select(l => (l.IngredientId, l.RawLine ?? string.Empty)));
-            var lineFoods = new List<(long Id, string Name)>();
+            var lineFoods = new List<(long Id, string Name, string? Normalized, string? Plural, string? PluralNormalized)>();
             foreach (var chunk in lines.Select(l => l.Food).Distinct().Chunk(1000))
                 lineFoods.AddRange((await _db.Ingredients.IgnoreQueryFilters().AsNoTracking()
                         .Where(i => chunk.Contains(i.Id) && (i.FdcId == null || i.FdcId == "") && i.CurationStatusId != (long)CurationStatusEnum.Curated)
-                        .Select(i => new { i.Id, i.Name }).ToListAsync(cancellationToken))
-                    .Select(i => (i.Id, i.Name)));
+                        .Select(i => new { i.Id, i.Name, i.NameNormalized, i.PluralName, i.PluralNameNormalized }).ToListAsync(cancellationToken))
+                    .Select(i => (i.Id, i.Name, i.NameNormalized, i.PluralName, i.PluralNameNormalized)));
+            var lineFoodIds = lineFoods.Select(f => f.Id).ToList();
 
             var texts = new HashSet<string>(StringComparer.Ordinal);
             var wordings = new HashSet<string>(StringComparer.Ordinal);
             var normalizedWordings = new HashSet<string>(StringComparer.Ordinal);
+            var quoted = new HashSet<string>(StringComparer.Ordinal);
+            void Named(string? value)
+            {
+                if (Text(value) is not { } named) return;
+                texts.Add(named);
+                if (named != Text(ProseWithholding.FoodWords(named))) quoted.Add(named);
+            }
+
             foreach (var (_, raw) in lines)
             {
                 var plain = Text(raw);
@@ -1128,22 +1163,30 @@ namespace Nom.Orch.Services
                 if (plain is not null && (plain != Text(ProseWithholding.FoodWords(raw)) || IngredientNameNormalizer.TierKey(raw) is null)) wordings.Add(plain);
                 if (normalized is not null && normalized != plain && normalized != Text(ProseWithholding.FoodWords(normalized))) normalizedWordings.Add(normalized);
             }
-            foreach (var (_, name) in lineFoods)
-                if (Text(name) is { } named) texts.Add(named);
+            foreach (var food in lineFoods)
+                foreach (var name in new[] { food.Name, food.Normalized, food.Plural, food.PluralNormalized })
+                    Named(name);
+            foreach (var chunk in lineFoodIds.Chunk(1000))
+                foreach (var current in await _db.FoodCatalogProposals.IgnoreQueryFilters().Where(p => p.IngredientId != null && chunk.Contains(p.IngredientId.Value) && p.CurrentValue != null).Select(p => p.CurrentValue).Distinct().ToListAsync(cancellationToken))
+                    if (ProposedPurgeable(current)) Named(current);
+            quoted.UnionWith(wordings);
+            quoted.UnionWith(normalizedWordings);
+            var allKeys = texts.Select(IngredientNameNormalizer.WordingKey).Select(Text).OfType<string>().ToHashSet(StringComparer.Ordinal);
 
-            var foods = await NotUsedElsewhereAsync(recipeIds, lineFoods.Select(f => f.Id).ToHashSet(), cancellationToken);
-            var unlined = new HashSet<string>(wordings, StringComparer.Ordinal);
-            foreach (var chunk in wordings.ToList().Chunk(1000))
-                unlined.ExceptWith(await TextsInUseOf(_db, recipeIds, chunk).ToListAsync(cancellationToken));
+            going.UnionWith(recipeIds);
+            var use = await WordingInUse.LoadAsync(_db, going, texts.Concat(allKeys), cancellationToken);
+            bool Free(string text) => WordingFinder.Key(text) is not { } key || use.IsFree(key);
+            var free = texts.Where(Free).ToHashSet(StringComparer.Ordinal);
+            var freeList = free.ToList();
+
+            var foods = (await NotUsedElsewhereAsync(recipeIds, lineFoodIds.ToHashSet(), cancellationToken))
+                .Where(id => Free(lineFoods.First(f => f.Id == id).Name)).ToHashSet();
+            var unlined = wordings.Where(free.Contains).ToList();
             var namedLive = new HashSet<long>();
-            foreach (var chunk in unlined.ToList().Chunk(1000))
+            foreach (var chunk in unlined.Chunk(1000))
                 namedLive.UnionWith(await LiveFoodsNamedOf(_db, chunk).ToListAsync(cancellationToken));
             namedLive.ExceptWith(foods);
             foods.UnionWith(await NotUsedElsewhereAsync(recipeIds, namedLive, cancellationToken));
-
-            var foodList = foods.ToList();
-            var free = await FreeOfAsync(recipeIds, texts, foodList, cancellationToken);
-            var freeList = free.ToList();
 
             var mergedAway = new HashSet<long>();
             foreach (var chunk in freeList.Chunk(1000))
@@ -1152,13 +1195,17 @@ namespace Nom.Orch.Services
             foods.UnionWith(await NotUsedElsewhereAsync(recipeIds, mergedAway, cancellationToken));
             foreach (var chunk in foods.ToList().Chunk(1000))
                 foods.ExceptWith(await _db.Ingredients.IgnoreQueryFilters().Where(i => chunk.Contains(i.Id) && i.Name.StartsWith(PurgedValuePrefix)).Select(i => i.Id).ToListAsync(cancellationToken));
-            foodList = foods.ToList();
 
-            var keys =free.Select(IngredientNameNormalizer.WordingKey).Select(Text).OfType<string>().ToHashSet(StringComparer.Ordinal);
-            var freeKeys = await FreeOfAsync(recipeIds, keys, foodList, cancellationToken);
-            foreach (var chunk in freeKeys.ToList().Chunk(1000))
-                freeKeys.ExceptWith(await _db.IngredientWordings.Where(w => chunk.Contains(w.Wording)).Select(w => w.Wording).ToListAsync(cancellationToken));
-            var subjects = freeKeys.Select(WordingTierLaneService.Subject).ToList();
+            var keptLinks = await KeptLinksAsync(going, foods.Concat(lineFoodIds).Distinct().ToList(), freeList, cancellationToken);
+            foods.ExceptWith(keptLinks.Values);
+            var foodList = foods.ToList();
+
+            var keys = free.Select(IngredientNameNormalizer.WordingKey).Select(Text).OfType<string>().Where(Free).ToHashSet(StringComparer.Ordinal);
+            var rowKeys = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var chunk in keys.ToList().Chunk(1000))
+                rowKeys.UnionWith(await _db.IngredientWordings.Where(w => chunk.Contains(w.Wording)).Select(w => w.Wording).ToListAsync(cancellationToken));
+            keys.ExceptWith(rowKeys);
+            var subjects = keys.Select(WordingTierLaneService.Subject).ToList();
             var decisions = new HashSet<long>();
             foreach (var chunk in subjects.Chunk(1000))
                 decisions.UnionWith(await _db.LaneDecisions.IgnoreQueryFilters().Where(d => chunk.Contains(d.Subject)).Select(d => d.Id).ToListAsync(cancellationToken));
@@ -1167,20 +1214,55 @@ namespace Nom.Orch.Services
             normalizedWordings.IntersectWith(free);
             normalizedWordings.ExceptWith(wordings);
             foreach (var chunk in normalizedWordings.ToList().Chunk(1000))
-                foreach (var text in await AliasesWordedOf(_db, chunk).Select(a => a.AliasName.ToLower().Trim()).Distinct().ToListAsync(cancellationToken))
-                    if (!await _db.RecipeIngredients.IgnoreQueryFilters().AnyAsync(l => !recipeIds.Contains(l.RecipeId) && l.RawLine.ToLower().Contains(text), cancellationToken))
-                        wordings.Add(text);
+                wordings.UnionWith(await AliasesWordedOf(_db, chunk).Select(a => a.AliasName.ToLower().Trim()).Distinct().ToListAsync(cancellationToken));
+            quoted.IntersectWith(free);
+            quoted.RemoveWhere(t => WordingFinder.Words(t).Count(word => char.IsLetterOrDigit(word.Text[0])) < MinQuotedWords);
 
-            var proposals = new HashSet<long>();
+            var finder = use.Finder;
+            var freeText = finder.Keys.Select(k => use.IsFree(k)).ToArray();
+            var quotedKeys = quoted.Select(WordingFinder.Key).OfType<string>().ToHashSet(StringComparer.Ordinal);
+            var quoting = finder.Keys.Select(k => quotedKeys.Contains(k)).ToArray();
+            bool Removable(int text) => freeText[text] && quoting[text];
+            var rowKeyIds = rowKeys.Select(WordingFinder.Key).OfType<string>().ToHashSet(StringComparer.Ordinal);
+            var wordingRow = finder.Keys.Select(k => rowKeyIds.Contains(k)).ToArray();
+            bool WordingRow(int text) => wordingRow[text];
+            var scan = new Scan(finder, use, quoting, wordingRow);
+
+            var candidates = new HashSet<long>();
             foreach (var chunk in foodList.Chunk(1000))
-                proposals.UnionWith(await _db.FoodCatalogProposals.IgnoreQueryFilters().Where(p => p.IngredientId != null && chunk.Contains(p.IngredientId.Value)).Select(p => p.Id).ToListAsync(cancellationToken));
+                candidates.UnionWith(await _db.FoodCatalogProposals.IgnoreQueryFilters().Where(p => p.IngredientId != null && chunk.Contains(p.IngredientId.Value)).Select(p => p.Id).ToListAsync(cancellationToken));
             foreach (var chunk in freeList.Chunk(1000))
-                proposals.UnionWith(await ProposalsWordedOf(_db, chunk).ToListAsync(cancellationToken));
-            var changedProposals = new HashSet<long>();
-            foreach (var chunk in proposals.ToList().Chunk(1000))
-                foreach (var p in await _db.FoodCatalogProposals.IgnoreQueryFilters().AsNoTracking().Where(p => chunk.Contains(p.Id)).Select(p => new { p.Id, p.CurrentValue, p.ProposedValue, p.Reason }).ToListAsync(cancellationToken))
-                    if (Purgeable(p.CurrentValue) || ProposedPurgeable(p.ProposedValue) || ReasonPurgeable(p.Reason, free))
-                        changedProposals.Add(p.Id);
+                candidates.UnionWith(await ProposalsWordedOf(_db, chunk).ToListAsync(cancellationToken));
+            var proposals = new Dictionary<long, ProposalTexts>();
+            string Hashed(string span) => PurgedValue(span);
+            await foreach (var p in _db.FoodCatalogProposals.IgnoreQueryFilters().AsNoTracking().OrderBy(p => p.Id)
+                               .Select(p => new { p.Id, p.CurrentValue, p.ProposedValue, p.Reason }).AsAsyncEnumerable().WithCancellation(cancellationToken))
+            {
+                var kept = keptLinks.ContainsKey(p.Id);
+                var candidate = candidates.Contains(p.Id) && !kept;
+                string? current = p.CurrentValue, proposed = p.ProposedValue, reason = p.Reason;
+                if (candidate)
+                {
+                    if (Purgeable(current) && !Held(current)) current = PurgedValue(current!);
+                    if (ProposedPurgeable(proposed) && !Held(proposed)) proposed = PurgedValue(proposed!);
+                    if (ReasonPurgeable(reason, free)) reason = PurgedValue(reason!);
+                }
+                else if (!kept)
+                {
+                    if (ProposedPurgeable(current) && Quotes(current)) current = PurgedValue(current!);
+                    if (ProposedPurgeable(proposed) && Quotes(proposed)) proposed = PurgedValue(proposed!);
+                }
+
+                if (Purgeable(reason)) reason = finder.Redact(reason!, Removable, Hashed);
+                var journal = candidate && (current != p.CurrentValue || proposed != p.ProposedValue);
+                if (current != p.CurrentValue || proposed != p.ProposedValue || reason != p.Reason) proposals[p.Id] = new ProposalTexts(current, proposed, reason, journal);
+                scan.Read("curation.FoodCatalogProposal.CurrentValue", p.CurrentValue, current != p.CurrentValue, kept);
+                scan.Read("curation.FoodCatalogProposal.ProposedValue", p.ProposedValue, proposed != p.ProposedValue, kept);
+                scan.Read("curation.FoodCatalogProposal.Reason", p.Reason, reason != p.Reason, kept);
+            }
+
+            bool Held(string? value) => WordingFinder.Key(value) is { } key && !use.IsFree(key) && finder.Keys.Contains(key);
+            bool Quotes(string? value) => finder.Find(value).Any(m => Removable(m.Text) || (m.Whole && freeText[m.Text]));
 
             var contexts = foodList.Select(RetiredAliasContext).ToList();
             var aliasRows = new List<(long Food, string Name)>();
@@ -1195,6 +1277,25 @@ namespace Nom.Orch.Services
                         .Where(a => !foodList.Contains(a.IngredientId) && (a.SourceContext == null || !contexts.Contains(a.SourceContext)))
                         .Select(a => new { a.IngredientId, a.AliasName }).ToListAsync(cancellationToken))
                     .Select(a => (a.IngredientId, a.AliasName)));
+            var keptFoods = keptLinks.Values.ToHashSet();
+            var keptAliases = new HashSet<(long Food, string Name)>();
+            foreach (var chunk in keptLinks.Keys.Chunk(1000))
+                foreach (var row in await _db.AuditLogEntries.AsNoTracking().Where(a => a.ChangeType == LinkApplyJournal.ChangeType && a.EntityType == LinkApplyJournal.EntityType && chunk.Contains(a.EntityId))
+                             .Select(a => new { a.PropertyName, a.OldValue, a.NewValue }).ToListAsync(cancellationToken))
+                    if (LinkApplyJournal.ReadOnFood(row.PropertyName) is { Property: LinkApplyJournal.Alias } onFood)
+                        foreach (var value in new[] { row.OldValue, row.NewValue })
+                            if (LinkApplyJournal.Read<LinkApplyJournal.AliasValue>(value)?.Name is { } aliasName)
+                                keptAliases.Add((onFood.FoodId, aliasName));
+            bool KeptAlias(long food, string name) => keptFoods.Contains(food) || keptAliases.Contains((food, name));
+            aliasRows.RemoveAll(a => KeptAlias(a.Food, a.Name));
+            var planned = aliasRows.ToHashSet();
+            await foreach (var a in _db.IngredientAliases.IgnoreQueryFilters().AsNoTracking().Select(a => new { a.IngredientId, a.AliasName }).AsAsyncEnumerable().WithCancellation(cancellationToken))
+            {
+                var keptAlias = KeptAlias(a.IngredientId, a.AliasName);
+                var take = !keptAlias && (planned.Contains((a.IngredientId, a.AliasName)) || finder.Find(a.AliasName).Any(m => Removable(m.Text)));
+                if (take && !planned.Contains((a.IngredientId, a.AliasName))) aliasRows.Add((a.IngredientId, a.AliasName));
+                scan.Read("recipe.IngredientAlias.AliasName", a.AliasName, take, keptAlias);
+            }
             aliasRows = aliasRows.Distinct().ToList();
             var aliases = aliasRows.ToHashSet();
 
@@ -1209,10 +1310,164 @@ namespace Nom.Orch.Services
             var stale = new HashSet<long>();
             foreach (var chunk in freeList.Chunk(1000))
                 stale.UnionWith(await StaleNamesOf(_db, chunk).ToListAsync(cancellationToken));
-            stale.ExceptWith(foods);
+            var otherFoods = new Dictionary<long, FoodNames>();
+            var takenNames = new HashSet<string>(StringComparer.Ordinal);
+            var renames = new List<(long Id, string Name, string Plain)>();
+            var held = await HeldAsync(foodList, cancellationToken);
+            await foreach (var f in _db.Ingredients.IgnoreQueryFilters().AsNoTracking().OrderBy(i => i.Id)
+                               .Select(i => new { i.Id, i.Name, i.NameNormalized, i.PluralName, i.PluralNameNormalized, i.Description, i.FdcId, i.CurationStatusId }).AsAsyncEnumerable().WithCancellation(cancellationToken))
+            {
+                takenNames.Add(f.Name);
+                if (foods.Contains(f.Id))
+                {
+                    if (held.Contains(f.Id)) renames.Add((f.Id, f.Name, ProseWithholding.PlainFoodWords(f.Name) ?? ProseWithholding.UnnamedFood));
+                    foreach (var (column, value) in new[] { ("Name", f.Name), ("NameNormalized", f.NameNormalized), ("PluralName", f.PluralName), ("PluralNameNormalized", f.PluralNameNormalized), ("Description", f.Description) })
+                        scan.Read("recipe.Ingredient." + column, value, value != null, false);
+                    continue;
+                }
 
-            var audit = await PurgedAuditRowsAsync(foodList, changedProposals.ToList(), aliasRows, wordings, cancellationToken);
-            return new WordingPlan(foods, await HeldAsync(foodList, cancellationToken), stale, aliases, wordingRows, rejections, changedProposals, audit, decisions, free, wordings);
+                if (keptFoods.Contains(f.Id))
+                {
+                    foreach (var (column, value) in new[] { ("Name", f.Name), ("NameNormalized", f.NameNormalized), ("PluralName", f.PluralName), ("PluralNameNormalized", f.PluralNameNormalized), ("Description", f.Description) })
+                        scan.Read("recipe.Ingredient." + column, value, false, true);
+                    continue;
+                }
+
+                bool Gone(string? value, bool whole) => value != null && (finder.Find(value).Any(m => Removable(m.Text)) || (whole && free.Contains(Text(value) ?? string.Empty) && Text(value) != Text(f.Name)));
+                var catalogFood = ProseWithholding.CatalogFood(f.CurationStatusId, f.FdcId);
+                var rename = !catalogFood && finder.Find(f.Name).Any(m => Removable(m.Text));
+                var name = f.Name;
+                if (rename)
+                {
+                    var plain = ProseWithholding.PlainFoodWords(f.Name);
+                    name = plain == null || finder.Find(plain).Any(m => Removable(m.Text)) ? ProseWithholding.UnnamedFood : plain;
+                    renames.Add((f.Id, f.Name, name));
+                }
+
+                var normalized = rename || Gone(f.NameNormalized, stale.Contains(f.Id)) ? name.ToLowerInvariant() : f.NameNormalized;
+                var plural = Gone(f.PluralName, stale.Contains(f.Id)) || (rename && f.PluralName != null) ? null : f.PluralName;
+                var pluralNormalized = Gone(f.PluralNameNormalized, stale.Contains(f.Id)) || (rename && f.PluralNameNormalized != null) ? null : f.PluralNameNormalized;
+                var description = !catalogFood && Gone(f.Description, false) ? null : f.Description;
+                if (rename || normalized != f.NameNormalized || plural != f.PluralName || pluralNormalized != f.PluralNameNormalized || description != f.Description)
+                    otherFoods[f.Id] = new FoodNames(name, normalized, plural, pluralNormalized, description);
+                scan.Read("recipe.Ingredient.Name", f.Name, rename, false);
+                scan.Read("recipe.Ingredient.NameNormalized", f.NameNormalized, normalized != f.NameNormalized, false);
+                scan.Read("recipe.Ingredient.PluralName", f.PluralName, plural != f.PluralName, false);
+                scan.Read("recipe.Ingredient.PluralNameNormalized", f.PluralNameNormalized, pluralNormalized != f.PluralNameNormalized, false);
+                scan.Read("recipe.Ingredient.Description", f.Description, description != f.Description, false, catalogFood);
+            }
+
+            var heldNames = new Dictionary<long, string>();
+            foreach (var (id, own, plain) in renames)
+            {
+                var unique = plain != own && takenNames.Contains(plain) ? $"{plain} ({id.ToString(CultureInfo.InvariantCulture)})" : plain;
+                takenNames.Add(unique);
+                if (foods.Contains(id)) heldNames[id] = unique;
+                else otherFoods[id] = otherFoods[id] with { Name = unique, NameNormalized = unique.ToLowerInvariant() };
+            }
+
+            var changedProposals = proposals.Where(p => p.Value.Journal).Select(p => p.Key).ToList();
+            var audit = await PurgedAuditRowsAsync(foodList, changedProposals, aliasRows, wordings, keptLinks.Keys.ToHashSet(), finder, Removable, scan, cancellationToken);
+
+            var batchSubjects = recipeIds.Select(id => "recipe:" + id.ToString(CultureInfo.InvariantCulture)).ToHashSet(StringComparer.Ordinal);
+            var redacted = new Dictionary<long, DecisionTexts>();
+            await foreach (var d in _db.LaneDecisions.IgnoreQueryFilters().AsNoTracking().OrderBy(d => d.Id)
+                               .Select(d => new { d.Id, d.Subject, d.SignalsJson, d.VerdictsJson, d.AuditJson }).AsAsyncEnumerable().WithCancellation(cancellationToken))
+            {
+                var cleared = decisions.Contains(d.Id) || batchSubjects.Contains(d.Subject);
+                var subject = cleared ? d.Subject : finder.Redact(d.Subject, Removable, Hashed, WordingRow);
+                var signals = cleared || d.SignalsJson == null ? d.SignalsJson : finder.RedactJson(d.SignalsJson, Removable, Hashed, WordingRow);
+                var verdicts = cleared || d.VerdictsJson == null ? d.VerdictsJson : finder.RedactJson(d.VerdictsJson, Removable, Hashed, WordingRow);
+                var auditJson = cleared || d.AuditJson == null ? d.AuditJson : finder.RedactJson(d.AuditJson, Removable, Hashed, WordingRow);
+                if (!cleared && (subject != d.Subject || signals != d.SignalsJson || verdicts != d.VerdictsJson || auditJson != d.AuditJson))
+                    redacted[d.Id] = new DecisionTexts(subject, signals, verdicts, auditJson);
+                scan.Read("curation.LaneDecision.Subject", d.Subject, cleared ? decisions.Contains(d.Id) : subject != d.Subject, false, wordingLane: true);
+                foreach (var (column, before, after) in new[] { ("SignalsJson", d.SignalsJson, signals), ("VerdictsJson", d.VerdictsJson, verdicts), ("AuditJson", d.AuditJson, auditJson) })
+                {
+                    var afterStrings = WordingFinder.JsonStrings(after).ToList();
+                    var beforeStrings = WordingFinder.JsonStrings(before).ToList();
+                    for (var k = 0; k < beforeStrings.Count; k++)
+                        scan.Read("curation.LaneDecision." + column, beforeStrings[k], cleared || afterStrings.Count != beforeStrings.Count || afterStrings[k] != beforeStrings[k], false, wordingLane: true);
+                }
+            }
+
+            await foreach (var row in _db.IngredientWordings.AsNoTracking().OrderBy(w => w.Id).Select(w => w.Wording).AsAsyncEnumerable().WithCancellation(cancellationToken))
+                scan.Read("recipe.IngredientWording.Wording", row, false, false, wordingLane: true);
+
+            return new WordingPlan(foods, heldNames, otherFoods, aliases, wordingRows, rejections, proposals, audit, decisions, redacted, free, wordings,
+                keptLinks.Keys.ToHashSet(), scan.Places());
+        }
+
+        /// <summary>
+        /// The applied links among the proposals on <paramref name="foods"/> or worded by <paramref name="free"/> that moved a line
+        /// of a recipe the purge does not take and has not purged (their <see cref="LinkApplyJournal.Line"/> rows), with the food
+        /// each was the wording of: the purge keeps each with its food, wording, target and journal, so its undo still works
+        /// (staging checkpoint 13, Y8: C8's link of 55 lines lost its undo when the purge rewrote it and its journal).
+        /// </summary>
+        private async Task<Dictionary<long, long>> KeptLinksAsync(HashSet<long> going, List<long> foods, List<string> free, CancellationToken cancellationToken)
+        {
+            var applied = new Dictionary<long, long?>();
+            foreach (var chunk in foods.Chunk(1000))
+                foreach (var p in await _db.FoodCatalogProposals.IgnoreQueryFilters().Where(p => p.Status == FoodProposalStatus.Applied && p.IngredientId != null && chunk.Contains(p.IngredientId.Value)).Select(p => new { p.Id, p.IngredientId }).ToListAsync(cancellationToken))
+                    applied[p.Id] = p.IngredientId;
+            foreach (var chunk in free.Chunk(1000))
+                foreach (var p in await _db.FoodCatalogProposals.IgnoreQueryFilters().Where(p => p.Status == FoodProposalStatus.Applied && p.CurrentValue != null && chunk.Contains(p.CurrentValue.ToLower().Trim())).Select(p => new { p.Id, p.IngredientId }).ToListAsync(cancellationToken))
+                    applied[p.Id] = p.IngredientId;
+            var moved = new Dictionary<long, HashSet<long>>();
+            foreach (var chunk in applied.Keys.Chunk(1000))
+                foreach (var row in await AppliedLinkLinesOf(_db, chunk).Select(a => new { a.EntityId, a.NewValue }).ToListAsync(cancellationToken))
+                    if (LinkApplyJournal.ReadPlace(row.NewValue) is { } place && !going.Contains(place.RecipeId))
+                        (moved.TryGetValue(row.EntityId, out var set) ? set : moved[row.EntityId] = new HashSet<long>()).Add(place.RecipeId);
+            var others = moved.Values.SelectMany(s => s).Distinct().ToList();
+            var purged = new HashSet<long>();
+            foreach (var chunk in others.Chunk(5000))
+                purged.UnionWith(await _db.RecipeRemovals.AsNoTracking().Where(r => r.PurgedAtUtc != null && r.UndoneAtUtc == null && chunk.Contains(r.RecipeId)).Select(r => r.RecipeId).ToListAsync(cancellationToken));
+            var kept = new Dictionary<long, long>();
+            foreach (var (proposal, recipes) in moved)
+                if (recipes.Any(r => !purged.Contains(r)) && applied[proposal] is { } food) kept[proposal] = food;
+            return kept;
+        }
+
+        /// <summary>
+        /// The scan of every place the purge plan reads (staging checkpoint 13, Y7), by the definition the plan uses
+        /// (<see cref="WordingInUse"/>): each value that holds a text of the batch (a wording anywhere in it, any text as the whole
+        /// value) is counted as planned when the purge changes it, or kept with the reason it may stay: a line not taken holds
+        /// every text it holds (live, or a deleted line of a recipe not purged), a catalog food's name holds it, it is only food words, or an applied
+        /// link that moved a line not taken keeps it for its undo (a catalog food's description is the catalog's text and counts as
+        /// held by its name), or, in the wording table and the lane decisions, it stands within the key of a live wording row,
+        /// which the wording lanes keep with their decision. What is none of these is counted as unproven.
+        /// </summary>
+        private sealed class Scan(WordingFinder finder, WordingInUse use, bool[] quoting, bool[] wordingRow)
+        {
+            private readonly Dictionary<string, RecipeRemovalScanModel> _places = new(StringComparer.Ordinal);
+
+            public void Read(string place, string? value, bool planned, bool keptLink, bool catalog = false, bool wordingLane = false)
+            {
+                if (string.IsNullOrEmpty(value)) return;
+                var hits = finder.Find(value).Where(m => quoting[m.Text] || m.Whole).ToList();
+                if (hits.Count == 0) return;
+                if (!_places.TryGetValue(place, out var row)) _places[place] = row = new RecipeRemovalScanModel { Place = place };
+                row.Rows++;
+                if (planned)
+                {
+                    row.Planned++;
+                    return;
+                }
+
+                var rows = wordingLane ? finder.Find(value).Where(m => wordingRow[m.Text]).ToList() : new List<WordingMatch>();
+                var uses = hits.Select(m => (Use: use.Use(finder.Keys[m.Text]), Quoting: quoting[m.Text], Row: rows.Any(r => r.Start <= m.Start && m.End <= r.End))).ToList();
+                var open = uses.Where(u => u.Use == WordingUse.None && !u.Row).ToList();
+                if (keptLink && uses.Any(u => u.Use == WordingUse.None)) row.KeptAppliedLink++;
+                else if (catalog && uses.Any(u => u.Use == WordingUse.None)) row.KeptCatalogName++;
+                else if (open.Any(u => u.Quoting)) row.Unproven++;
+                else if (open.Count > 0) row.KeptFoodWords++;
+                else if (uses.Any(u => u.Use == WordingUse.None)) row.KeptWordingRow++;
+                else if (uses.Min(u => u.Use) == WordingUse.CatalogName) row.KeptCatalogName++;
+                else if (uses.Min(u => u.Use) == WordingUse.RetainedLine) row.KeptRetainedLine++;
+                else row.KeptLiveLine++;
+            }
+
+            public List<RecipeRemovalScanModel> Places() => _places.Values.OrderBy(p => p.Place, StringComparer.Ordinal).ToList();
         }
 
         private static string? Text(string? value) => string.IsNullOrWhiteSpace(value) ? null : value.Trim().ToLowerInvariant();
@@ -1231,10 +1486,13 @@ namespace Nom.Orch.Services
         /// The journal rows the purge replaces, each only where a value that is text changes (<see cref="Purgeable"/>): the
         /// foods' and proposals' rows (<see cref="FoodAuditRowsOf"/>), every alias row of a purged food, the alias rows of another
         /// food whose value (plain, or the name of a link journal's alias value) is the name of an alias the purge deletes on that
-        /// food, and any food, alias or proposal row whose value is a free whole-line wording of the purged lines (<see cref="WordedAuditRowsOf"/>)
-        /// unless it names an alias that stays on its food. The removal's own rows are never among them.
+        /// food, any food, alias or proposal row whose value is a free whole-line wording of the purged lines (<see cref="WordedAuditRowsOf"/>)
+        /// unless it names an alias that stays on its food, and any such row whose value holds a free wording anywhere
+        /// (<paramref name="removable"/>). The removal's own rows and the journal of an applied link the purge keeps
+        /// (<paramref name="keptLinks"/>) are never among them.
         /// </summary>
-        private async Task<HashSet<long>> PurgedAuditRowsAsync(List<long> foods, List<long> proposals, List<(long Food, string Name)> aliasRows, HashSet<string> wordings, CancellationToken cancellationToken)
+        private async Task<HashSet<long>> PurgedAuditRowsAsync(List<long> foods, List<long> proposals, List<(long Food, string Name)> aliasRows, HashSet<string> wordings, HashSet<long> keptLinks,
+            WordingFinder finder, Func<int, bool> removable, Scan scan, CancellationToken cancellationToken)
         {
             var rows = new Dictionary<long, (string? Old, string? New)>();
             void Take(IEnumerable<AuditValue> found)
@@ -1275,7 +1533,22 @@ namespace Nom.Orch.Services
                         rows[f.Id] = (f.Old, f.New);
             }
 
-            return rows.Where(r => Purgeable(r.Value.Old) || Purgeable(r.Value.New)).Select(r => r.Key).ToHashSet();
+            var taken = rows.Where(r => Purgeable(r.Value.Old) || Purgeable(r.Value.New)).Select(r => r.Key).ToHashSet();
+            var journal = _db.AuditLogEntries.AsNoTracking()
+                .Where(a => (a.EntityType == FoodEntityType || a.EntityType == AliasEntityType || a.EntityType == ProposalEntityType) && !OwnChangeTypes.Contains(a.ChangeType))
+                .Select(a => new { a.Id, a.EntityType, a.EntityId, a.OldValue, a.NewValue });
+            await foreach (var a in journal.AsAsyncEnumerable().WithCancellation(cancellationToken))
+            {
+                var keptLink = a.EntityType == ProposalEntityType && keptLinks.Contains(a.EntityId);
+                if (keptLink) taken.Remove(a.Id);
+                else if (!taken.Contains(a.Id) && new[] { a.OldValue, a.NewValue }.Any(v => Purgeable(v) && finder.Find(v).Any(m => removable(m.Text))))
+                    taken.Add(a.Id);
+                var place = "audit.AuditLogEntry (" + a.EntityType + ")";
+                scan.Read(place, a.OldValue, taken.Contains(a.Id) && Purgeable(a.OldValue), keptLink);
+                scan.Read(place, a.NewValue, taken.Contains(a.Id) && Purgeable(a.NewValue), keptLink);
+            }
+
+            return taken;
         }
 
         private sealed record AuditValue(long Id, string? OldValue, string? NewValue);
@@ -1320,19 +1593,6 @@ namespace Nom.Orch.Services
             return candidates.Where(id => !usedElsewhere.Contains(id)).ToHashSet();
         }
 
-        /// <summary>The texts among <paramref name="texts"/> that no line of a recipe outside <paramref name="recipeIds"/> holds and no live food outside <paramref name="foods"/> is named by.</summary>
-        private async Task<HashSet<string>> FreeOfAsync(List<long> recipeIds, HashSet<string> texts, List<long> foods, CancellationToken cancellationToken)
-        {
-            var inUse = new HashSet<string>(StringComparer.Ordinal);
-            foreach (var chunk in texts.ToList().Chunk(1000))
-            {
-                inUse.UnionWith(await TextsInUseOf(_db, recipeIds, chunk).ToListAsync(cancellationToken));
-                inUse.UnionWith(await _db.Ingredients
-                    .Where(i => !foods.Contains(i.Id) && chunk.Contains(i.Name.ToLower().Trim())).Select(i => i.Name.ToLower().Trim()).Distinct().ToListAsync(cancellationToken));
-            }
-            return texts.Where(t => !inUse.Contains(t)).ToHashSet(StringComparer.Ordinal);
-        }
-
         /// <summary>
         /// The retired foods (no FDC id, not curated) named by one of <paramref name="texts"/> (trimmed, lower case), under that
         /// name or under the "X (deleted #id)" name a merge or a freed name gives a retired food.
@@ -1356,12 +1616,13 @@ namespace Nom.Orch.Services
 
         /// <summary>
         /// Clears what <see cref="WordingPlanAsync"/> found, by the row ids it found them by: a food a household or another food
-        /// holds is renamed by its food words (made unique by its id when another food has that name); any other is given a
-        /// purged placeholder name and retired; each with one <see cref="PurgeFoodChangeType"/> journal row; other foods' stored
-        /// names that hold a purged wording are set from their own names; the aliases (one <see cref="PurgeAliasChangeType"/>
-        /// row each, with no name), deleted wording rows and wording rejections are deleted; the proposals' text (one
-        /// <see cref="PurgeProposalChangeType"/> row each) and the journal rows' text values are replaced by a hash; the wording
-        /// lanes' decisions are cleared and their subject replaced by a hash.
+        /// holds takes the name the plan gave it, its food words (made unique by its id when another food has that name or the
+        /// plan gives it to another food); any other is given a purged placeholder name and retired; each with one <see cref="PurgeFoodChangeType"/> journal row; other foods' names,
+        /// stored names, plurals and description are set to what the plan gave them (one <see cref="PurgeFoodNameChangeType"/>
+        /// row each); the aliases (one <see cref="PurgeAliasChangeType"/> row each, with no name), deleted wording rows and wording
+        /// rejections are deleted; the proposals' texts are set to what the plan gave them (one <see cref="PurgeProposalChangeType"/>
+        /// row each) and the journal rows' text values are replaced by a hash; the wording lanes' decisions are cleared and their
+        /// subject replaced by a hash, and the other lane decisions take their redacted subject and JSON.
         /// </summary>
         private async Task PurgeWordingsAsync(WordingPlan plan, long runId, DateTime stamp, long personId, CancellationToken cancellationToken)
         {
@@ -1371,12 +1632,10 @@ namespace Nom.Orch.Services
             {
                 foreach (var food in await _db.Ingredients.IgnoreQueryFilters().Where(i => chunk.Contains(i.Id)).ToListAsync(cancellationToken))
                 {
-                    var held = plan.Held.Contains(food.Id);
+                    var held = plan.Held.TryGetValue(food.Id, out var heldName);
                     if (held)
                     {
-                        var plain = ProseWithholding.PlainFoodWords(food.Name) ?? ProseWithholding.UnnamedFood;
-                        var taken = await _db.Ingredients.IgnoreQueryFilters().AnyAsync(i => i.Id != food.Id && i.Name == plain, cancellationToken);
-                        food.Name = taken ? $"{plain} ({food.Id.ToString(CultureInfo.InvariantCulture)})" : plain;
+                        food.Name = heldName!;
                         food.NameNormalized = food.Name.ToLowerInvariant();
                     }
                     else
@@ -1394,13 +1653,19 @@ namespace Nom.Orch.Services
                 }
             }
 
-            foreach (var chunk in plan.StaleNames.Chunk(1000))
+            foreach (var chunk in plan.OtherFoods.Keys.Chunk(1000))
             {
                 foreach (var food in await _db.Ingredients.IgnoreQueryFilters().Where(i => chunk.Contains(i.Id)).ToListAsync(cancellationToken))
                 {
-                    if (plan.Texts.Contains(Text(food.NameNormalized) ?? string.Empty)) food.NameNormalized = food.Name.ToLowerInvariant();
-                    if (plan.Texts.Contains(Text(food.PluralName) ?? string.Empty)) food.PluralName = null;
-                    if (plan.Texts.Contains(Text(food.PluralNameNormalized) ?? string.Empty)) food.PluralNameNormalized = null;
+                    var names = plan.OtherFoods[food.Id];
+                    var renamed = food.Name != names.Name;
+                    food.Name = names.Name;
+                    food.NameNormalized = names.NameNormalized;
+                    food.PluralName = names.PluralName;
+                    food.PluralNameNormalized = names.PluralNameNormalized;
+                    food.Description = names.Description;
+                    _db.AuditLogEntries.Add(Entry(FoodEntityType, food.Id, PurgeFoodNameChangeType, nameof(IngredientEntity.Name), null,
+                        $"{(renamed ? "renamed by its food words" : "stored names cleared")} | run {run}", stamp, personId));
                 }
             }
 
@@ -1423,17 +1688,11 @@ namespace Nom.Orch.Services
                 _db.IngredientWordingRejections.RemoveRange(await _db.IngredientWordingRejections.IgnoreQueryFilters().Where(w => chunk.Contains(w.Id)).ToListAsync(cancellationToken));
 
             var purgedProposals = new List<(long Id, string? Current, string? Proposed, string? Reason)>();
-            foreach (var chunk in plan.Proposals.Chunk(1000))
+            foreach (var (id, texts) in plan.Proposals.OrderBy(p => p.Key))
             {
-                foreach (var proposal in await _db.FoodCatalogProposals.IgnoreQueryFilters().AsNoTracking().Where(p => chunk.Contains(p.Id))
-                             .Select(p => new { p.Id, p.CurrentValue, p.ProposedValue, p.Reason }).ToListAsync(cancellationToken))
-                {
-                    purgedProposals.Add((proposal.Id,
-                        Purgeable(proposal.CurrentValue) ? PurgedValue(proposal.CurrentValue!) : proposal.CurrentValue,
-                        ProposedPurgeable(proposal.ProposedValue) ? PurgedValue(proposal.ProposedValue!) : proposal.ProposedValue,
-                        ReasonPurgeable(proposal.Reason, plan.Texts) ? PurgedValue(proposal.Reason!) : proposal.Reason));
-                    _db.AuditLogEntries.Add(Entry(ProposalEntityType, proposal.Id, PurgeProposalChangeType, nameof(Nom.Data.Curation.FoodCatalogProposalEntity.CurrentValue), null, $"purged | run {run}", stamp, personId));
-                }
+                purgedProposals.Add((id, texts.Current, texts.Proposed, texts.Reason));
+                _db.AuditLogEntries.Add(Entry(ProposalEntityType, id, PurgeProposalChangeType, nameof(Nom.Data.Curation.FoodCatalogProposalEntity.CurrentValue), null,
+                    $"{(texts.Journal || !plan.KeptLinks.Contains(id) ? "purged" : "reason's quote purged, the applied link kept")} | run {run}", stamp, personId));
             }
             await PurgeProposalTextsAsync(purgedProposals, personId, cancellationToken);
 
@@ -1454,6 +1713,18 @@ namespace Nom.Orch.Services
                     decision.SignalsJson = null;
                     decision.VerdictsJson = null;
                     decision.AuditJson = null;
+                }
+            }
+
+            foreach (var chunk in plan.RedactedDecisions.Keys.Chunk(1000))
+            {
+                foreach (var decision in await _db.LaneDecisions.IgnoreQueryFilters().Where(d => chunk.Contains(d.Id)).ToListAsync(cancellationToken))
+                {
+                    var texts = plan.RedactedDecisions[decision.Id];
+                    decision.Subject = texts.Subject;
+                    decision.SignalsJson = texts.Signals;
+                    decision.VerdictsJson = texts.Verdicts;
+                    decision.AuditJson = texts.Audit;
                 }
             }
         }

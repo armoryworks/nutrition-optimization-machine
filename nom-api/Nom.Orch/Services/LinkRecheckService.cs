@@ -211,12 +211,21 @@ namespace Nom.Orch.Services
                 var holders = proposals.Values.Where(p => p.IngredientId != null).Select(p => p.IngredientId!.Value).Distinct().ToList();
                 var asked = (await _db.FoodCatalogProposals.AsNoTracking()
                         .Where(p => p.IngredientId != null && holders.Contains(p.IngredientId.Value) && p.Field == FoodCatalogReviewService.FdcLinkField && !ids.Contains(p.Id)
-                            && (p.LastModifiedDate ?? p.CreatedDate) > stamp)
+                            && (p.CreatedDate > stamp || (p.LastModifiedDate > stamp
+                                && !_db.AuditLogEntries.Any(a => a.EntityType == RecipeRemovalService.ProposalEntityType && a.EntityId == p.Id
+                                    && a.ChangeType == RecipeRemovalService.PurgeProposalChangeType))))
                         .Select(p => p.IngredientId!.Value)
                         .ToListAsync(cancellationToken))
                     .ToHashSet();
                 foreach (var entry in chunk)
                 {
+                    if (proposals.TryGetValue(entry.EntityId, out var purged) && PurgedPick(purged, entry))
+                    {
+                        result.Skipped++;
+                        result.SkippedPurged++;
+                        continue;
+                    }
+
                     if (!proposals.TryGetValue(entry.EntityId, out var pick) || pick is not { IsDeleted: true, Status: FoodProposalStatus.Pending })
                     {
                         result.Skipped++;
@@ -251,6 +260,15 @@ namespace Nom.Orch.Services
             }
             return result;
         }
+
+        /// <summary>
+        /// Whether a recipe purge rewrote a withdrawn pick (its wording, its target or the withdrawal's journal row hashed by
+        /// <see cref="RecipeRemovalService"/>): its wording is deleted for good, so the undo counts it as purged and never puts it
+        /// back (staging checkpoint 13, Y9).
+        /// </summary>
+        private static bool PurgedPick(FoodCatalogProposalEntity pick, AuditLogEntryEntity entry) =>
+            new[] { pick.CurrentValue, pick.ProposedValue, entry.OldValue, entry.NewValue }
+                .Any(v => v != null && v.StartsWith(RecipeRemovalService.PurgedValuePrefix, StringComparison.Ordinal));
 
         public async Task<LinkRecheckResult?> RunAsync(string set, bool apply = false, int max = 2000, int sampleSize = 50, CancellationToken cancellationToken = default)
         {
@@ -1222,6 +1240,7 @@ namespace Nom.Orch.Services
                 result.PickEntries = withdrawn.Entries;
                 result.PicksRestored = withdrawn.Restored;
                 result.SkippedAskedAgain = withdrawn.SkippedAskedAgain;
+                result.SkippedPurged = withdrawn.SkippedPurged;
                 result.Skipped = withdrawn.Skipped;
                 return result;
             }

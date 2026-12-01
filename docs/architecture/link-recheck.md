@@ -423,7 +423,9 @@ created food the undo removes no longer holds the name, so every freed name come
 again on a stamp whose undo under `link-recheck/1` left its wording foods soft-deleted, it deletes
 those that hold nothing, an uncurated food with no FDC id created within a day after the stamp that
 holds the freed name, and gives the name back). A
-withdrawal's undo reports `pickEntries`, `picksRestored` and `skippedAskedAgain` (M23). A set's dry
+withdrawal's undo reports `pickEntries`, `picksRestored`, `skippedAskedAgain` (M23) and `skippedPurged`: a pick
+whose wording, target or withdrawal row a recipe purge hashed is left as purged, never put back, and a purge's
+rewrite of another proposal on the pick's food is no new ask (staging checkpoint 13, Y9; see source-rights.md). A set's dry
 run walks the apply's own steps without writing (homes, created and renamed foods, freed names,
 aliases, verified rows acted against, approved recipes), so its counts are the apply's except for
 lines that moved since (an alias two groups of one wording on one food share, as the alcohol set's

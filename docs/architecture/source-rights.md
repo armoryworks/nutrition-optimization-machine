@@ -553,6 +553,71 @@ counts. The purge's dry run counts, per source, the same household holdings as t
 undo after a purge names the reason it leaves a pick a purge rewrote ("purged with its recipe ..."), never putting it
 back (W12).
 
+**One definition of a wording still in use, shared by the purge and its scan (staging checkpoint 13, Y7 to Y9).**
+Checkpoint 13 purged three sources and its scan found purged line wordings left in the `Reason` of 283 applied staple
+link proposals ("-> WORDING · used in 1 recipes"), in the example lines (`SignalsJson`) of 16 link re-check decisions,
+as the `CurrentValue` of 5 proposals and in the `NameNormalized` of 2 live foods other recipes use (Y7); the purge had
+also rewritten an applied link proposal and its 57 `LinkApply` journal rows although 64 live lines of 9 other sources
+used its wording, so that link's undo answered "the journal header cannot be read" (Y8); and the pick-withdrawal
+undo counted the picks the purge had hashed as restorable (Y9). The cause was two definitions of "a wording no other
+recipe uses": the purge compared whole lines and food names for equality, and the scan read every place for any
+quote. Both now read one definition, `WordingInUse` (`Nom.Orch/Services/Support/WordingInUse.cs`):
+
+- A batch's texts are its lines' whole texts and normalised forms, the name, stored name and plurals of every food
+  named from them (no FDC id, not curated) and the current values of those foods' proposals.
+- A text is **in use** when it stands, as a run of whole words (lower case, each mark that is no letter or digit a word
+  of its own: "mix-ins*" stands in "1/2 cup mix-ins* (such as berries)"; "red wine vinegar, to taste" does not stand in
+  "red wine vinegar"), in a line of a recipe that is neither in the batch nor waiting for a later batch of the same purge
+  (a live line, or a deleted line of a recipe not purged, such as a retired recipe of another source, whose retire undo
+  is still offered), as the line is written or in its normalized wording (`IngredientNameNormalizer.Normalize`, from which
+  food names, keys and aliases are formed: "1 cup unsalted butter (2 sticks), softened" holds "unsalted butter,
+  softened"), or in the name of a catalog food. The name of a food named from lines is never a use: the purged line named it. Otherwise
+  it is **free**.
+- A free text more than its food words and of at least two words is a **wording**: the purge follows it into every
+  place a value can quote it. A free text that is only food words is followed only where it is the whole value (an
+  alias that is only food words stays, as before).
+- **Places** (each read in full by the plan): food names, stored names, plurals and descriptions; aliases; proposal
+  `CurrentValue`, `ProposedValue` and `Reason`; every lane decision's `Subject` and the strings of its `SignalsJson`,
+  `VerdictsJson` and `AuditJson`; the journal values of foods, aliases and proposals. A food named from the purged
+  lines is purged only when its name is free (C8's "baby bella mushrooms", which 64 live lines hold, stays as it was).
+  Another food that holds a free text is fixed in place: an uncurated food whose name holds a wording is renamed by its
+  food words, a stored name or plural that is a free text or holds a wording is set from its name or cleared, a
+  description that holds a wording is cleared (a catalog food's description, USDA text, never; one `RecipePurgeFoodName`
+  journal row each). A proposal value that is
+  or quotes a free wording is hashed; in a `Reason` only the quote is replaced ("-> (purged with the recipe, sha256:...)
+  · used in 20 recipes"). In a lane decision only the strings that hold a wording are redacted, so the JSON stays
+  readable by its lane and auditor. A journal value that holds a wording is hashed.
+- A purge's scope is its source (or every qualifying source when none is named). A line of a recipe waiting for a later
+  batch of the same purge holds nothing, so the first batch that quotes a wording takes it. A retired recipe of another
+  source is not purged by this one: its lines hold what they hold until its own purge, and an applied link that moved
+  its lines is kept, so its retire undo and that link's undo both still work (review of 2026-12-01, PS-5).
+- A live row of the wording table keeps its key: the wording lanes' decision about that key is not cleared, and in any
+  lane decision a wording is redacted only where it does not stand within such a key; the scan reads the wording table
+  and counts those values `keptWordingRow` (review PS-2).
+- Every name the plan gives a food (a household-held food of the batch renamed by its food words, an uncurated food of
+  another recipe renamed by its food words) is chosen at plan time against the names stored and the names already given,
+  so two foods never take one name (`IX_Ingredient_Name`; review PS-1).
+- **An applied link that moved a line of a recipe not purged** (its `LinkApply` `Line` rows name a recipe outside the
+  batch that is neither purged nor waiting for a later batch of the same purge) is kept with its wording, its food (with
+  its name, stored name and plurals), its target, the aliases its journal added and its journal, so its undo works after
+  the purge; only a quote in its reason is replaced. Its wording may stay even when free: the scan counts it as kept for the
+  link's undo.
+- **The scan** is part of every purge answer (dry run and apply alike, so it is signed with the plan): `scan` lists per
+  place the values that hold a text of the batch, `planned` (the purge changes them) or kept with why (`keptLiveLine`,
+  `keptRetainedLine`, `keptCatalogName`, `keptFoodWords`, `keptAppliedLink`, `keptWordingRow`), and `unproven`; `scanUnproven` is their
+  sum and must be 0. The target `kept: applied links` counts the links kept, `curation.LaneDecision (quotes)` the
+  decisions redacted, `recipe.Ingredient (other names)` the foods fixed in place.
+- **After a purge, the undos count the purge.** The pick-withdrawal undo (`link-recheck/undo?stamp=` of a withdrawal)
+  leaves a pick whose wording, target or withdrawal journal row a purge hashed as `skippedPurged`, never putting it
+  back, and no longer counts a pick as asked again because the purge rewrote another proposal on its food (only a
+  proposal created since, or changed since by something other than a purge, is a new ask).
+
+Cost: the plan reads every line, catalog name, food, alias, proposal, lane decision and food, alias or proposal journal
+row once per call (on the checkpoint 13 copy 837,375 lines, 288,842 foods, 240,724 proposals, 121,651 journal rows and
+1,025 decisions; the reads take under a second on the database), and matches them in memory: a few seconds a call
+beside the 50 to 80 seconds a batch of 200 took at checkpoint 13. Normalizing every line costs about 14 seconds of one
+core for 840,000 lines and runs in parallel chunks of 20,000.
+
 **Never taken again.** URL import, the test scrape, a data import naming the address and the staged import the
 harvester uses refuse an address with a removal that is not undone ("This address was removed: its source HOST
 forbids taking its recipes ...", or for a permission-needed source "... its source HOST needs a written permission

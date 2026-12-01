@@ -46,7 +46,7 @@ namespace Nom.Api.Tests.Services
         {
             using var db = Postgres();
             var retired = RecipeRemovalService.RetiredFoodsOf(db, new List<long> { 1, 2 }).ToQueryString();
-            var inUse = RecipeRemovalService.TextsInUseOf(db, new List<long> { 3 }, new List<string> { "1 cup brandy" }).ToQueryString();
+            var inUse = RecipeRemovalService.AppliedLinkLinesOf(db, new List<long> { 3 }).Select(a => new { a.EntityId, a.NewValue }).ToQueryString();
             var worded = RecipeRemovalService.ProposalsWordedOf(db, new List<string> { "1 cup brandy" }).ToQueryString();
             var merged = RecipeRemovalService.MergedAwayFoodsOf(db, new List<string> { "1 cup brandy" }).ToQueryString();
             var aliases = RecipeRemovalService.RetiredAliasesOf(db, new List<string> { "retired:1" }).Select(a => a.AliasName).ToQueryString();
@@ -59,7 +59,7 @@ namespace Nom.Api.Tests.Services
             _output.WriteLine(worded);
 
             retired.Should().Contain("\"AuditLogEntry\"").And.Contain("EXISTS");
-            inUse.Should().Contain("lower(").And.Contain("btrim(");
+            inUse.Should().Contain("\"AuditLogEntry\"").And.Contain("\"PropertyName\"");
             worded.Should().Contain("\"FoodCatalogProposal\"").And.Contain("lower(");
             merged.Should().Contain("strpos(").And.Contain("substring(").And.Contain("btrim(");
             aliases.Should().Contain("\"SourceContext\"");
@@ -83,6 +83,19 @@ namespace Nom.Api.Tests.Services
             stale.Should().Contain("\"NameNormalized\"").And.Contain("\"PluralName\"").And.Contain("\"PluralNameNormalized\"");
             journal.Should().Contain("\"AuditLogEntry\"").And.Contain("\"OldValue\"").And.Contain("btrim(");
             foods.Should().Contain("\"EntityType\"");
+        }
+
+        [Fact]
+        public void The_reads_of_the_one_definition_of_a_wording_in_use_translate()
+        {
+            using var db = Postgres();
+            var lines = Nom.Orch.Services.Support.WordingInUse.LinesOf(db).ToQueryString();
+            var catalog = Nom.Orch.Services.Support.WordingInUse.CatalogNamesOf(db).ToQueryString();
+            _output.WriteLine(lines);
+            _output.WriteLine(catalog);
+
+            lines.Should().Contain("\"RecipeIngredient\"").And.Contain("INNER JOIN").And.Contain("\"IsDeleted\"");
+            catalog.Should().Contain("\"FdcId\"").And.Contain("\"CurationStatusId\"");
         }
     }
 }

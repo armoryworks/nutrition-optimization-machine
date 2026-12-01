@@ -67,7 +67,7 @@ namespace Nom.Orch.Services.Support
     /// </summary>
     public static class AlcoholRetention
     {
-        public const string Version = "alcohol-retention/13";
+        public const string Version = "alcohol-retention/14";
         public const string ResourceName = "Nom.Orch.Nutrition.usda-retention-r6-alcohol.tsv";
 
         /// <summary>Kilocalories per gram of alcohol, the FDC calorie factor; energy falls by this much for each gram of alcohol that does not stay.</summary>
@@ -125,7 +125,7 @@ namespace Nom.Orch.Services.Support
             @"\b(?:remove|removed|removing|take|taken|taking|lift|lifted|move|moved|set|pull)\s+(?:it\s+|them\s+|the\s+\p{L}+\s+|from\s+)?(?:from|off)\s+(?:the\s+)?(?:heat|fire|stove|burner|flame|hob)\b|\boff\s+(?:the\s+)?(?:heat|fire|flame|stove|hob)\b",
             Options);
 
-        private static readonly Regex GasFlame = new(@"\b(?:low|medium|moderate|high|gentle|slow|brisk|clear|small|good|steady|open|direct|naked|hot)\s+(?:flame|fire)\b|\bover\s+(?:a\s+|the\s+)?(?:flame|fire)\b|\bon\s+(?:the|a)\s+(?:\p{L}+\s+)?(?:fire|stove|range|hob)\b", Options);
+        private static readonly Regex GasFlame = new(@"\b(?:low|medium|moderate|high|gentle|slow|brisk|clear|small|good|steady|open|direct|naked|hot)\s+(?:flame|fire)\b|\bover\s+(?:a\s+|the\s+)?(?:flame|fire)\b|\b(?:up)?on\s+(?:the|a)\s+(?:\p{L}+\s+)?(?:fire|stove|range|hob)\b", Options);
 
         private static readonly Regex TimeOnly = new(
             @"^\W*(?:(?:it|this|they|which|that|(?:the|this)\s+\p{L}+)\s+)?(?:will\s+|should\s+|must\s+|may\s+|can\s+|could\s+)?(?:take|takes|require|requires|want|wants|need|needs)\b|^\W*(?:about|nearly|for|in all)\b|\b(?:will|would)\s+do\s+(?:it|them)\b",
@@ -370,7 +370,7 @@ namespace Nom.Orch.Services.Support
         private static readonly Regex DryJoin = new(@"\b(?:dry\s+ingredients|dry\s+mixture|flour\s+mixture|two\s+mixtures|wet\s+ingredients|wet\s+mixture)\b", Options);
 
         private static readonly Regex HeatObject = new(
-            @"^\W*(?:then\s+|(?:the\s+)?next\s+(?:day|morning)\s*,?\s*(?:then\s+)?)?(?:bake|reheat|roast|fry|deep\s+fry|grill|broil|cook|simmer|boil|poach|steam|toast|microwave|sear|saut[eé])\s+(?:the|your|each|both|all\s+the)\s+(?!(?:for|at|in|on|until|till|about|uncovered|covered|over|under|with|and|to|or|from|into|by|as|gently|slowly|briefly|quickly|another|again|stirring|low|medium|high|it|them|this|these|those|all|everything|together|well|a|an|the|until|according|undisturbed|halfway|longer|more|another|time|minutes?|hours?|one|two|three|four|five|six|seven|eight|nine|ten|twelve|fifteen|twenty|thirty|forty|fifty|sixty|half|quarter|several|few)\b)(?<o>\p{L}+(?:\s+(?!(?:for|at|in|on|until|till|about|uncovered|covered|over|under|with|and|to|or|from|into|by|as|minutes?|hours?|mins?)\b)\p{L}+)?)",
+            @"^\W*(?:then\s+|(?:the\s+)?next\s+(?:day|morning)\s*,?\s*(?:then\s+)?)?(?:bake|reheat|roast|fry|deep\s+fry|grill|broil|cook|simmer|boil|poach|steam|toast|microwave|sear|saut[eé])\s+(?:the|your|each|both|all\s+the|(?:\d+|a|one|two|three|four|five|six|half\s+a)\s+(?:quarts?|pints?|gallons?|cups?|pounds?|lbs?|ounces?|oz)\s+of)\s+(?!(?:for|at|in|on|until|till|about|uncovered|covered|over|under|with|and|to|or|from|into|by|as|gently|slowly|briefly|quickly|another|again|stirring|low|medium|high|it|them|this|these|those|all|everything|together|well|a|an|the|until|according|undisturbed|halfway|longer|more|another|time|minutes?|hours?|one|two|three|four|five|six|seven|eight|nine|ten|twelve|fifteen|twenty|thirty|forty|fifty|sixty|half|quarter|several|few)\b)(?<o>\p{L}+(?:\s+(?!(?:for|at|in|on|until|till|about|uncovered|covered|over|under|with|and|to|or|from|into|by|as|minutes?|hours?|mins?)\b)\p{L}+)?)",
             Options);
 
         private static readonly Regex HeatObjectAny = new(
@@ -405,7 +405,7 @@ namespace Nom.Orch.Services.Support
 
         private static readonly Regex ItsMixture = new(@"^\p{L}+\s+(?:mixture|liquid|sauce|syrup|glaze|butter|cream|marinade|reduction)\b", Options);
 
-        private static readonly Regex OldSpelling = new(@"\b(?:halfe|houres?|howres?)\b", Options);
+        private static readonly Regex OldSpelling = new(@"\b(?:halfe|houres?|howres?|rost(?:e|ed|ing))\b", Options);
 
         private static readonly Regex OpenHeat = new(@"\b(?:till|until|untill|as\s+long\s+as)\b", Options);
 
@@ -416,6 +416,30 @@ namespace Nom.Orch.Services.Support
         private static readonly Regex Cooled = new(@"\b(?:cool|cools|cooling|cooled)\b", Options);
 
         private static readonly Regex KeptWarm = new(@"\b(?:by|near|beside|before)\s+(?:the\s+|a\s+)?fire(?:\s*side)?\b|\bfire\s*side\b|\bin\s+a\s+warm\s+place\b|\bkeep\s+(?:it\s+|them\s+)?warm\b", Options);
+
+        private static readonly Regex Basted = new(@"\bbast(?:e|es|ed|ing)\b", Options);
+
+        private static readonly Regex BareReduce = new(@"\breduc(?:e|es|ed|ing)\b", Options);
+
+        private static readonly Regex ReducedOnHeat = new(@"\breduc\w*\s+(?:\p{L}+\s+){0,3}?(?:by\s+(?:about\s+)?(?:half|a\s+third|a\s+quarter|one|two|\d)|to\s+(?:about\s+)?(?:half|a\s+third|a\s+quarter|one|two|three|\d|a\s+(?:glaze|syrup|thick|thin)))|\breduc\w*\s+(?:the\s+|its\s+)?(?:sauce|liquid|liquor|wine|stock|broth|juices?|gravy|syrup|vinegar|cooking)\b|\b(?:until|till|is|are|has|have|well)\s+(?:been\s+)?reduced\b|\breduced\s+by\b|\breduc\w*\s+(?:\p{L}+\s+){0,2}?(?:until|till|over|on)\b|\breduc\w*\s+(?:\p{L}+\s+){0,3}?in\s+(?:the\s+|a\s+|some\s+)?(?:\p{L}+\s+)?(?:wine|sherry|stock|broth|butter|water|sauce|gravy|pan|saucepan|stewpan|pot)\b|\b(?:sauce\s*pan|stew\s*pan|pan|pot|skillet|kettle|stove|fire)\b", Options);
+
+        private static readonly Regex KeptStirring = new(@"\bstirr?ing\b|\bstir\w*\s+(?:\p{L}+\s+){0,3}?(?:until|till|for|about|constantly|often|frequently|occasionally)\b|\bat\s+a\s+time\b|\buntil\s+(?:\p{L}+\s+){0,4}?(?:absorbed|tender|creamy|al\s+dente)\b", Options);
+
+        private static readonly Regex StirredWords = new(@"\bkeep\w*\s+(?=stirr?ing\b)|\bthe\s+rest\b", Options);
+
+        private static readonly Regex MovedOff = new(@"\b(?:bowls?|plates?|platters?|jars?|glass(?:es)?|serving|tureen|dish(?:es)?|moulds?|molds?|tins?|containers?|sieve|strainer|colander|cloth)\b", Options);
+
+        private static readonly Regex PouredBack = new(@"\b(?:pour|add|return|stir|tip|ladle|spoon)\w*\s+(?:(?:in|back|over|all|of)\s+)*the\s+(?:(?<x>\p{L}+)\s+)?(?<n>liquid|sauce|mixture|marinade)\b", Options);
+
+        private static readonly Regex KeptCold = new(@"\bkeep\w*\s+(?:it\s+|them\s+)?(?:cold|cool|chilled)\b|\bchill(?:s|ed|ing)?\b|\brefrigerat\w*|\bin(?:to)?\s+the\s+(?:fridge|refrigerator)\b|\bon\s+ice\b", Options);
+
+        private static readonly Regex ServedWith = new(@"\b(?:serve|serves|served|serving|send|pass)\b.*?\bwith\s+(?<w>.+)$", Options);
+
+        private static readonly Regex OwnLiquid = new(@"\b(?:water|stock|broth)\b", Options);
+
+        private static readonly Regex MixedTogether = new(@"\b(?:mix|mixes|mixed|stir|stirs|stirred|fold|folds|folded|beat|beats|blend\w*|combine\w*|work)\s+(?:(?:gently|well|lightly|thoroughly|carefully)\s+)?(?:all|everything|them|the\s+whole)\s+(?:well\s+)?together\b", Options);
+
+        private static readonly Regex PutIn = new(@"\b(?:put|puts|add|adds|throw|throws|stir|stirs|drop|drops)\s+in\s+(?:the\s+|your\s+)?(?<n>\p{L}{3,})|\b(?:put|puts|add|adds|throw|throws|drop|drops)\s+(?:the\s+|your\s+)?(?<n>\p{L}{3,})\s+in(?:to)?\b", Options);
 
         private static readonly Regex HalfHourRange =new(@"\b(\d+)\s*(?:-|to)\s*(\d+)\s+(?:and\s+)?1/2\s+(?:hours?|hrs?)\b", Options);
 
@@ -471,7 +495,7 @@ namespace Nom.Orch.Services.Support
             Options);
 
         private static readonly Regex MixAll = new(
-            @"\b(?:mix|mixes|mixed|stir|stirs|stirred|beat|beats|combine\w*|blend\w*|whisk\w*|fold\w*|toss\w*|put|add|adds|work)\b[^.;]*?\b(?:all\s+(?:the\s+)?(?:other\s+|remaining\s+)?(?:\p{L}+\s+)?ingredients|(?:icing|frosting|glaze|filling|topping|sauce|dressing|wet|liquid)\s+ingredients|(?:all|them|it|everything)\s+(?:well\s+)?together|everything|all\s+(?:in|into)|(?:the\s+)?(?:remaining|other)\s+ingredients|(?:the\s+)?rest\s+of\s+the\s+ingredients)\b|^\W*(?:mix|stir|beat|combine|blend)\s+(?:well\s+)?together\s*(?:[,.;]|$)|^\W*(?:mix|stir|beat|combine|blend)\s+(?:well|thoroughly)\s*(?:[,.;]|$)",
+            @"\b(?:mix|mixes|mixed|stir|stirs|stirred|beat|beats|combine\w*|blend\w*|whisk\w*|fold\w*|toss\w*|put|puts|putting|add|adds|added|adding|lay|lays|laid|place|places|placed|work)\b[^.;]*?\b(?:all\s+(?:the\s+)?(?:other\s+|remaining\s+)?(?:\p{L}+\s+)?ingredients|(?:icing|frosting|glaze|filling|topping|sauce|dressing|wet|liquid)\s+ingredients|(?:all|them|it|everything)\s+(?:well\s+)?together|everything|all\s+(?:in|into)|(?:the\s+)?(?:remaining|other|above|following)\s+ingredients|(?:the\s+)?rest\s+of\s+the\s+ingredients)\b|^\W*(?:mix|stir|beat|combine|blend)\s+(?:well\s+)?together\s*(?:[,.;]|$)|^\W*(?:mix|stir|beat|combine|blend)\s+(?:well|thoroughly)\s*(?:[,.;]|$)",
             Options);
 
         private static readonly Regex DryIngredients = new(@"\b(?:dry|dried)\s+ingredients\b", Options);
@@ -483,6 +507,8 @@ namespace Nom.Orch.Services.Support
         private const string BareExtract = @"(?<=(?:^|[,;:(]|\b(?:and|or|the|with|plus|add|in))\s*)extracts?\b";
 
         private static readonly Regex EveryBefore = new(@"\b(?:every|each)\s*$", Options);
+
+        private static readonly Regex NearlyBefore = new(@"\b(?:nearly|almost|not\s+quite|just\s+under|(?<!\b(?:not|no)\s+)under|(?<!\b(?:not|no)\s+)less\s+than|scarcely|barely|hardly)\s*$", Options);
         private static readonly Regex LineWord = new(@"\p{L}[\p{L}']*", Options);
 
         private static readonly Dictionary<string, decimal> NumberWords = new(StringComparer.OrdinalIgnoreCase)
@@ -593,7 +619,10 @@ namespace Nom.Orch.Services.Support
         /// more than one point or for several lines, flame it, or soak or marinate a food in it, the reading is an upper
         /// bound (<see cref="Bound"/>): the most that may stay, from the heat that is certain, marked "up to" and estimated,
         /// with its reason. The cost is over-statement, never under-statement. Several lines of one drink are read each from
-        /// the sentence that names it in the same turn only when the steps name it once for each line.
+        /// the sentence that names it in the same turn only when the steps name it once for each line. A "reduce" that
+        /// measures nothing, in a method with no other heat word and no pan, pot, stove or fire, is no heat ("put in more
+        /// brandy till you reduce it to the strength wanted"), so a method never heated gives no line a cooking reading
+        /// (staging checkpoint 13, Y4).
         /// </summary>
         public static IReadOnlyList<AlcoholRetentionReading> ReadRecipe(IEnumerable<string?>? steps, IReadOnlyList<string?> lines)
         {
@@ -603,6 +632,8 @@ namespace Nom.Orch.Services.Support
                 .Select(s => s.Trim())
                 .Where(s => s.Length > 0)
                 .ToList();
+            if (sentences.Any(s => BareReduce.IsMatch(s)) && !sentences.Any(s => ReducedOnHeat.IsMatch(s)) && !sentences.Any(s => Heats(BareReduce.Replace(s, " "))))
+                sentences = sentences.Select(s => BareReduce.Replace(s, "lessen")).ToList();
             var keys = lines.Select(l => Mention(l)?.ToString()).ToList();
             var readings = new List<AlcoholRetentionReading>();
             for (var j = 0; j < lines.Count; j++)
@@ -831,6 +862,7 @@ namespace Nom.Orch.Services.Support
                         || (AddVerb.IsMatch(clause) && !Cold.IsMatch(BeforeServing(own)) && !NewMixture(clause) && HeatLast(before) && !MeltedOnly(before, sentences, index)
                             && (Scan(new[] { before }).Stove || (!ownPart && sentence[..clauseStart].Trim().Length == 0 && StillOnTheHeat(sentences, index))))
                         || (HotJoin.IsMatch(BeforeServing(clause)) && HeatedBefore(sentences, index)))) return Of(HotLiquid);
+                if (Basted.IsMatch(own) && Scan(new[] { (index > 0 ? sentences[index - 1] : string.Empty) + " " + sentence[..clauseStart] }) is { Stove: true } or { Oven: true }) return Of(UpTo, HotLiquid);
                 if (after.Any(s => OvernightWords.IsMatch(s) && !Storage.IsMatch(s) && !ShortOvernight.IsMatch(s)) && !after.Any(s => Sealed.IsMatch(s))) return Of(Overnight);
                 return Of(NoHeat);
             }
@@ -866,7 +898,7 @@ namespace Nom.Orch.Services.Support
                 if (SeparateStep.IsMatch(sentence))
                 {
                     if (Scan(new[] { sentence }) is { Stove: false, Oven: false, Flame: false }
-                        && i + 1 < rest.Count && JoinsBack(rest[i + 1], segment.Prepend(drinkSentence))) continue;
+                        && i + 1 < rest.Count && (JoinsBack(rest[i + 1], segment.Prepend(drinkSentence)) || TakesIn(rest[i + 1], sentence))) continue;
                     break;
                 }
                 if (NewComponent.IsMatch(sentence) && OptionalPart.IsMatch(sentence)) continue;
@@ -901,7 +933,12 @@ namespace Nom.Orch.Services.Support
         /// upper bound (<paramref name="alternative"/>; staging checkpoint 9, U12: 18 and 30 minutes were read as 48). A
         /// sentence that starts a new preparation but adds it, in a later clause, back into the run's mass goes on with
         /// the run from that clause on, the heat of what was prepared before it not being the drink's (<see cref="JoinAt"/>),
-        /// and so does a dough put back in the fridge or frozen for later use.
+        /// and so does a dough put back in the fridge or frozen for later use. A drink only listed in its sentence ("Take
+        /// three quarts of water, a pint of wine ...") goes on into a later sentence that mixes the other, remaining or
+        /// above ingredients, which is not a new mixture of something else. When the run stops at a food prepared or
+        /// cooked apart, it goes on from the sentence that pours its liquid, sauce or mixture back (<see cref="PouredIn"/>),
+        /// and past a separate preparation that a later sentence puts into its mixture (<see cref="TakesIn"/>); a sentence
+        /// that keeps stirring the pan on the stove is its heat (<see cref="StirredOn"/>; staging checkpoint 13, Y5).
         /// <paramref name="stop"/> is why the run ended early (<see cref="ReasonParts"/>, <see cref="ReasonPause"/> or
         /// <see cref="ReasonChoice"/>), null when it reached the end or the dish was cooked; <paramref name="end"/> is the
         /// index of the last sentence it read.
@@ -922,6 +959,7 @@ namespace Nom.Orch.Services.Support
                 .Where(k => NewComponent.IsMatch(sentences[k])).Select(k => SideOf(sentences[k], sentences[k])).FirstOrDefault(r => r != null);
             var stoveSide = side != null && (Scan(new[] { sentence }).Stove || PanVessel.IsMatch(sentence) || (index > 0 && Scan(new[] { sentences[index - 1] }).Stove && !NewComponent.IsMatch(sentence)));
             var choice = false;
+            var listed = !ClauseVerb.IsMatch(clause);
             var returns = 0;
             var from = index + 1;
             if (Ends(clause, segment, out var pauseFirst))
@@ -964,7 +1002,8 @@ namespace Nom.Orch.Services.Support
                     && (!Regex.IsMatch(text, @"\b" + WordForms(p.Groups["o"].Value) + @"\b", Options) || !Regex.IsMatch(s, @"^\W*(?:then\s+)?(?:heat|brown)\b", Options));
                 var floured = DryHalf.IsMatch(string.Join(" ", segment.Prepend(sentence)));
                 var mixed = !own && NewMixture(s) && !MixOn.IsMatch(NewMixtureVerb.Match(s).Groups["o"].Value)
-                    && !(JoinsBack(s, mass) && !(floured && DryJoin.IsMatch(s))) && !(DryJoin.IsMatch(s) && !floured);
+                    && !(JoinsBack(s, mass) && !(floured && DryJoin.IsMatch(s))) && !(DryJoin.IsMatch(s) && !floured)
+                    && !(listed && !heated && MixAll.IsMatch(s) && !DryIngredients.IsMatch(s));
                 if (!heated && mixed && DryOnly(s) && !SeparateStep.IsMatch(s) && !NewVessel.IsMatch(s) && !floured)
                     mixed = false;
                 if ((prep || mixed) && !SeparateStep.IsMatch(s) && !NewVessel.IsMatch(s) && JoinAt(s, text) is var join and > 0)
@@ -974,7 +1013,7 @@ namespace Nom.Orch.Services.Support
                     if (!heated && !floured && DryOnly(s) && i + 1 < sentences.Count && (JoinsBack(sentences[i + 1], mass) || DryJoin.IsMatch(sentences[i + 1])))
                         continue;
                     if (!heated && !PartNoun.IsMatch(s) && Enumerable.Range(i + 1, Math.Min(2, sentences.Count - i - 1))
-                            .FirstOrDefault(k => (JoinsBack(sentences[k], mass) || (side == null && AddedTo.IsMatch(sentences[k]))) && !Heats(sentences[k]), -1) is var joined and > 0
+                            .FirstOrDefault(k => ((JoinsBack(sentences[k], mass) || (side == null && AddedTo.IsMatch(sentences[k]))) && !Heats(sentences[k])) || (side == null && TakesIn(sentences[k], s)), -1) is var joined and > 0
                         && Enumerable.Range(i + 1, joined - i - 1).All(k => !NewComponent.IsMatch(sentences[k]) && !SeparateStep.IsMatch(sentences[k])))
                     {
                         i = joined - 1;
@@ -996,9 +1035,14 @@ namespace Nom.Orch.Services.Support
                         (stop, returns, i) = (null, returns + 1, rest - 1);
                         continue;
                     }
+                    if (stop != null && side == null && returns < 2 && PouredIn(sentences, i, text, string.Join(" ", segment.Prepend(sentence))) is { } poured)
+                    {
+                        (stop, returns, i) = (null, returns + 1, poured - 1);
+                        continue;
+                    }
                     break;
                 }
-                if (NewComponent.IsMatch(s) || Heading.IsMatch(s))
+                if (NewComponent.IsMatch(s) || Heading.IsMatch(sentences[i]))
                 {
                     stop = heated ? null : ReasonParts;
                     if ((side == null || InPan(string.Join(" ", segment))) && returns < 2 && Return(sentences, i, segment, sentence, heated, side != null) is { } back)
@@ -1019,6 +1063,11 @@ namespace Nom.Orch.Services.Support
                     if (foreign || !ofSide)
                     {
                         stop = heated ? null : ReasonParts;
+                        if (stop != null && foreign && side == null && returns < 2 && PouredIn(sentences, i, text, string.Join(" ", segment.Prepend(sentence))) is { } poured)
+                        {
+                            (stop, returns, i) = (null, returns + 1, poured - 1);
+                            continue;
+                        }
                         break;
                     }
                 }
@@ -1134,6 +1183,57 @@ namespace Nom.Orch.Services.Support
             return null;
         }
 
+        /// <summary>
+        /// Where the drink's part, made apart (a braising liquid or sauce whisked in a bowl) while another food is browned or
+        /// prepared, is poured or added back over that food (staging checkpoint 13, Y5: wine in the braising liquid of a
+        /// braise read 100 % "parts"): the first later sentence that pours, adds or returns "the liquid", "the sauce", "the
+        /// mixture" or "the marinade", whose qualifier, when it has one, the run names or calls it braising, cooking, reserved
+        /// or prepared ("the sauce mixture", "the braising liquid"); with no qualifier, only when no sentence from the stop
+        /// on names that noun or, for "the mixture", makes a mixture of its own (whites beaten with sugar, a melted food). Null
+        /// when a sentence serves the dish, offers another method or starts a new part first, or none does. Null too when the
+        /// drink's <paramref name="part"/> is kept cold or chilled (unless "the marinade" is poured) or a later sentence serves
+        /// the dish with it ("Serve with the brandy cream"), and "the liquid" is not the part's when a sentence from the stop on
+        /// heats another food in water, stock or broth the part does not hold (review of wave 39, RB-1: a cold dressing read
+        /// 10 % from the meat's braising liquid).
+        /// </summary>
+        private static int? PouredIn(List<string> sentences, int stopped, string run, string part)
+        {
+            var cold = KeptCold.IsMatch(part);
+            if (sentences.Skip(stopped + 1).Any(s => ServedWith.Match(s) is { Success: true } w && SharesWord(w.Groups["w"].Value, part))) return null;
+            for (var j = stopped + 1; j < sentences.Count; j++)
+            {
+                var s = sentences[j];
+                if ((Served.IsMatch(s) && !Heats(s) && !NotServed.IsMatch(s)) || AltMethod.IsMatch(s) || NewComponent.IsMatch(s) || Heading.IsMatch(s)) return null;
+                var between = sentences.Skip(stopped).Take(j - stopped).ToList();
+                var otherLiquid = between.Any(b => Heats(b) && OwnLiquid.Match(b) is { Success: true } l && !Regex.IsMatch(part, @"\b" + l.Value + @"\b", Options));
+                if (PouredBack.Matches(s).Any(m => (!cold || m.Groups["n"].Value.Equals("marinade", StringComparison.OrdinalIgnoreCase))
+                    && !(otherLiquid && m.Groups["n"].Value.Equals("liquid", StringComparison.OrdinalIgnoreCase))
+                    && (m.Groups["x"].Success
+                        ? m.Groups["x"].Value.ToLowerInvariant() is "braising" or "cooking" or "reserved" or "prepared" || Regex.IsMatch(run, @"\b" + WordForms(m.Groups["x"].Value) + @"\b", Options)
+                        : !between.Any(b => Regex.IsMatch(b, @"\b" + WordForms(m.Groups["n"].Value.ToLowerInvariant()) + @"\b", Options)
+                            || (m.Groups["n"].Value.Equals("mixture", StringComparison.OrdinalIgnoreCase) && MakesMixture(b)))))) return j;
+            }
+            return null;
+        }
+
+        private static bool SharesWord(string served, string part) =>
+            Regex.Matches(served, @"\p{L}{4,}").Any(w => !NotTaken.IsMatch(w.Value) && w.Value.ToLowerInvariant() is not ("with" or "sauce" or "marinade" or "some" or "more" or "little" or "rest")
+                && Regex.IsMatch(part, @"\b" + WordForms(w.Value.ToLowerInvariant()) + @"\b", Options));
+
+        /// <summary>Whether a sentence makes a mixture of its own that "the mixture" may then name: it mixes, beats or whisks a food ("Beat the whites with the sugar", not "Beat two minutes"), or melts one.</summary>
+        private static bool MakesMixture(string sentence) =>
+            (NewMixtureVerb.Match(sentence) is { Success: true } m && !BackReference.IsMatch(m.Groups["o"].Value) && !MixOn.IsMatch(m.Groups["o"].Value) && !Regex.IsMatch(m.Groups["o"].Value, @"^(?:\d|(?:a|an|one|two|three|four|five|ten|several|a\s+few)\s+(?:minutes?|mins?|hours?|times?)\b)", Options))
+            || Regex.IsMatch(sentence, @"^\W*(?:then\s+)?melt\b", Options);
+
+        /// <summary>
+        /// Whether a sentence puts what a separate preparation made into the drink's mixture ("Meanwhile, grate some bread. As
+        /// soon as the mixture boils, put in the bread": staging checkpoint 13, Y5, a panada boiled fast read 100 %): it names
+        /// the mixture, and puts in a food that preparation names.
+        /// </summary>
+        private static bool TakesIn(string sentence, string preparation) =>
+            TheMixture.IsMatch(sentence) && PutIn.Matches(sentence).Any(m => !NotTaken.IsMatch(m.Groups["n"].Value)
+                && Regex.IsMatch(preparation, @"\b" + WordForms(m.Groups["n"].Value.ToLowerInvariant()) + @"\b", Options));
+
         /// <summary>Whether a sentence ends the certain run: it serves the dish, or sets aside, chills, cools or reserves it (out <paramref name="pause"/>), unless it only rests or chills the same mixture before the dish is cooked.</summary>
         private static bool Ends(string s, List<string> segment, out bool pause) => Ends(s, segment, out pause, out _);
 
@@ -1156,6 +1256,17 @@ namespace Nom.Orch.Services.Support
         private static bool Heats(string s) => Scan(new[] { s }) is { Stove: true } or { Oven: true } or { Flame: true };
 
         private static bool Heats(IReadOnlyList<string> s) => Scan(s) is { Stove: true } or { Oven: true } or { Flame: true };
+
+        /// <summary>
+        /// Whether a sentence with no heat word goes on cooking the pan the sentence before heated on the stove: it keeps
+        /// stirring, adds the liquid a ladle or a cup at a time, or stirs until the food is absorbed, tender or creamy ("Add
+        /// the broth a ladle at a time, stirring, until creamy, 20 to 25 minutes"), and neither takes the pan off the heat,
+        /// cools, rests or works the food cold, nor moves it to a bowl, dish or mould (staging checkpoint 13, Y5: a risotto's
+        /// time stated in the step after the wine was not counted).
+        /// </summary>
+        private static bool StirredOn(string before, string sentence, string text) =>
+            KeptStirring.IsMatch(text) && !NotCooking.IsMatch(StirredWords.Replace(text, " ")) && !OffHeat.IsMatch(before) && !OffHeat.IsMatch(sentence)
+            && !WorkedCold.IsMatch(text) && !MovedOff.IsMatch(text) && !Served.IsMatch(text) && !Frozen.IsMatch(text) && !Cold.IsMatch(text);
 
         private static bool DryOnly(string s) => DryHalf.IsMatch(s) && !Heats(s) && !WetWords.IsMatch(s) && !PartNoun.IsMatch(s);
 
@@ -1307,13 +1418,15 @@ namespace Nom.Orch.Services.Support
         /// run's mass: into "the bowl", "the mixture", "the batter" or "the dough", or into or with a food the run named
         /// ("Chop the apples and stir them into the bowl of oats"; "Beat the whites ..., and add them ... with the rest of
         /// the flour"), so the run goes on with it from there (staging checkpoint 9, U12: bounds too high where every part is
-        /// baked); the heat of the preparation before that clause ("Melt the gelatine in boiling water and stir it into the
-        /// cream") is not the drink's. -1 when it adds nothing back.
+        /// baked), or mixes it all together with the run's mass ("then whip the whites stiff, and mix gently all together":
+        /// staging checkpoint 13, Y5, a custard baked half an hour read 100 %); the heat of the preparation before that clause
+        /// ("Melt the gelatine in boiling water and stir it into the cream") is not the drink's. -1 when it adds nothing back.
         /// </summary>
         private static int JoinAt(string sentence, string run) =>
             JoinedHere.Matches(sentence).FirstOrDefault(m => m.Index > 0
                 && (m.Groups["w"].Value.ToLowerInvariant() is "bowl" or "mixture" or "batter" or "dough"
-                    || Regex.IsMatch(run, @"\b" + WordForms(m.Groups["w"].Value) + @"\b", Options)))?.Index ?? -1;
+                    || Regex.IsMatch(run, @"\b" + WordForms(m.Groups["w"].Value) + @"\b", Options)))?.Index
+            ?? MixedTogether.Matches(sentence).FirstOrDefault(m => m.Index > 0)?.Index ?? -1;
 
         private static string WordForms(string word) =>
             "(?:" + Regex.Escape(word) + "(?:s|es)?" + (word.EndsWith('y') ? "|" + Regex.Escape(word[..^1]) + "ies" : string.Empty) + ")";
@@ -1358,6 +1471,7 @@ namespace Nom.Orch.Services.Support
                 var o = Oven.IsMatch(withoutGas) || (heatedBefore && !stoveBefore && !gas && !Stove.IsMatch(withoutGas) && (GenericHeat.IsMatch(withoutGas) || going));
                 var s = gas || Stove.IsMatch(withoutGas) || (!o && (GenericHeat.IsMatch(withoutGas) || going)) || SauceMade.IsMatch(withoutGas) || (i > 0 && HotThrough.IsMatch(withoutGas));
                 var f = Flame.IsMatch(withoutGas);
+                if (!s && !o && !f && heatedBefore && stoveBefore && i > 0 && StirredOn(sentences[i - 1], sentences[i], text)) s = true;
                 if (pendingOpen && !(!s && !o && heatedBefore && TimeOnly.IsMatch(text) && !NotCooking.IsMatch(text) && TimesIn(text) is { Low: > 0 })) open = true;
                 pendingOpen = false;
                 stove |= s;
@@ -1439,7 +1553,7 @@ namespace Nom.Orch.Services.Support
         /// <summary>The first cooking time a sentence gives, in whole minutes (the lower end of a range, with "1 hour 15 minutes" read as one time); null when it gives none.</summary>
         public static int? MinutesIn(string sentence) => TimesIn(sentence)?.Low;
 
-        /// <summary>The first cooking time a sentence gives, in whole minutes, as <see cref="MinutesIn"/>, with the upper end of a range when it gives one.</summary>
+        /// <summary>The first cooking time a sentence gives, in whole minutes, as <see cref="MinutesIn"/>, with the upper end of a range when it gives one; a time it says is not reached ("nearly two hours", "under an hour") is a minute short of it, so the row below is taken (the fresh draw of wave 39: "bake it nearly two hours" read as the two-hour row, the low side).</summary>
         private static (int Low, int? High)? TimesIn(string sentence)
         {
             var text = Normalize(sentence);
@@ -1458,7 +1572,8 @@ namespace Nom.Orch.Services.Support
             if (hours && MoreMinutes.Match(text[(m.Index + m.Length)..]) is { Success: true } more && NumberOf(more.Groups["a"].Value) is { } extra)
                 total += extra;
             int? high = m.Groups["b"].Success && NumberOf(m.Groups["b"].Value) is { } upper && upper > amount.Value ? (int)Math.Floor(hours ? upper * 60m : upper) : null;
-            return ((int)Math.Floor(total), high);
+            var shortOf = NearlyBefore.IsMatch(text[..m.Index]) ? 1 : 0;
+            return ((int)Math.Floor(total) - shortOf, high - shortOf);
         }
 
         /// <summary>Every time a sentence gives, in whole minutes, each range at its lower end.</summary>
@@ -1513,6 +1628,9 @@ namespace Nom.Orch.Services.Support
                 {
                     "halfe" => "half",
                     "houre" or "howre" => "hour",
+                    "roste" => "roast",
+                    "rosted" => "roasted",
+                    "rosting" => "roasting",
                     _ => "hours",
                 });
             s = s.Replace('’', '\'').Replace('–', '-').Replace('—', '-')
@@ -1572,7 +1690,7 @@ namespace Nom.Orch.Services.Support
         internal static string SignatureSource()
         {
             var text = new StringBuilder(Version);
-            foreach (var regex in new[] { SentenceSplit, NotHeating, OffHeat, GasFlame, TimeOnly, NotCooking, Served, NewComponent, HotInto, HotThrough, SauceMade, NewMixtureVerb, BackReference, WorkedCold, LastClause, PartNoun, Protein, Coated, LeadVerb, Stove, GenericHeat, Oven, Flame, OvernightWords, Duration, MoreMinutes, SeparateStep, PauseStep, Frozen, Cold, Storage, OwnPart, PauseObject, HotJoin, Alternative, WetHalf, ChillPause, Vessel, Ratio, TheMixture, ThenClause, HeatNoun, RestClause, NoHeatChoice, Sealed, SetAsideRest, Continued, BareFlavour, FlavourNoun, JoinMixture, LaterPart, OptionalPart, ShortOvernight, ColdAct, ForLater, OrBetween, AltMethod, CoolsInOven, NextMorning, AndThenCold, PlacedInPan, NewVessel, IntoTheMixture, NotHeatingSentence, NotPause, Conditional, FromCold, MeltedFat, UsedInstead, AppliedPart, HalfHourRange, Held, HeldList, PriorHeat, AddedAgain, ItsMixture, ClauseVerb, DryHalf, Mixture, Soak, ClauseBreak, AddVerb, DrinkGeneric, GenericMention, MixAll, DryIngredients, NotMention, EveryBefore, Marinade, Choice, PanVessel, DryJoin, HeatObject, DishNoun, ThisPart, NotServed, SameRest, SetAside, WetWords, WhippedCream, NewPrep, AppliedCold, OwnMass, MixOn, Strewn, SetFirm, Heading, IntoPan, TheMass, OntoDish, LineAmount, SidePart, ChoiceLead, ChoiceTime, OrMethod, Seconds, SplitUse, Portion, AddedTo, OverCrust, ThenGoesOn, WarmOnly, VesselFirst, HeatObjectAny, DryWord, LiquorWord, JoinedHere, LaterUse, AltPurpose, VesselHeated, Sufficient, AddedTime, SameHeat, OldSpelling, OpenHeat, BriefHeat, KeptWarm, Cooled, HeatedWith })
+            foreach (var regex in new[] { SentenceSplit, NotHeating, OffHeat, GasFlame, TimeOnly, NotCooking, Served, NewComponent, HotInto, HotThrough, SauceMade, NewMixtureVerb, BackReference, WorkedCold, LastClause, PartNoun, Protein, Coated, LeadVerb, Stove, GenericHeat, Oven, Flame, OvernightWords, Duration, MoreMinutes, SeparateStep, PauseStep, Frozen, Cold, Storage, OwnPart, PauseObject, HotJoin, Alternative, WetHalf, ChillPause, Vessel, Ratio, TheMixture, ThenClause, HeatNoun, RestClause, NoHeatChoice, Sealed, SetAsideRest, Continued, BareFlavour, FlavourNoun, JoinMixture, LaterPart, OptionalPart, ShortOvernight, ColdAct, ForLater, OrBetween, AltMethod, CoolsInOven, NextMorning, AndThenCold, PlacedInPan, NewVessel, IntoTheMixture, NotHeatingSentence, NotPause, Conditional, FromCold, MeltedFat, UsedInstead, AppliedPart, HalfHourRange, Held, HeldList, PriorHeat, AddedAgain, ItsMixture, ClauseVerb, DryHalf, Mixture, Soak, ClauseBreak, AddVerb, DrinkGeneric, GenericMention, MixAll, DryIngredients, NotMention, EveryBefore, NearlyBefore, Marinade, Choice, PanVessel, DryJoin, HeatObject, DishNoun, ThisPart, NotServed, SameRest, SetAside, WetWords, WhippedCream, NewPrep, AppliedCold, OwnMass, MixOn, Strewn, SetFirm, Heading, IntoPan, TheMass, OntoDish, LineAmount, SidePart, ChoiceLead, ChoiceTime, OrMethod, Seconds, SplitUse, Portion, AddedTo, OverCrust, ThenGoesOn, WarmOnly, VesselFirst, HeatObjectAny, DryWord, LiquorWord, JoinedHere, LaterUse, AltPurpose, VesselHeated, Sufficient, AddedTime, SameHeat, OldSpelling, OpenHeat, BriefHeat, KeptWarm, Cooled, HeatedWith, Basted, BareReduce, ReducedOnHeat, KeptStirring, StirredWords, MovedOff, PouredBack, MixedTogether, PutIn, KeptCold, ServedWith, OwnLiquid })
                 text.Append('\n').Append(regex);
             text.Append('\n').Append(BareExtract);
             foreach (var (pattern, replacement) in Phrases) text.Append('\n').Append(pattern).Append('=').Append(replacement);

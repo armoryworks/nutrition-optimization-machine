@@ -27,7 +27,7 @@ namespace Nom.Orch.Models.Curation
         public List<LinkRecheckPickSample> Samples { get; set; } = new();
     }
 
-    /// <summary>The undo of one withdrawal: picks put back to the queue, and those left because they changed or their wording was asked again since.</summary>
+    /// <summary>The undo of one withdrawal: picks put back to the queue, and those left because they changed, their wording was asked again since, or a recipe purge rewrote them.</summary>
     public class LinkRecheckWithdrawUndoResult
     {
         public bool Applied { get; set; }
@@ -36,6 +36,7 @@ namespace Nom.Orch.Models.Curation
         public int Restored { get; set; }
         public int Skipped { get; set; }
         public int SkippedAskedAgain { get; set; }
+        public int SkippedPurged { get; set; }
     }
 
     /// <summary>One wording on one food and what the re-check does, or would do, with its lines.</summary>
@@ -181,6 +182,9 @@ namespace Nom.Orch.Models.Curation
         public int PickEntries { get; set; }
         public int PicksRestored { get; set; }
         public int SkippedAskedAgain { get; set; }
+
+        /// <summary>Picks of the withdrawal a recipe purge rewrote since (their wording hashed): deleted for good, so never put back (staging checkpoint 13, Y9).</summary>
+        public int SkippedPurged { get; set; }
     }
 
     /// <summary>A curated food whose name its USDA entry contradicts, and the name a fixed rule gives it, if any.</summary>

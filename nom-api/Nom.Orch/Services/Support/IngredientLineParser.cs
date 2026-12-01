@@ -189,17 +189,18 @@ namespace Nom.Orch.Services.Support
         public static bool HasReferral(IEnumerable<string?> rawLines) => rawLines.Any(IsReferral);
 
         /// <summary>
-        /// The version of what <see cref="HasReferral"/> reads: its rule version and the first eight digits of the hash of the
-        /// patterns it matches (a build's version column holds 255 characters), so a widened or narrowed pattern is a new
-        /// version of the diet store (<see cref="DietGateStore.Version"/>) and every recipe is read again under it, not only
-        /// those whose lines are written again (review ck19w31-3).
+        /// The version of what <see cref="HasReferral"/> and <see cref="DietBookReferral"/> read: the rule version and the first
+        /// eight digits of the hash of the patterns and word lists they match (a build's version column holds 255 characters),
+        /// so a widened or narrowed pattern is a new version of the diet store (<see cref="DietGateStore.Version"/>) and every
+        /// recipe is read again under it, not only those whose lines are written again (review ck19w31-3); referral/3 adds a
+        /// method that names another recipe of the same book in words (staging checkpoint 13, Y2).
         /// </summary>
         public static string ReferralSignature => ReferralSignatureOf.Value;
 
-        private const string ReferralVersion = "referral/2";
+        private const string ReferralVersion = "referral/3";
 
         private static readonly Lazy<string> ReferralSignatureOf = new(() =>
-            ReferralVersion + ":" + DietTextSignature.Of(System.Text.Encoding.UTF8.GetBytes(CrossReference + "\n" + NumberedRecipe + "\n" + PreparationNumber))[..8]);
+            ReferralVersion + ":" + DietTextSignature.Of(System.Text.Encoding.UTF8.GetBytes(CrossReference + "\n" + NumberedRecipe + "\n" + PreparationNumber + "\n" + DietBookReferral.RuleText))[..8]);
 
         /// <summary>
         /// Whether a quantity is only the number of the recipe or page the line refers to: the line names that number

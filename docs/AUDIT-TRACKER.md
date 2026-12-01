@@ -7,7 +7,7 @@ Last updated: 2026-08-18 (mobile pass added; N-9..N-18 fixed in v0.3.23; N-7/N-1
 ## Audit access
 
 - **Instance:** `nomtest` (NOM, SplitUi tenant — nom-ui on the web box, nom-api + Postgres on the api box). Publicly reachable at `https://nomtest.nommeal.com`.
-- **User:** `audit-admin@example.invalid` / `***REMOVED***`, email confirmed, admin claims `CanManageCuration` + `CanManageUserRoles`.
+- **User:** the test sign-in is generated when the test tenant is provisioned and kept in an owner-only file beside the tenant's env on the API box, not in this repository; email confirmed, admin claims `CanManageCuration` + `CanManageUserRoles`.
 
 ## Open findings — summary
 

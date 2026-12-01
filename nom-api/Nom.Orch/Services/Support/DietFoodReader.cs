@@ -185,11 +185,11 @@ namespace Nom.Orch.Services.Support
     /// probe does (<see cref="DietCriteriaMatcher.ProbeAsync"/>): a nutrient criterion counts a live food storing the
     /// nutrient above <see cref="DietCriteriaMatcher.PresencePer100g"/> (for alcohol, no flavouring and no USDA spice,
     /// and a live food with no alcohol figure whose own name reads as a drink); a capped alcohol criterion counts only the
-    /// latter; a word pattern counts a live food by its name and any food by a trusted alias with no alcohol word, its
-    /// measures blanked, unless the food stores a nutrient of the set; a name pattern counts a live food by its name
+    /// latter; a word pattern counts a live food by its name and any food by a trusted alias that names it (<see cref="AliasNaming"/>)
+    /// with no alcohol word, its measures blanked, unless the food stores a nutrient of the set; a name pattern counts a live food by its name
     /// (<see cref="DietPatternRule.IsMatch"/>; a branded food's name without the brand owner it closes with, and a name
     /// that is the food's own USDA description in its orders of speech, <see cref="DietPatternRule.IsDescriptionMatch"/>,
-    /// staging checkpoint 6, R6 and R7), any food by a trusted alias (<see cref="DietPatternRule.IsAliasMatch"/>,
+    /// staging checkpoint 6, R6 and R7), any food by a trusted alias that names it (<see cref="AliasNaming.IsMatch"/>,
     /// measures blanked), and a live food by its USDA category (<see cref="DietCriteriaMatcher.CategoryPatterns"/>); and a
     /// pattern counts a live food that is not a prepared meal by its latest read FDC statement
     /// (<see cref="PreparedContentsGate.RestrictedNames"/>). Each food is decided from its own data only, so a batch of
@@ -276,7 +276,7 @@ namespace Nom.Orch.Services.Support
                     if (seed != null && !_aliasFolds[i] && !_blankedLower[i].Contains(seed, StringComparison.Ordinal)) continue;
                     var match = rule.Substring
                         ? (_aliasFolds[i] || seed == null || _rawLower[i].Contains(seed, StringComparison.Ordinal)) && DietCriteriaMatcher.LikeRegex(rule.Pattern).IsMatch(_aliases[i].Text) && rule.IsMatch(_blanked[i])
-                        : rule.IsAliasMatch(_blanked[i], _aliases[i].Context);
+                        : AliasNaming.IsMatch(rule, _blanked[i], _aliases[i].Context);
                     if (match) aliases.Add(i);
                 }
                 hit = (names, aliases);
@@ -313,7 +313,11 @@ namespace Nom.Orch.Services.Support
 
             internal bool NameCounts(int liveIndex) => (_nameCounts ??= _live.Select(f => DietCriteriaMatcher.NameCounts(f.Name)).ToArray())[liveIndex];
 
-            internal bool AliasCounts(int aliasIndex) => (_aliasCounts ??= _aliases.Select((a, i) => DietCriteriaMatcher.AliasSourceCounts(a.Context) && DietCriteriaMatcher.AliasCounts(_blanked[i])).ToArray())[aliasIndex];
+            internal bool AliasCounts(int aliasIndex) => (_aliasCounts ??= _aliases.Select((a, i) => NamesFood(i) && DietCriteriaMatcher.AliasCounts(_blanked[i])).ToArray())[aliasIndex];
+
+            internal bool NamesFood(int aliasIndex) => (_namesFood ??= _aliases.Select(a => DietCriteriaMatcher.AliasNamesFood(a.Context, a.Text, Catalog.Foods.TryGetValue(a.IngredientId, out var f) ? f.Name : null)).ToArray())[aliasIndex];
+
+            private bool[]? _namesFood;
 
             internal DietFoodCatalog.Alias AliasAt(int index) => _aliases[index];
 
@@ -445,7 +449,7 @@ namespace Nom.Orch.Services.Support
                 foreach (var i in aliasHits)
                 {
                     var alias = reading.AliasAt(i);
-                    if (DietCriteriaMatcher.AliasSourceCounts(alias.Context)) Count(c.Id, alias.IngredientId, "alias");
+                    if (reading.NamesFood(i)) Count(c.Id, alias.IngredientId, "alias");
                 }
                 if (DietCriteriaMatcher.CategoryPatterns.TryGetValue(rule.Pattern, out var categories))
                     foreach (var food in reading.Live.Where(f => f.CategoryId is int id && categories.Contains(id))) Count(c.Id, food.Id, "category");
