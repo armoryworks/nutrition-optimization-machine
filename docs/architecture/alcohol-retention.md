@@ -510,9 +510,65 @@ of warmed sack, a claret added to a liver pan on the fire) and 3 doubtful. On `/
 fish stewed "nearly an hour", 25 %). Rule rows `ar-rb39-01` to `-15` (`-02`, `-05` and `-07` are the other side), and
 from the branch's review `ar-rb39-16` to `-22` (`-20` and `-22` are the other side).
 
+### Staging checkpoint 14: an addition after the dish's main heat is read by its own heat (`alcohol-retention/15`)
+
+Checkpoint 14 read 40 fresh recipes and 20 low readings on `/14` and found Z3, one reading on the low side: a pie is
+baked, then "being baked, make a lear with white wine, the oyster liquor and an onion"; the wine was read 45 %
+`up-to:bake` though it goes in after the bake and is heated once, in the lear (85 %). Within bar it found a daube whose
+wine marinade is poured back ("Moisten with the _marinade_") and braised six hours, read 100 % `up-to:no-heat::parts`
+because the stored text marks the word with underscores, and two single values of 100 % `no-heat` on cooked dishes (sack
+"made very hot" before it goes into a posset; a wine sauce thickened with corn-starch). The dry run's answer carried the
+version but not the signature the operator steps check; it now carries both (`AlcoholRetentionRunResult.Signature`).
+
+| Kind | Rule |
+|---|---|
+| Text marks | Underscores and asterisks that open or close a word are stripped once, where the reader takes the steps and the lines ("_marinade_", "Bake _45 min._"). |
+| A heat already done, said as "being baked", "having been boiled" (not after "is", "are", "was", "were", "while") | Like "when baked" and "after it has boiled": not the drink's heat. |
+| A sauce made with a starch that thickens only when heated (flour, roux, corn-starch, cornflour, arrowroot, potato starch), or with stock or gravy, "make sauce" with or without an article, and a lear | Heated by its own making: up to 85 % (`up-to:simmer`). A sauce of wine, juice and sugar with none of these names no heat. |
+| The drink poured into the dish just heated ("being baked, liquor it with white wine"; "when it is baked, put into it"; "pour in ... after baking") | Goes into a hot dish: 85 % (`hot-liquid`), unless the dish is cold, cooled or set aside. |
+| The drink, or the dish, "made very hot" ("Make the sack very hot and add it") | Heat on the stove; not a dish, plate, oven, pan, iron or fat made hot. |
+| A stated time before serving ("About ten minutes before serving, put in ... a pint of white wine"), the dish on the stove | Cooks in the pot for no more than that time: `up-to:simmer` (85 %); the time is a ceiling, so no timed row is claimed. Not when the drink's sentence or what follows keeps it cold, sets it aside or by, or stores it ("keep it in a cool larder"), nor when a sentence since the last heat sets the pot by or stands it. |
+| A sentence that says not to add the drink yet ("Do not add the wine before the beans are soft") | Not another addition. |
+| "Stir in a saucepan till it thickens" | Heat, and the saucepan is the drink's mixture's, not a new vessel; not when the thickening is a chill, a cooling or a stand ("in a saucepan, and set aside till it thickens"). |
+| A new food cut and put apart ("Cut a breast of veal in pieces and put it in a stewpan ...; stew it a quarter of an hour") | A new part: its time is not the drink's; the drink's mixture goes on where "the rest of" it is added. |
+| A food cooked before ("raisins that have been cooked a little", "the boil'd skirrets") | No heat of the drink. Old past forms ("boil'd", "fry'd", "bak'd") read as "boiled", "fried", "baked"; "scauld" as "scald"; "boiled together" stays a heat. |
+| "The fish", "the meat", "the bird", "the roast" or "the joint" for the trout, beef, fowl and the like the run named; "the liquor" or "the liquid" of the run; "it" put into a pot of boiling water (a pudding in its cloth) | The drink's own food: its heat is the drink's. An adverb after the heated food ("Cook the trout gently") is not a food. The kind word must name the food itself, not a stock, broth, gravy, dripping, roe or the like made of it ("the beef broth", "the cod roe"), and the verb "chop" is no meat. "The liquor" or "the liquid" is the run's own only when it stands bare (or "the last", "the same" liquor) and the run holds water, stock or broth or is in a pan: "the poaching liquid", "the cooking liquid" and "the oyster liquor" name another food's. |
+| A heat after the drink's mixture is stirred till cold, stood to settle or bottled | The drink added after is cold, not hot (found by the fresh draws: brandy added to almond milk stirred till cold read 85 %, the low side). |
+| A sentence the cook may do ("You may put into the stewpan, a quarter of an hour after ...") | A choice: its time is not the drink's. |
+| "Nearly or quite two hours" | Not reached, like "nearly": the row below holds. "2 or 2½ hours" is a choice of hours, not two minutes. |
+| "Garnish with ... fried" | The garnish's heat is not the dish's, up to a later ", and bake it". |
+| A drink named in "a wine jelly" | Names the dish, not the drink. |
+
+**Measured offline on the local copy of a fresh production copy** (11,118 recipes, 12,061 drink lines, no stored
+retention; `/14` against `/15`): 78 lines on 74 recipes change, 32 down, 32 up, 14 keep their factor. Every changed
+line was read against its steps; the ones that come down are the lears and liquors after the bake, sauces thickened with
+starch, drinks made very hot or put in before serving, puddings boiled in their cloth for hours, marinades and braises
+poured back, fish and roasts cooked under a generic name, and drinks timed in italics; the ones that go up are drinks
+added cold after a heat (a custard cooled and frozen, brandy into cold or bottled liquor), heats of foods cooked before,
+and a sentence the cook may do. **Five fresh draws** of 40 recipes with a line on a curated drink food and 20 with a
+reading below 100 %, each off every judged list and the draws before it (`md5(id||'rah40-ar40')`, `-ar40b` to
+`-ar40e`, and `-ar20-low` to `-ar20e-low`): the first four found low sides each time (a veal's quarter hour given to the
+wine's gravy, a custard's brandy added cold read 85 %, brandy into a cold or bottled liquor read 85 %, a quarter hour of
+a sentence the cook may do, "nearly or quite two hours" read as two hours), all pre-existing on `/14` and fixed by the
+rules above; the fifth, read on the final build, gave **no low side in the 40 and none in the 20, 3 bounds too high**
+(a sherry cream cooked in a double boiler then named again, a mincemeat baked later in pies, a tripe stew whose wine
+"makes a thin sauce": all 100 % where 85 %, 45 % and 25 % are supported) and 1 single value too high (port into a soup
+tureen, 100 %). Rule rows `ar-rah40-01` to `-25` (`-04` and `-25` are the other side), and `ar-ck27pr-03` changed by
+hand from `up-to:overnight::parts` (70 %) to `up-to:simmer` (85 %): its 70 % was reached only because "gently" was read
+as a food apart; the note says why.
+
+**Branch review** (four findings, each with the finding's texts as tests and reworded golden rows `ar-rah40-26` to
+`-35`): a time before serving had been read as the least the drink simmers (`up-to:simmer:120`, 10 %) even when the
+pot was then kept cold or set by (RAH-1); a poaching or cooking liquid or an oyster liquor heated for another food was
+read as the drink's own liquor (RAH-2); a stock, broth or roe of a kind and the verb "chop" made a roast or bake of a
+separate main food the drink's heat (RAH-3); a saucepan mixture chilled or set aside to thicken was read as heated
+(RAH-4). All four read too low and are fixed by the rules in the table above; `ar-rah40-09` changed by hand from
+`up-to:simmer:10` to `up-to:simmer` (same factor). On the corpus copy the fixes change one more line's basis (that row's
+kind, same factor) and no factor, so the fifth draw's readings stand.
+
 ## Golden set and scorer
 
-`alcohol-retention.tsv` (304 rows since `alcohol-retention/14`: ar-rb39-01 to -22 rule-given; 282 rows since `alcohol-retention/13`: ar-ck27pr-01 to -13 rule-given; 260 rows since `alcohol-retention/11`: ar-ck23r-01 to -12 rule-given; 241 rows since `alcohol-retention/10`: the 189 below, 49 of them changed by hand to the upper
+`alcohol-retention.tsv` (339 rows since `alcohol-retention/15`: ar-rah40-01 to -35 rule-given; 304 rows since `alcohol-retention/14`: ar-rb39-01 to -22 rule-given; 282 rows since `alcohol-retention/13`: ar-ck27pr-01 to -13 rule-given; 260 rows since `alcohol-retention/11`: ar-ck23r-01 to -12 rule-given; 241 rows since `alcohol-retention/10`: the 189 below, 49 of them changed by hand to the upper
 bound (the note of each says what it was), ar-ck15-01 to ar-ck15-20 (rule-given, step texts written for the rule) and
 32 cookbook recipes of the fresh draws, `agent-review-alcohol-retention-2026-11-24-ck15`, `agent`; earlier: 189 rows since `alcohol-retention/9`: 162 rule-given, `rule:alcohol-retention`, `ok`, ar-ck10s-01 to ar-ck10s-11 from staging checkpoint 5 and its review, ar-ck11-01 to ar-ck11-15 from staging checkpoint 6, ar-ck12a-01 to ar-ck12a-36 from the fresh draws and their review; 9 realistic methods
 judged by the builder, `agent-review-alcohol-retention-2026-11-21`, `agent`, and 17 cookbook recipes from the fresh

@@ -26,6 +26,11 @@ RULES
    diets); the answer's heldFor lists them. Nothing holds Wheat Allergy for a gluten food, so a
    gluten food made of wheat is given for Wheat Allergy here. --undo STAMP takes that load back (a
    dry run unless --apply); a hold an earlier undo took back is counted as alreadyUndone.
+5. A load goes in calls of at most 5,000 rows, and every call holds whole recipes (all the rows of
+   a recipe, wherever they stand in the files, go in the call of its first row). A dry run cannot
+   see the holds an earlier call of the same run would add, so a recipe split over two calls had
+   the implied holds its types share counted in both (19,570 against 19,566 applied, 2026-12-02);
+   with whole recipes the dry run equals the apply whatever the order of the rows.
 
 USAGE
 -----
@@ -99,6 +104,24 @@ def read_rows(path: str) -> tuple[list[dict], list[str]]:
     return rows, problems
 
 
+def batches(rows: list[dict], size: int | None = None) -> list[list[dict]]:
+    """The calls a load sends: whole recipes, in the order each recipe first appears, at most size rows a call unless one recipe alone has more."""
+    size = size or BATCH
+    by_recipe: dict[int, list[dict]] = {}
+    for row in rows:
+        by_recipe.setdefault(row["recipeId"], []).append(row)
+    calls: list[list[dict]] = []
+    current: list[dict] = []
+    for recipe_rows in by_recipe.values():
+        if current and len(current) + len(recipe_rows) > size:
+            calls.append(current)
+            current = []
+        current.extend(recipe_rows)
+    if current:
+        calls.append(current)
+    return calls
+
+
 class NomApi:
     def __init__(self, base: str, api_key: str | None, token: str | None, timeout: int = 300):
         self.base = base.rstrip("/")
@@ -162,8 +185,8 @@ def main(argv: list[str] | None = None, post=None) -> int:
         return 0 if not problems else 2
     answers = []
     try:
-        for start in range(0, len(rows), BATCH):
-            answers.append(post(LOAD_PATH, {"apply": str(args.apply).lower()}, rows[start:start + BATCH]))
+        for batch in batches(rows):
+            answers.append(post(LOAD_PATH, {"apply": str(args.apply).lower()}, batch))
     except urllib.error.HTTPError as exc:
         print(f"nom-api answered HTTP {exc.code}", file=sys.stderr)
         return 2

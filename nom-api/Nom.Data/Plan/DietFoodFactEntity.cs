@@ -49,7 +49,7 @@ namespace Nom.Data.Plan
         /// <summary>A line no curated food decides names a word the curated catalog knows only on foods the set flags, or a line holds a processing kind of the set (the dried form of a fruit for Sulfite Sensitivity).</summary>
         FoodWord = 11,
 
-        /// <summary>A line sends the cook to another recipe or page of the book by number, whose ingredients are not in these lines, so the recipe is incomplete; or the method names another recipe of the book in words that the book does not hold or that is held for the set (a severe set only).</summary>
+        /// <summary>A line sends the cook to another recipe or page of the book by number, whose ingredients are not in these lines, so the recipe is incomplete; or the method names another recipe of the book in words that the book does not hold or that holds a food the set restricts (a severe set only).</summary>
         Referral = 12,
 
         /// <summary>The rules find the recipe clear, but the second reader has not read it under its current prompt and text (a severe set of the reader's types, while the platform setting diet-second-reader-gate is on).</summary>
@@ -78,6 +78,9 @@ namespace Nom.Data.Plan
 
         /// <summary>The rules find the recipe clear, but a line sits on its curated food by an unproven link (made by a model lane and not confirmed by a verified wording or a person) and its own words, read as text for the type, are not clearly free: an allergy type, while diet-allergy-tier is on.</summary>
         AllergyLinkWords = 21,
+
+        /// <summary>The method names another recipe of the book in words, and no recipe it names holds a food the set restricts, but one is itself held as unknown for the set (a severe set only): counted apart from <see cref="Referral"/> so the price of passing that hold on can be measured (staging checkpoint 14, Z2).</summary>
+        ReferralUnknown = 22,
     }
 
     /// <summary>

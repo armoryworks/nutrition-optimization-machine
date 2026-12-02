@@ -42,6 +42,20 @@ namespace Nom.Api.Tests.Services
         }
 
         [Fact]
+        public void The_dish_group_members_and_the_frozen_diet_readings_translate()
+        {
+            using var db = Postgres();
+            var members = RecipeRemovalService.DishGroupMembersOf(db, new List<long> { 1, 2 }).ToQueryString();
+            var scope = new long[] { 3, 4 };
+            var freezes = db.IngredientDietFreezes.AsNoTracking().Where(f => scope.Contains(f.IngredientId)).OrderBy(f => f.Id).Select(f => new { f.IngredientId, f.Kind, f.SourceContext, f.AsName, f.Reading }).ToQueryString();
+            _output.WriteLine(members);
+            _output.WriteLine(freezes);
+
+            members.Should().Contain("\"DishGroupId\"").And.Contain("EXISTS").And.Contain("\"RecipeRemoval\"").And.NotContain("\"IsDeleted\" = FALSE");
+            freezes.Should().Contain("\"IngredientDietFreeze\"").And.Contain("\"Reading\"");
+        }
+
+        [Fact]
         public void The_wording_queries_of_the_retire_its_undo_and_the_purge_translate()
         {
             using var db = Postgres();

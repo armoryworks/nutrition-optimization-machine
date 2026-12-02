@@ -85,9 +85,9 @@ namespace Nom.Api.Tests.Services.MealPlan
             db.Ingredients.AddRange(coconut, potato);
             await db.SaveChangesAsync();
             db.FoodCatalogProposals.AddRange(
-                new FoodCatalogProposalEntity { Field = FoodCatalogReviewService.FdcLinkField, CurrentValue = "Protose, ½ pound", ProposedValue = coconut.Id.ToString(), Source = "ai:qwen2.5:14b-instruct", Status = FoodProposalStatus.Applied, Batch = "fdc-link" },
+                new FoodCatalogProposalEntity { Field = FoodCatalogReviewService.FdcLinkField, CurrentValue = "Granose, ½ pound", ProposedValue = coconut.Id.ToString(), Source = "ai:qwen2.5:14b-instruct", Status = FoodProposalStatus.Applied, Batch = "fdc-link" },
                 new FoodCatalogProposalEntity { Field = FoodCatalogReviewService.FdcLinkField, CurrentValue = "grated coconut", ProposedValue = coconut.Id.ToString(), Source = "ai:qwen2.5:14b-instruct", Status = FoodProposalStatus.Applied, Batch = "fdc-link" });
-            var hash = Recipe("Protose Hash", (coconut.Id, "Protose, ½ pound."), (potato.Id, "2 cups potatoes"));
+            var hash = Recipe("Granose Hash", (coconut.Id, "Granose, ½ pound."), (potato.Id, "2 cups potatoes"));
             var macaroons = Recipe("Coconut Drops", (coconut.Id, "grated coconut"));
             var unlinked = Recipe("Copra Cakes", (coconut.Id, "copra, 1 cup"));
             db.Recipes.AddRange(hash, macaroons, unlinked);
@@ -97,11 +97,11 @@ namespace Nom.Api.Tests.Services.MealPlan
             await builder.RunAsync(db);
 
             var offered = await OfferedAsync(db, 90);
-            offered.Should().NotContain(hash.Id, "\"protose\" is no word of the curated catalog and the link to coconut meat is an unproven model pick");
+            offered.Should().NotContain(hash.Id, "\"granose\" is no word of the curated catalog and the link to coconut meat is an unproven model pick");
             offered.Should().Contain(macaroons.Id, "a line on the same model link that names what the food is is read by the food");
             offered.Should().Contain(unlinked.Id, "a link no unproven lane made is read by the food, as before");
 
-            db.IngredientWordings.Add(new IngredientWordingEntity { Wording = "protose, ½ pound", Verdict = IngredientWordingVerdict.Food, IngredientId = coconut.Id, Batch = "test", Source = "verified:test" });
+            db.IngredientWordings.Add(new IngredientWordingEntity { Wording = "granose, ½ pound", Verdict = IngredientWordingVerdict.Food, IngredientId = coconut.Id, Batch = "test", Source = "verified:test" });
             await db.SaveChangesAsync();
             await builder.RunChangesAsync(db);
             (await OfferedAsync(db, 90)).Should().Contain(hash.Id, "a verified wording proves the link, so the line is read by its food again");

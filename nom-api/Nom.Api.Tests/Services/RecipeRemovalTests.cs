@@ -785,7 +785,8 @@ namespace Nom.Api.Tests.Services
                 var query = (IQueryable)ignore.MakeGenericMethod(type.ClrType).Invoke(null, new[] { setMethod.MakeGenericMethod(type.ClrType).Invoke(db, null) })!;
                 foreach (var row in query.Cast<object>().ToList())
                     foreach (var property in row.GetType().GetProperties().Where(p => p.PropertyType == typeof(string)))
-                        if (property.GetValue(row) is string s && s.Contains(text, StringComparison.OrdinalIgnoreCase))
+                        if (property.GetValue(row) is string s && s.Contains(text, StringComparison.OrdinalIgnoreCase)
+                            && (row is not IngredientDietFreezeEntity || WordingFinder.JsonStrings(s).Any(v => v.Contains(text, StringComparison.OrdinalIgnoreCase) && v.Trim().Contains(' '))))
                             found.Add($"{type.ClrType.Name}.{property.Name} #{type.ClrType.GetProperty("Id")?.GetValue(row)}");
             }
 

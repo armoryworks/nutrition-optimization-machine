@@ -132,6 +132,20 @@ namespace Nom.Api.Tests.Services
         }
 
         [Fact]
+        public async Task The_dry_run_and_the_apply_carry_the_readers_version_and_signature()
+        {
+            using var db = NewContext();
+            await SeedAsync(db, 3);
+
+            var dry = await Service(db).RunAsync(apply: false, maxRecipes: 100000, sampleSize: 0);
+            var applied = await Service(db).RunAsync(apply: true, maxRecipes: 100000, sampleSize: 0);
+
+            (dry.Version, dry.Signature).Should().Be((AlcoholRetention.Version, AlcoholRetention.Signature), "staging checkpoint 14: the operator steps check the signature in the dry run's answer, which carried only the version");
+            (applied.Version, applied.Signature).Should().Be((dry.Version, dry.Signature));
+            dry.Signature.Should().MatchRegex("^[0-9a-f]{16}$");
+        }
+
+        [Fact]
         public async Task On_a_relational_database_a_write_to_a_recipe_holds_it_through_the_write_log_and_removes_no_state_row()
         {
             using var db = new ApplicationDbContext(new DbContextOptionsBuilder<ApplicationDbContext>().UseNpgsql("Host=unused").AddInterceptors(DietRecipeStateClearer.Shared).Options,

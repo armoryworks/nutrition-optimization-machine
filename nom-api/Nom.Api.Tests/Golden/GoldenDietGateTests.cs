@@ -55,6 +55,8 @@ namespace Nom.Api.Tests.Golden
             var restriction = row["restriction"];
             db.HouseholdMembers.Add(new HouseholdMemberEntity { HouseholdId = HouseholdId, PersonId = PersonId, IsActive = true });
             db.Set<ReferenceEntity>().Add(new ReferenceEntity { Id = TypeId, Name = restriction });
+            var groupId = TypeId;
+            foreach (var other in GroupedWith(restriction)) db.Set<ReferenceEntity>().Add(new ReferenceEntity { Id = ++groupId, Name = other });
             var food = new IngredientEntity { Name = row["food"], CurationStatusId = (long)CurationStatusEnum.Curated, FdcCategoryId = int.TryParse(row["category"], out var category) ? category : null };
             foreach (var alias in Aliases(row["aliases"])) food.Aliases.Add(new IngredientAliasEntity { AliasName = alias.Text, SourceContext = alias.Context });
             var alcohol = Number(row["alcohol"]);
@@ -97,6 +99,23 @@ namespace Nom.Api.Tests.Golden
                 severe = await db.Recipes.WithoutHeld(db, hidden).AllAsync(r => r.Id != recipe.Id) && conflicts.ContainsKey(recipe.Id);
             }
             return new Verdict(plan, page, severe);
+        }
+
+        private static readonly Lazy<IReadOnlyList<DietTypeGroups.Group>> DefaultGroups = new(() =>
+        {
+            var id = 0L;
+            return DietTypeGroups.Of(DefaultRestrictionCriteria.ByName.Where(kv => kv.Value.Severity >= 4).Select(kv =>
+            {
+                var typeId = ++id;
+                return new DietTypeGroups.Type("golden-diet-gate:" + kv.Key, typeId, kv.Value.Severity == 5 ? RestrictionKinds.Allergy : RestrictionKinds.Intolerance, kv.Value.Patterns
+                    .Select((p, i) => new DietDataCriterion(typeId * 1000 + i, typeId, DietCriteriaMatcher.IsWordPattern(p) ? p : null, null, null, null, kv.Value.Severity, null, DietCriteriaMatcher.IsWordPattern(p) ? null : p, kv.Key)).ToList());
+            }).ToList());
+        });
+
+        private static IEnumerable<string> GroupedWith(string restriction)
+        {
+            var key = "golden-diet-gate:" + restriction;
+            return DefaultGroups.Value.Where(g => g.Members.Contains(key)).SelectMany(g => g.Members.Prepend(g.Key)).Where(k => k != key).Distinct().Select(k => k["golden-diet-gate:".Length..]).OrderBy(k => k, StringComparer.Ordinal);
         }
 
         private static decimal? Number(string cell) =>

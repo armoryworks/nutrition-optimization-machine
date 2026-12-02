@@ -487,6 +487,15 @@ CREATE TRIGGER "DietGateAliasesUpdated" AFTER UPDATE ON recipe."IngredientAlias"
 DROP TRIGGER IF EXISTS "DietGateAliasesDeleted" ON recipe."IngredientAlias";
 CREATE TRIGGER "DietGateAliasesDeleted" AFTER DELETE ON recipe."IngredientAlias"
     REFERENCING OLD TABLE AS old_rows FOR EACH STATEMENT EXECUTE FUNCTION plan."DietGateAliasesWritten"();
+DROP TRIGGER IF EXISTS "DietGateFreezesInserted" ON recipe."IngredientDietFreeze";
+CREATE TRIGGER "DietGateFreezesInserted" AFTER INSERT ON recipe."IngredientDietFreeze"
+    REFERENCING NEW TABLE AS new_rows FOR EACH STATEMENT EXECUTE FUNCTION plan."DietGateAliasesWritten"();
+DROP TRIGGER IF EXISTS "DietGateFreezesUpdated" ON recipe."IngredientDietFreeze";
+CREATE TRIGGER "DietGateFreezesUpdated" AFTER UPDATE ON recipe."IngredientDietFreeze"
+    REFERENCING OLD TABLE AS old_rows NEW TABLE AS new_rows FOR EACH STATEMENT EXECUTE FUNCTION plan."DietGateAliasesWritten"();
+DROP TRIGGER IF EXISTS "DietGateFreezesDeleted" ON recipe."IngredientDietFreeze";
+CREATE TRIGGER "DietGateFreezesDeleted" AFTER DELETE ON recipe."IngredientDietFreeze"
+    REFERENCING OLD TABLE AS old_rows FOR EACH STATEMENT EXECUTE FUNCTION plan."DietGateAliasesWritten"();
 
 DROP TRIGGER IF EXISTS "DietGateNutrientsInserted" ON nutrient."IngredientNutrient";
 CREATE TRIGGER "DietGateNutrientsInserted" AFTER INSERT ON nutrient."IngredientNutrient"

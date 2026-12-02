@@ -45,9 +45,22 @@ namespace Nom.Orch.Services.Support
         {
             if (string.IsNullOrWhiteSpace(alias) || NamedBySource(sourceContext)) return true;
             if (!JoinsFoods(alias) || string.IsNullOrWhiteSpace(foodName) || JoinsFoods(foodName)) return true;
-            var food = Words(foodName);
-            return !Joiner.Split(DietMeasureWords.Blank(alias)).Select(Words).Any(part => part.Count > 0 && part.IsSubsetOf(food));
+            return NamesFood(alias, Words(foodName));
         }
+
+        /// <summary>The same for a food whose name the purge replaced (<see cref="DietFrozenReading"/>): the words of its old name and whether that name joined foods stand for the name.</summary>
+        public static bool NamesFood(string? alias, string? sourceContext, IReadOnlySet<string> foodWords, bool foodJoins)
+        {
+            if (string.IsNullOrWhiteSpace(alias) || NamedBySource(sourceContext)) return true;
+            if (!JoinsFoods(alias) || foodWords.Count == 0 || foodJoins) return true;
+            return NamesFood(alias, foodWords);
+        }
+
+        private static bool NamesFood(string alias, IReadOnlySet<string> food) =>
+            !Joiner.Split(DietMeasureWords.Blank(alias)).Select(Words).Any(part => part.Count > 0 && part.IsSubsetOf(food));
+
+        /// <summary>The words of a food's name as <see cref="NamesFood(string?, string?, string?)"/> compares them with an alias's parts.</summary>
+        public static IReadOnlySet<string> NameWords(string? foodName) => string.IsNullOrWhiteSpace(foodName) ? new HashSet<string>(StringComparer.Ordinal) : Words(foodName);
 
         private static readonly Regex Word = new(@"[\p{L}][\p{L}'’-]*", RegexOptions.CultureInvariant | RegexOptions.Compiled);
 

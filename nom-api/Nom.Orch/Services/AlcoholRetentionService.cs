@@ -85,7 +85,7 @@ namespace Nom.Orch.Services
         public async Task<AlcoholRetentionRunResult> RunAsync(bool apply, int maxRecipes = 20000, long afterRecipeId = 0, int sampleSize = 50, bool resume = false, CancellationToken cancellationToken = default)
         {
             var stamp = DateTime.UtcNow;
-            var result = new AlcoholRetentionRunResult { Applied = apply, Version = AlcoholRetention.Version, StampUtc = stamp };
+            var result = new AlcoholRetentionRunResult { Applied = apply, Version = AlcoholRetention.Version, Signature = AlcoholRetention.Signature, StampUtc = stamp };
             if (resume && await UnfinishedRunAsync(cancellationToken) is { } unfinished)
             {
                 stamp = unfinished.Stamp;

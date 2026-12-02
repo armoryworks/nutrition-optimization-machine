@@ -120,6 +120,12 @@ namespace Nom.Orch.Models.Curation
         public List<DateTime> ClassStamps { get; set; } = new();
         public Dictionary<string, int> ByTier { get; set; } = new();
         public List<LinkRecheckSample> Samples { get; set; } = new();
+        /// <summary>The nut-meats relink: the lines it reads and leaves where they are, by why (the wording names coconut, a single nut or a nut-meat product).</summary>
+        public Dictionary<string, int> KeptLines { get; set; } = new();
+        /// <summary>The nut-meats relink: per restriction type whose reading of the name, the USDA entry and the lines a move lowers (Coconut Allergy, off a coconut), the recipes it lowers, each recipe once and none that keeps a line still read for the type (a coconut line it keeps); the move's own diet guard does not hold a move to a USDA food with its entry (<see cref="Nom.Orch.Services.Support.RecheckDietGuard"/>).</summary>
+        public Dictionary<string, int> LoweredByName { get; set; } = new();
+        /// <summary>Why the nut-meats relink found no food to move the lines to, and so moved nothing; null when it found one.</summary>
+        public string? Problem { get; set; }
     }
 
     /// <summary>What a run's journal header keeps: the set, the stamp, who ran it, its counts and whether it ran to its end (a run cut off keeps the header written before its first write); the status adds whether a run not complete is still going in this process.</summary>

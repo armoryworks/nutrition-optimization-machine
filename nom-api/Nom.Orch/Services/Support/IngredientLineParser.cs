@@ -193,11 +193,13 @@ namespace Nom.Orch.Services.Support
         /// eight digits of the hash of the patterns and word lists they match (a build's version column holds 255 characters),
         /// so a widened or narrowed pattern is a new version of the diet store (<see cref="DietGateStore.Version"/>) and every
         /// recipe is read again under it, not only those whose lines are written again (review ck19w31-3); referral/3 adds a
-        /// method that names another recipe of the same book in words (staging checkpoint 13, Y2).
+        /// method that names another recipe of the same book in words (staging checkpoint 13, Y2); referral/4 reads such a name
+        /// only where it names a dish or mixture the recipe does not make itself, and resolves it to the book's plain recipe of
+        /// that name (staging checkpoint 14, Z2).
         /// </summary>
         public static string ReferralSignature => ReferralSignatureOf.Value;
 
-        private const string ReferralVersion = "referral/3";
+        private const string ReferralVersion = "referral/4";
 
         private static readonly Lazy<string> ReferralSignatureOf = new(() =>
             ReferralVersion + ":" + DietTextSignature.Of(System.Text.Encoding.UTF8.GetBytes(CrossReference + "\n" + NumberedRecipe + "\n" + PreparationNumber + "\n" + DietBookReferral.RuleText))[..8]);

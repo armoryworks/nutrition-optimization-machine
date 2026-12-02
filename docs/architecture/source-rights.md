@@ -612,6 +612,50 @@ quote. Both now read one definition, `WordingInUse` (`Nom.Orch/Services/Support/
   back, and no longer counts a pick as asked again because the purge rewrote another proposal on its food (only a
   proposal created since, or changed since by something other than a purge, is a new ask).
 
+**Names, dish groups and the diet gate (staging checkpoint 14, Z4 to Z7).**
+
+- **A purged food's placeholder is unique for good** (Z4). It is `(purged with the recipe, sha256:<hash of its name>, food
+  <id>)`, so it never repeats across the batches of a run or across runs. A hash of the name alone repeated when an
+  earlier batch freed a name, gave it to another food by its food words, and a later batch purged that food: the unique
+  index on `recipe.Ingredient.Name` refused the batch every time. The plan picks every placeholder and every name it gives
+  against the names stored and given, and signs them.
+- **A batch that cannot be saved leaves no run that can never close** (Z4). The batch's run is opened inside the batch's
+  transaction, so a first batch that fails leaves no run. Any failed save answers 409 with "The batch could not be saved"
+  (the cause goes to the API log, not the answer), says nothing of it was applied and names the open run with how many
+  of its recipes are purged. `POST api/ScrapingSource/rights/removal/purge/close?apply=` closes the open purge run as it
+  stands (a dry run unless `apply=true`; no backup needed, it deletes nothing): what it purged stays purged, the rest
+  stays retired, and a later purge takes them under a run of its own. A purge of another scope names it while the run is open.
+- **A dish group whose every recipe is purged goes with them** (Z5, target `recipe.DishGroup`). Its name and slug came
+  from a purged title. A group that any other recipe still belongs to, live or retired and not purged, stays; the
+  purged recipes' `DishGroupId` is cleared.
+- **A phrase no measure rule knows is a wording** (Z6). A text is "only food words" when NOM's food-words rule leaves it
+  whole and it holds no word of grammar. "Generous squeeze of honey" passed as food words, because no rule knows a squeeze, so
+  its alias on curated Honey was kept although only a purged line held it. It is now a wording, followed like any other,
+  and the alias goes. A line's own food words ("raw clover honey", "semisweet chocolate chips") stay, as before. The
+  USDA description alias (`fdc:description`) is the catalog's own text and is never taken.
+- **The diet gate reads every recipe the purge does not take exactly as before** (Z7). The purge deleted aliases and
+  renamed foods whose words and matches the stored gate read. On the checkpoint 14 copy, 132 recipes it did not touch
+  moved, 47 (type, recipe) holds were released, and 2 of those were Pistachio misses. The released holds came from an
+  untrusted alias on a curated spice matching `%pistachio%`: that made the spice "alias only" for the type, and so the
+  category group "rue" unknown for it. When the alias went, the group read as clear. Now, for every alias the purge
+  deletes from a food that stays and every name it replaces, it writes a `recipe.IngredientDietFreeze` row (target of
+  the same name) with the gate's own readings of the text: the keys of the name-pattern rules it matched, the word
+  patterns, whether it named its food and counted, the line rules, and its words one by one in alphabetical order. For
+  a name it also keeps the drink and dried-fruit readings, the words an alias is compared with, and the category wording
+  the name was. No row holds a run of the wording; the scan reads the rows it plans. The food decision
+  (`DietFoodReader`), the vocabulary, the line reading, the group a line's food names and the words a recipe's lines
+  carry all read the row where they read the text, so the gate's food facts and word classes are the same after the
+  purge. `RecipeRemovalTests.The_diet_gate_reads_every_recipe_the_purge_does_not_take_exactly_as_before_the_purge`
+  compares every (type, recipe) pair of the recipes left, before and after: once with the build that was running, once
+  with a build from nothing. A rule a type gains after the purge never matches a frozen alias, as it never matched the
+  deleted text. A frozen name reads every rule and word pattern that stood at the purge as the old name did; a rule
+  added later, or a scoped type's rule under a new name, matches it when it matches the name the food now carries or
+  when its pattern matched the old name for any type (the row keeps, as `NotLike` and `NotWordRaw`, the rules the new
+  name would have matched at the purge and the old did not). Two readers do not read the rows, and both read on the safe side. The second reader's stored readings
+  are keyed by the text it read, food names included, so a recipe on a renamed food reads as unread by it until it is
+  read again; that tier is off in production. The non-store matcher (`DietCriteriaMatcher`) is used only where no store
+  is in use.
+
 Cost: the plan reads every line, catalog name, food, alias, proposal, lane decision and food, alias or proposal journal
 row once per call (on the checkpoint 13 copy 837,375 lines, 288,842 foods, 240,724 proposals, 121,651 journal rows and
 1,025 decisions; the reads take under a second on the database), and matches them in memory: a few seconds a call

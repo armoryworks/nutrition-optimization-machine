@@ -8,6 +8,7 @@ namespace Nom.Orch.Models.Curation
     {
         public bool Applied { get; set; }
         public string Version { get; set; } = string.Empty;
+        public string Signature { get; set; } = string.Empty;
         public DateTime StampUtc { get; set; }
         public int Lines { get; set; }
         public int Changed { get; set; }

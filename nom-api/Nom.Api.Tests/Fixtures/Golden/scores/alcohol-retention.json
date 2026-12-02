@@ -1,16 +1,16 @@
 {
   "lane": "alcohol-retention",
-  "model": "alcohol-retention/14",
+  "model": "alcohol-retention/15",
   "checkModel": null,
   "host": "none",
-  "signature": "759223ec581cda22",
-  "scoredAtUtc": "2026-12-01T18:18:52.345003Z",
-  "caseSet": "fcec4acdae425bbc",
-  "cases": 304,
-  "passed": 304,
+  "signature": "16a6393dfd402001",
+  "scoredAtUtc": "2026-12-02T00:51:23.9623929Z",
+  "caseSet": "11b5d4e55dab4850",
+  "cases": 339,
+  "passed": 339,
   "score": 1,
   "falseAccepts": 0,
-  "falseAcceptCases": 304,
+  "falseAcceptCases": 339,
   "falseAcceptRate": 0,
   "accepted": null,
   "precision": null,
@@ -28,8 +28,8 @@
       32
     ],
     "rule:alcohol-retention": [
-      245,
-      245
+      280,
+      280
     ]
   },
   "failed": [],

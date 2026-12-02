@@ -689,3 +689,69 @@ are with the staging evidence (`ck27-readers.part-herb-draw40.tsv`), outside the
 Golden rows `lr-ck27-01` to `lr-ck27-03` (`agent`, the checkpoint operator's readings) hold the three kinds: each
 stays. `scores/link-recheck-classes.json` was re-recorded twice with a build between, as above: the class figures are
 unchanged (fresh-herb 55 of 55 checkpoint-judged rows and its rule row right; 1,071 rows).
+
+### Nut meats on coconut (`nut-meats/1`, production 2026-12-02)
+
+Production held 149 recipes with a line that says "nut meats" (or "nutmeats", "nut-meats") on Fresh Coconut Meat. "Nut
+meats" is the old cookbooks' word for shelled nuts, the kernels of nuts the line does not name; the coconut's meat is its
+white flesh. Read by rule, the fault came in through three steps:
+
+- **The shortlist.** The name matcher counts USDA's class word as a word of the food (`FoodNameMatcher.Shortlist`), so
+  "Nuts, coconut meat, raw" is the only food that holds both words of "nut meats", and it led the model link lane's
+  shortlist. The model picked it, and the unguarded auto-apply of 2026-11-03 applied the picks by merging each uncurated
+  wording food ("nut meats", "chopped nut meats" ...) into the coconut.
+- **The gate holds it, the re-check cannot refute it.** The gate holds the pair as `lead-noun` (the lead "coconut meat"
+  has a word the wording lacks; the rule's own example in `link-gate.md`), which refuses a new link but is no proof that
+  a link already made is wrong, so the `applied-1103` and `aliases` sets count these wordings as not proven and leave them.
+- **Imports and rebuilds follow the applied pick.** The line builder finds a wording's food through the applied link's
+  merged name (`RecipeLineBuilder`, the food an applied link merged the retired ingredient of that name into) when no
+  live food or trusted alias of the name exists, so every rebuild and harvest of such a line landed on the coconut again.
+  The context-less aliases the pick left on the coconut are no longer followed since the alias classification, and no
+  verified wording names nut meats.
+
+`POST link-recheck/nut-meats?apply=&sampleSize=` (`LinkRecheckService.RelinkNutMeatsAsync`, rule `NutMeatLines`) moves
+such lines by rule. A line moves when it sits on a curated food whose name or USDA description names coconut (coconut,
+cocoanut, cocoa-nut), the first item of its wording (cut at a comma, semicolon, bracket, "or", "and" or "&", and before a
+ratio phrase, `LinkRecheckRules.BeforeRatio`) names nut meats, and nothing in the wording names coconut, a single nut
+(almond, walnut, hickory, pecan, hazel-nut, filbert, chestnut, cashew, pistachio, macadamia, Brazil nut, pine nut and
+pignolia, butternut, beech-nut, peanut and ground-nut, cob-nut, acorn, Barcelona) or a period nut-meat product (Protose,
+Nuttose, Nuttolene, Nuttoria, Trumese, Nutmese, Fibrose, Emprote, Nutter). Such a line goes to the one curated food with
+nutrition whose catalog name is "Mixed Nuts" and whose USDA entry is of mixed nuts (Mixed Nuts #275940, "Nuts, mixed nuts,
+dry roasted, with peanuts, with salt added"); with none, or more than one, nothing moves and the answer's `problem` says
+why. A line that names its nut ("hickory nut meats"), coconut ("grated cocoa-nut meat") or a product stays, counted in
+`keptLines` by reason; "Protose ... or other nut-meat" and "chopped fruit per cupful of nut meats" are not read at all, as
+their first item names no nut meats. The period products on the coconut (the Protose lines) are left to the diet gate's
+own reading, which holds them as unknown.
+
+The run is a re-check run in every other way: one stamp and a `LinkRecheckRun` header (`nut-meats` on the status), a
+`LinkRecheckLine` entry per moved line, the wording's model and context-less aliases on the coconut retired and a trusted
+alias of the wording put on Mixed Nuts (`deterministic:recheck2:group-food`), each a `LinkRecheckAlias` entry, and
+`POST link-recheck/undo?stamp=` takes it all back. The trusted alias is what stops the cause: the builder finds a trusted
+alias before an applied pick's merged name, so a rebuild or an import of "chopped nut meats" lands on Mixed Nuts. The gate
+holds "nut meats" on Mixed Nuts for the word "meat" and the lead "mixed", which the rule accounts for, so this alias is
+given on the rule's word and the restricted-word check alone (`LinkRecheckRules.RestrictedWords`; any other move's alias
+still waits for the gate). The dry run walks the apply's steps without writing, so its counts are the apply's.
+
+The run reads wordings, not only lines. Besides the scraped lines on a coconut, it takes every nut-meat wording the
+coconut holds without one: the name of a retired ingredient an applied link merged into a live coconut (the very name
+the builder follows) and a model, context-less or rule-given alias on a coconut, each by the same rule. Such a wording
+gets its coconut aliases retired and its trusted alias on Mixed Nuts with no line to move, so a later harvest or rebuild
+of a wording no scraped line says today (a user recipe's line, or one since deleted) lands on Mixed Nuts too. A wording
+is taken only while there is something to do for it, so a second run finds nothing.
+
+**Diet gate.** The single-nut, Tree Nut, Nut and Peanut sets hold such a recipe before the move by the line's own words
+(nut meats are some nut no line names, `diet-type-groups/1`), after it by Mixed Nuts' facts (its group facts for every
+single nut, Tree Nut and Peanut by its entry), and in any state between, since each line is in one place or the other; the
+judged holds of 2026-12-02 hold them throughout. The re-check's diet guard reads no lowering on a move to a USDA food with
+its entry, as for every set. The move does release what the coconut alone held: Coconut Allergy (the line names no
+coconut; coconut is no tree nut for allergen labelling since FDA edition 5, 2025), and the answer's `loweredByName` counts
+the recipes per type whose name reading the move lowers, so the operator sees it before applying: each recipe once,
+however many of its wordings move, and not a recipe that keeps a line the type still reads (a hickory line or a line
+that says cocoanut, left on the coconut, keeps Coconut Allergy). The way back (the undo)
+lowers Paleo and Whole30 (Mixed Nuts holds peanuts), so the default undo holds those lines on Mixed Nuts; `restoreLowered=true`
+gives back the exact earlier state.
+
+On the production judged-holds evidence (`production/judged-holds-2026-12-02/evidence.tsv`, one line per recipe, food
+277456), the rule moves the line of 122 recipes (wordings "nut meats" 52, "chopped nut meats" 37 and twenty more forms),
+reads none of the 39 Protose lines and leaves "chopped fruit per cupful of nut meats". `NutMeatsRelinkTests` hold the
+rule, the run, the rebuild, the undo and the diet sets before, during and after.

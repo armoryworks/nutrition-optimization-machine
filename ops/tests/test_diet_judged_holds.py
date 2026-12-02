@@ -84,6 +84,55 @@ class JudgedHoldsTests(unittest.TestCase):
         self.assertEqual([c[1]["apply"] for c in recorder.calls], ["false", "true", "false"])
         self.assertEqual(recorder.calls[0][2][0]["food"], "rich crust")
 
+    def test_a_dry_run_adds_what_the_apply_adds_whatever_the_order_of_the_rows(self):
+        implied = {"Almond Allergy": {"Tree Nut Allergy", "Nut Allergy"}, "Cashew Allergy": {"Tree Nut Allergy", "Nut Allergy"},
+                   "Walnut Allergy": {"Tree Nut Allergy", "Nut Allergy"}}
+
+        class Server:
+            def __init__(self):
+                self.stored = set()
+
+            def post(self, path, params, body=None):
+                seen = set()
+                added = 0
+                for row in body:
+                    for held in [row["type"], *sorted(implied[row["type"]])]:
+                        key = (row["recipeId"], held)
+                        if key in seen or key in self.stored:
+                            continue
+                        seen.add(key)
+                        added += 1
+                if params["apply"] == "true":
+                    self.stored |= seen
+                return {"stamp": "2026-12-02T00:03:26.363Z", "added": added}
+
+        rows = "".join(f"{recipe}\t{kind}\tunspecified nuts\tagent-x\t2026-12-01\tevidence.tsv\n"
+                       for recipe, kind in [(1, "Almond Allergy"), (2, "Almond Allergy"), (1, "Cashew Allergy"), (2, "Cashew Allergy"),
+                                            (1, "Walnut Allergy"), (3, "Almond Allergy"), (2, "Walnut Allergy")])
+        before = holds.BATCH
+        holds.BATCH = 3
+        try:
+            with tempfile.TemporaryDirectory() as folder:
+                path = write(folder, "h.tsv", HEADER + rows)
+                server = Server()
+                outputs = []
+                for extra in ([], ["--apply"]):
+                    out = io.StringIO()
+                    with redirect_stdout(out), redirect_stderr(io.StringIO()):
+                        self.assertEqual(holds.main([path, *extra], post=server.post), 0)
+                    outputs.append(json.loads(out.getvalue()))
+        finally:
+            holds.BATCH = before
+        dry, applied = (sum(a["added"] for a in (o if isinstance(o, list) else [o])) for o in outputs)
+        self.assertEqual(applied, 13, "three recipes, the judged types and the two implied ones each recipe's types share")
+        self.assertEqual(dry, applied, "the judged-holds load of 2026-12-02: a recipe split over two calls counted its shared implied holds twice in the dry run")
+
+    def test_the_calls_hold_whole_recipes_and_keep_the_size(self):
+        rows = [{"recipeId": r} for r in [5, 6, 5, 7, 6, 5, 8, 8]]
+        calls = holds.batches(rows, 4)
+        self.assertEqual([[r["recipeId"] for r in call] for call in calls], [[5, 5, 5], [6, 6, 7], [8, 8]])
+        self.assertEqual([len(c) for c in holds.batches([{"recipeId": 1}] * 6, 4)], [6], "one recipe's rows are never split, even past the size")
+
     def test_the_committed_file_holds_the_known_approved_misses_and_no_recipe_text(self):
         rows, problems = holds.read_rows(DATA)
         self.assertEqual(problems, [])

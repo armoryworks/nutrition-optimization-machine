@@ -73,7 +73,7 @@ namespace Nom.Api.Tests.Golden
             { "source-check-5.tsv", 23, new[] { "status" } },
             { "source-check-6.tsv", 5, new[] { "status" } },
             { "diet-second-reader.tsv", 450, new[] { "status" } },
-            { "diet-book-referral.tsv", 12, new[] { "status" } },
+            { "diet-book-referral.tsv", 38, new[] { "status" } },
         };
 
         [Theory]

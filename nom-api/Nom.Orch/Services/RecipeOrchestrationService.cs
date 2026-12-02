@@ -914,6 +914,7 @@ namespace Nom.Orch.Services
             Nom.Data.Plan.DietFlagReason.UnknownWord => "Ingredient not understood",
             Nom.Data.Plan.DietFlagReason.FoodWord => "Named by an ingredient",
             Nom.Data.Plan.DietFlagReason.Referral => "Refers to another recipe",
+            Nom.Data.Plan.DietFlagReason.ReferralUnknown => "Refers to a recipe not known",
             Nom.Data.Plan.DietFlagReason.SecondUnread => "Not yet read by the second reader",
             Nom.Data.Plan.DietFlagReason.SecondReader => "Not clearly free to the second reader",
             Nom.Data.Plan.DietFlagReason.Judged => "Judged to contain",
@@ -928,6 +929,7 @@ namespace Nom.Orch.Services
             : reason == Nom.Data.Plan.DietFlagReason.UnknownWord ? "An ingredient line names a food the diet check does not know yet, so the recipe is kept out for this restriction until that food is linked to a checked one."
             : reason == Nom.Data.Plan.DietFlagReason.FoodWord ? "An ingredient line names a food that the checked foods know only as holding what this restriction keeps out, so the recipe is kept out for this restriction."
             : reason == Nom.Data.Plan.DietFlagReason.Referral ? "An ingredient line or the method sends the cook to another recipe or page of the book, whose ingredients are not listed here or are kept out by this restriction, so the recipe is kept out for this restriction."
+            : reason == Nom.Data.Plan.DietFlagReason.ReferralUnknown ? "The method sends the cook to another recipe of the book, and the diet check cannot yet tell whether that recipe is free of what this restriction keeps out, so the recipe is kept out for this restriction."
             : reason == Nom.Data.Plan.DietFlagReason.SecondUnread ? "The diet check finds the recipe clear, but the second reader has not read it yet, so the recipe is kept out for this restriction until it has."
             : reason == Nom.Data.Plan.DietFlagReason.SecondReader ? "The diet check finds the recipe clear, but the second reader does not find it clearly free of what this restriction keeps out, so the recipe is kept out for this restriction."
             : reason == Nom.Data.Plan.DietFlagReason.Judged ? "People who read this recipe judged that it holds " + (string.IsNullOrWhiteSpace(named) ? "a food" : "\"" + named + "\"") + ", which this restriction keeps out, although its ingredient lines do not show it, so the recipe is kept out for this restriction."

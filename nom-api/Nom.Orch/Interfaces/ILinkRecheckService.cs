@@ -43,6 +43,15 @@ namespace Nom.Orch.Interfaces
         Task<LinkRecheckNameResult> CheckNamesAsync(bool apply = false, CancellationToken cancellationToken = default);
 
         /// <summary>
+        /// Moves the lines whose wording says "nut meats" without naming a nut, coconut or a nut-meat product off a coconut food
+        /// onto the one curated food that names nuts without saying which (<see cref="NutMeatLines"/>), retires the wording's
+        /// model and context-less aliases on the coconut and gives the wording a trusted alias on the new food, so an import or a
+        /// rebuild finds it there; journaled under one stamp like a set's run and undone by that stamp. Unless
+        /// <paramref name="apply"/> it writes nothing and counts what the apply would write.
+        /// </summary>
+        Task<LinkRecheckResult> RelinkNutMeatsAsync(bool apply = false, int sampleSize = 50, CancellationToken cancellationToken = default);
+
+        /// <summary>
         /// One lane batch of a set on the lane frame: decides the wordings not decided under the set's
         /// signature in the last 30 days (a candidate recorded in shadow is decided again once its class's
         /// tier is live), records every decision and writes a proven class's refutations only in live

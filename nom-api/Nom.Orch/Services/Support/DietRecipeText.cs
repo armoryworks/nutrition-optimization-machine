@@ -25,7 +25,7 @@ namespace Nom.Orch.Services.Support
     /// </summary>
     public static class DietRecipeText
     {
-        public const string Version = "recipe-text/11";
+        public const string Version = "recipe-text/13";
 
         /// <summary>The terms the method is not read for: words a method uses as a verb, a shape, a meat's juices or a word for what a line already names more often than as the food ("roll it in a cloth", "make into little flat cakes", "the pig's own gravy", "a smooth batter of rice", "a dough of peanut butter", "mix the nuts" of walnut meats).</summary>
         public static readonly IReadOnlyList<string> MethodSkips = new[] { "roll", "cake", "gravy", "batter", "dough", "paste", "nut", "sandwich" };
@@ -153,12 +153,87 @@ namespace Nom.Orch.Services.Support
             return !Accompanies(title, DietPatternRule.For("%" + words[^1] + "%"));
         }
 
-        private static readonly Regex InPaste = new(@"(?<![\p{L}])(?:bake|baked|bakes|boil|boiled|put|line|lined|lines|cover|covered|enclose|enclosed|wrap|wrapped|roll|rolled)\s+(?:(?:it|them|this|the\s+[\p{L}-]+)\s+)?(?:in|with|into)\s+(?:a\s+|the\s+|some\s+)?(?:(?:puff|rich|good|light|short|plain|thin|nice|crisp)\s+)?(?:paste|crust|pastry)(?![\p{L}])", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled);
+        private static readonly Regex InPaste = new(@"(?<![\p{L}])(?:bake|baked|bakes|boil|boiled|put|line|lined|lines|cover|covered|enclose|enclosed|wrap|wrapped|roll|rolled)\s+(?:(?:it|them|this|the\s+[\p{L}-]+)\s+)?(?:(?:for\s+)?(?:about\s+)?(?:[\p{L}\d]+\s+){1,3}?(?:minutes?|hours?)\s+)?(?:in|with|into)\s+(?:a\s+|the\s+|some\s+)?(?:(?:puff|rich|good|light|short|plain|thin|nice|crisp)\s+)?(?:paste|crust|pastry)(?![\p{L}])", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled);
 
         /// <summary>Whether a book recipe's method bakes, boils, lines or wraps the dish in a paste, a crust or a pastry that no line names (proof draw 12 of ck17: 109291 APPLE PUDDING, "beat five eggs very light, and mix all together, and bake in a paste", whose lines are apples, lemon peel, sugar, nutmeg and eggs; proof draw 13: 96979 Lemon Pie that will keep several days, "bake between 2 crusts"; and, whatever flour or crumbs the lines give the filling, a method that fills the lower crust or covers it with the top one, or tops the pie "after the pie is baked", while no line names a paste, a crust, a dough or a shell: proof draw 14, 31363 Mock Mince Pie and 21945 LEMON PIE): the dough the dish is made in is not in the lines, so what it holds is not known to any severe set, as with <see cref="DoughLost"/>.</summary>
         public static bool PasteLost(string? method, IEnumerable<string?> rawLines) =>
             !string.IsNullOrWhiteSpace(method) && ((InPaste.IsMatch(method) || BetweenCrusts.IsMatch(method)) && !rawLines.Any(l => l != null && DoughWord.IsMatch(l))
                 || PieCrust.IsMatch(method) && !rawLines.Any(l => l != null && CrustWord.IsMatch(l)));
+
+        /// <summary>
+        /// What a book recipe's method bakes, boils, lines or wraps the dish in when no line names a paste, a crust, a pastry, a
+        /// dough or a shell, as a line would name it (staging checkpoint 14, Z1: 29368 A Pudding Of Corn Meal, "bake it in paste",
+        /// and 29364 Arrow Root Pudding, "bake it twenty minutes in paste", whose lines name only the pudding's own corn meal and
+        /// arrowroot, so <see cref="PasteLost"/> did not read them): "pastry", which the wheat types read as a wheat dish word,
+        /// unless the method makes the crust itself of a flour or a meal it names, which is then read for what it is: a named
+        /// wheat-free flour clears it, plain or fine flour holds it. A paste is the crust's when the phrase that bakes or lines the
+        /// dish in it names its flour ("bake it in a paste of rice flour"), or when it is made of a flour no line gives and the
+        /// method does not refer back to ("make a paste of rice flour, line the dish"); a paste of the lines' own meal or starch
+        /// ("make a paste of the corn meal and boiling water", "a paste with a little cornmeal") is the filling's. Empty for none.
+        /// </summary>
+        public static IReadOnlyList<string> LostPaste(string? method, IEnumerable<string?> rawLines)
+        {
+            if (string.IsNullOrWhiteSpace(method)) return Array.Empty<string>();
+            var bakes = InPaste.Matches(method);
+            if (bakes.Count == 0 && !BetweenCrusts.IsMatch(method) && !PieCrust.IsMatch(method)) return Array.Empty<string>();
+            var lines = rawLines.Where(l => l != null).Select(l => l!).ToList();
+            if (lines.Any(CrustWord.IsMatch)) return Array.Empty<string>();
+            var given = lines.Select(Unspaced).ToList();
+            var made = PasteOf.Matches(method)
+                .Where(m => bakes.Any(b => m.Index >= b.Index && m.Index < b.Index + b.Length) || !m.Groups["back"].Success && !given.Any(g => g.Contains(HeadOf(m.Groups["flour"].Value), StringComparison.Ordinal)))
+                .Select(m => m.Groups["flour"].Value.Trim()).Where(f => f.Length > 0).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+            return made.Count > 0 ? made : new[] { "pastry" };
+        }
+
+        private static string Unspaced(string text) => Spaces.Replace(text.ToLowerInvariant(), string.Empty);
+
+        private static string HeadOf(string flour)
+        {
+            var words = flour.Trim().ToLowerInvariant().Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
+            return words.Length > 1 && words[^1] is "flour" or "meal" or "starch" ? Unspaced(words[^2] + words[^1]) : Unspaced(words[^1]);
+        }
+
+        private static readonly Regex Spaces = new(@"[\s\-]+", RegexOptions.CultureInvariant | RegexOptions.Compiled);
+
+        private static readonly Regex PasteOf = new(@"(?<![\p{L}])(?:paste|crust|pastry)\s+(?:(?:is\s+)?made\s+)?(?:of|from|with)\s+(?:(?<back>the|this|that|it|its)\s+|some\s+|a\s+little\s+|a\s+)?(?<flour>(?:[\p{L}-]+\s+){0,2}?(?:\p{L}*flour|\p{L}*meal|starch))(?![\p{L}])", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled);
+
+        private static readonly Regex MealWord = new(@"(?<![\p{L}])(?<grain>[\p{L}]+(?=meal(?![\p{L}])))?meal(?![\p{L}])", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled);
+
+        /// <summary>The words that make a meal corn meal in the books ("Indian meal" is the American books' corn meal, "maize meal" the English books').</summary>
+        public static readonly IReadOnlySet<string> CornMealWords = new HashSet<string>(StringComparer.Ordinal) { "corn", "indian", "maize" };
+
+        /// <summary>
+        /// Whether a line names a bare meal: its food words (<see cref="DietFoodWords.Words"/>, without amounts, measures, grammar and
+        /// the line words such as "fine") are "meal" alone ("twice their weight in meal", "2 oz. of meal", "a teaspoonful of fine
+        /// meal"), so no grain is named. In Dr. Allinson's book a bare meal is his wholemeal wheat (staging checkpoint 14, Z1:
+        /// 48632 SEED CAKE, linked to Fine Yellow Cornmeal); in the Southern books it is corn meal.
+        /// </summary>
+        public static bool BareMeal(string? rawLine) => DietFoodWords.Words(rawLine) is { Count: 1 } words && words[0] == "meal";
+
+        /// <summary>
+        /// Whether a book's lines make its bare meal corn meal: they name a meal of a grain ("corn meal", "Indian meal", "cornmeal")
+        /// and every meal they name of a grain is one of <see cref="CornMealWords"/>. A book that also names wheatmeal, oatmeal or
+        /// rye meal, or names no meal of a grain at all, leaves its bare meal unknown.
+        /// </summary>
+        public static bool CornMealBook(IEnumerable<string?> rawLines)
+        {
+            var corn = false;
+            foreach (var line in rawLines)
+            {
+                var words = DietFoodWords.Words(line);
+                for (var i = 0; i < words.Count; i++)
+                {
+                    var word = words[i];
+                    string? grain = null;
+                    if (word == "meal") grain = i > 0 ? words[i - 1] : null;
+                    else if (word.EndsWith("meal", StringComparison.Ordinal) && MealWord.Match(word) is { Success: true } m && m.Groups["grain"].Success) grain = m.Groups["grain"].Value;
+                    if (grain == null) continue;
+                    if (!CornMealWords.Contains(grain)) return false;
+                    corn = true;
+                }
+            }
+            return corn;
+        }
 
         private static readonly Regex PieCrust = new(@"(?<![\p{L}])(?:(?:fill|line|lined|cover|covered)\s+(?:with\s+)?(?:the\s+)?(?:lower|under|bottom|top|upper)\s+crusts?|(?:after|when)\s+the\s+(?:pie|tart)\s+is\s+baked)(?![\p{L}])", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled);
 
@@ -250,6 +325,34 @@ namespace Nom.Orch.Services.Support
 
         /// <summary>Whether a line names a flour, a meal, a starch, a paste, a crust, a dough, a bread, a crumb or a pasta (<see cref="DoughLost"/>).</summary>
         public static bool NamesDough(string? rawLine) => !string.IsNullOrEmpty(rawLine) && DoughWord.IsMatch(rawLine);
+
+        private static readonly Regex DishFlourWord = new(@"(?<![\p{L}])(?:\p{L}*flour|\p{L}*meal|farina)(?![\p{L}])", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled);
+
+        private static readonly Regex Thickening = new(@"(?<![\p{L}])(?:\p{L}*spoon\p{L}*|tbsps?|tsps?|thicken\p{L}*)(?![\p{L}])", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled);
+
+        /// <summary>Whether a line names a flour or a meal in the measure a cake, a bread or a pastry is made of, so a recipe whose lines give it makes the dish itself (<see cref="DietHeldWords.UsedDishes"/>): not a starch, and not a spoonful or a flour to thicken, which thicken a filling or a glaze for a dish the recipe does not make ("2 tablespoons cornstarch" of a topping spread over the cake).</summary>
+        public static bool NamesFlour(string? rawLine) => !string.IsNullOrEmpty(rawLine) && DishFlourWord.IsMatch(rawLine) && !Thickening.IsMatch(rawLine);
+
+        private static readonly Regex EggWord = new(@"(?<![\p{L}])(?:eggs?|yolks?|yelks?|whites?(?=\s*(?:$|[^\s\p{L}]|of(?![\p{L}]))))(?![\p{L}])", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled);
+
+        /// <summary>Whether a line names an egg, a yolk or the white of an egg ("3 whites", "whites of 2 eggs"; never the white of "white sugar" or "white wine"): part of what a custard is made of (<see cref="DietHeldWords.UsedDishes"/>).</summary>
+        public static bool NamesEgg(string? rawLine) => !string.IsNullOrEmpty(rawLine) && EggWord.IsMatch(rawLine);
+
+        private static readonly Regex MilkWord = new(@"(?<![\p{L}])(?:\p{L}*milk|cream(?!\s+of\s+tartar))(?![\p{L}])", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled);
+
+        /// <summary>Whether a line names a milk or a cream (never cream of tartar): the other part of what a custard is made of, so a recipe whose lines give its egg and its milk makes the custard itself (<see cref="DietHeldWords.UsedDishes"/>).</summary>
+        public static bool NamesMilk(string? rawLine) => !string.IsNullOrEmpty(rawLine) && MilkWord.IsMatch(rawLine);
+
+        private static readonly Regex OtherTail = new(@"(?:(?:,|(?<![\p{L}])or|(?<![\p{L}])and|&)\s*(?:any\s+|some\s+)?|(?<![\p{L}])any\s+)other\s+(?:kinds?\s+of\s+|sorts?\s+of\s+)?(?<tail>[^,;:.()]+)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled);
+
+        private static readonly Regex OpenListWord = new(@"(?<![\p{L}])(?:etc|et\s+cetera|and\s+the\s+like|or\s+the\s+like|and\s+so\s+(?:on|forth))(?![\p{L}])", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled);
+
+        /// <summary>What a text names after "or other", "and other" or "any other" up to the end of its clause ("lobster, crab, shrimp, other sea food" gives "sea food"; "walnuts, pecans or other nuts" gives "nuts"): the kinds a list leaves open beside the members it names, read alone so a group word there names the members the list does not (lead decision of 2026-12-02 (2)). Empty for none.</summary>
+        public static IReadOnlyList<string> OpenTails(string? text) =>
+            string.IsNullOrWhiteSpace(text) ? Array.Empty<string>() : OtherTail.Matches(text).Select(m => m.Groups["tail"].Value.Trim()).Where(t => t.Length > 0).ToList();
+
+        /// <summary>Whether a text leaves its list open with "etc.", "and the like" or "and so on" ("cashews, almonds, etc."), so the kinds it names stand for others of their group too.</summary>
+        public static bool OpenList(string? text) => !string.IsNullOrWhiteSpace(text) && OpenListWord.IsMatch(text);
 
         private static readonly Regex Joined = new(@"(?<![\p{L}])(?:and|with|&)\s+(.*)$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled);
 
@@ -526,6 +629,13 @@ namespace Nom.Orch.Services.Support
         private static readonly Regex TheFish = new(@"(?<![\p{L}])the\s+fish(?![\p{L}-])", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled);
 
         private static readonly Regex ShellfishWord = new(@"(?<![\p{L}])(?:shrimps?|prawns?|oysters?|lobsters?|crabs?|clams?|mussels?|cray(?:fish|fishes)|craw(?:fish|fishes)|crawdads?|langoustines?|cockles?|whelks?|winkles?|periwinkles?|terrapins?)(?![\p{L}])", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled);
+
+        /// <summary>The cakes and rolls a method sentence names as a baked food it uses: a portion of one ("layers of cake", "slices of sponge cake", "pieces of rolls") or a cake something is spread, laid or poured on ("spread over one cake"), never a cake's tin, cutter or turner (<see cref="Mentions"/>).</summary>
+        public static IEnumerable<string> Portions(string? sentence)
+        {
+            if (string.IsNullOrWhiteSpace(sentence)) yield break;
+            foreach (Match m in PortionOfBaked.Matches(DietPatternRule.Fold(sentence))) yield return m.Groups[1].Success ? m.Groups[1].Value : m.Groups[2].Value;
+        }
 
         /// <summary>
         /// What a method sentence names as an ingredient with a term the method is otherwise not read for, each read as a line

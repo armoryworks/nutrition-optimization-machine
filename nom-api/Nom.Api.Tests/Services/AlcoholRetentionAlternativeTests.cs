@@ -60,11 +60,5 @@ namespace Nom.Api.Tests.Services
 
             (reading.Basis, reading.Factor).Should().Be((basis, (decimal)factor));
         }
-
-        [Fact]
-        public void The_reader_is_version_fourteen()
-        {
-            AlcoholRetention.Version.Should().Be("alcohol-retention/14");
-        }
     }
 }

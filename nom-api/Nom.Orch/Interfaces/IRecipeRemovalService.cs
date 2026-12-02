@@ -28,6 +28,9 @@ namespace Nom.Orch.Interfaces
         /// </summary>
         Task<RecipeRemovalReportModel> PurgeAsync(long? sourceId, bool apply, bool backupTaken, long personId, int? maxRecipes = null, string? planSignature = null, CancellationToken cancellationToken = default);
 
+        /// <summary>Closes the open purge run as it stands, so a run whose next batch cannot be applied never blocks a purge of another scope: what it purged stays purged and the rest stays retired for a later run; a dry run unless apply.</summary>
+        Task<RecipeRemovalReportModel> ClosePurgeAsync(bool apply, long personId, CancellationToken cancellationToken = default);
+
         /// <summary>Per source and per class the recipes taken, retired and purged, the runs and an unfinished run.</summary>
         Task<RecipeRemovalStatusModel> StatusAsync(CancellationToken cancellationToken = default);
     }

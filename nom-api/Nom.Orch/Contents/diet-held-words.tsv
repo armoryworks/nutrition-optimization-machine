@@ -1,0 +1,27 @@
+word	kind	classes	made	source
+seafood	group	shellfish	-	lead decision 2026-12-02 (1): seafood names fish and shellfish together (FARE), so a line or a food that says only that is unknown for Shellfish Allergy and each of its members, a seafood seasoning or sauce too (safe side)
+sea food	group	shellfish	-	lead decision 2026-12-02 (1): seafood written in two words (119642 Roll-Ups, 49596 Cheese-Sea-food Souffle)
+shell fish	group	shellfish	-	lead decision 2026-12-02 (1): shellfish written in two words (81745 Pimento Salad, "cold boiled fish or shell fish")
+protose	product	treenut|peanut|wheat|gluten	-	lead decision 2026-12-02 (3): a period nut meat of the Battle Creek foods, made of nuts, peanuts and wheat gluten; the corpus links it to coconut meat (judged holds of 2026-12-02)
+nuttose	product	treenut|peanut|wheat|gluten	-	lead decision 2026-12-02 (3): a period nut meat of the Battle Creek foods
+nuttolene	product	treenut|peanut|wheat|gluten	-	lead decision 2026-12-02 (3): a period nut meat of the Battle Creek foods, like nuttose ("and the like")
+trumese	product	treenut|peanut|wheat|gluten	-	lead decision 2026-12-02 (3): a period nut meat of the Battle Creek foods
+nutmese	product	treenut|peanut|wheat|gluten	-	lead decision 2026-12-02 (3): a period nut meat of the Battle Creek foods
+emprote	product	treenut|peanut|wheat|gluten	-	lead decision 2026-12-02 (3): a period food of malted nuts and cereal
+nutter	product	treenut|peanut|wheat|gluten	-	lead decision 2026-12-02 (3): a period nut butter sold by that name
+biscuit	dish	gluten|milk|wheat	flour	lead decision 2026-12-02 (5); diet-dish-words.tsv lost rows, web (77 titles)
+bread	dish	egg|gluten|milk|wheat	flour	lead decision 2026-12-02 (5); diet-dish-words.tsv lost rows, web (421 titles)
+bun	dish	egg|gluten|milk|wheat	flour	lead decision 2026-12-02 (5); diet-dish-words.tsv lost rows, all (189 titles)
+cake	dish	egg|gluten|milk|wheat	flour	lead decision 2026-12-02 (5): 52006 Strawberry Cake spreads the fruit "between the layers of cake" it never makes; diet-dish-words.tsv lost rows, web (651 titles)
+cookie	dish	egg|gluten|milk|wheat	flour	lead decision 2026-12-02 (5); diet-dish-words.tsv lost rows, web (888 titles)
+cracker	dish	gluten|milk|wheat	flour	lead decision 2026-12-02 (5); diet-dish-words.tsv lost rows, web (25 titles)
+custard	dish	egg|milk	egg|milk	lead decision 2026-12-02 (5); diet-dish-words.tsv lost rows, all (962 titles)
+gingerbread	dish	egg|gluten|milk|wheat	flour	lead decision 2026-12-02 (5); diet-dish-words.tsv lost rows, web (43 titles)
+jumble	dish	egg|gluten|milk|wheat	flour	lead decision 2026-12-02 (5); diet-dish-words.tsv lost rows, all (110 titles)
+macaroon	dish	egg|treenut	egg	lead decision 2026-12-02 (5); diet-dish-words.tsv lost rows, all (208 titles)
+muffin	dish	egg|gluten|milk|wheat	flour	lead decision 2026-12-02 (5); diet-dish-words.tsv lost rows, web (315 titles)
+pastry	dish	egg|gluten|milk|soy|wheat	flour	lead decision 2026-12-02 (5); diet-dish-words.tsv lost rows, web (48 titles)
+roll	dish	egg|gluten|milk|wheat	flour	lead decision 2026-12-02 (5); diet-dish-words.tsv lost rows, web (242 titles)
+rusk	dish	egg|gluten|milk|wheat	flour	lead decision 2026-12-02 (5); diet-dish-words.tsv lost rows, all (92 titles)
+shortcake	dish	gluten|milk|wheat	flour	lead decision 2026-12-02 (5); diet-dish-words.tsv lost rows, web (21 titles)
+wafer	dish	egg|gluten|milk|wheat	flour	lead decision 2026-12-02 (5); diet-dish-words.tsv lost rows, all (137 titles)

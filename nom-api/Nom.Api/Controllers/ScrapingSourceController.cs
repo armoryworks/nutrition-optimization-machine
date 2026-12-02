@@ -273,6 +273,13 @@ namespace Nom.Api.Controllers
             return Removed(await _removal.PurgeAsync(sourceId, apply, backupTaken, _currentUser.RequiredPersonId, maxRecipes, planSignature, cancellationToken));
         }
 
+        /// <summary>Closes the open purge run as it stands (a run whose next batch cannot be applied): what it purged stays purged and the recipes it left stay retired for a later purge; nothing is deleted; a dry run unless apply=true.</summary>
+        [HttpPost("rights/removal/purge/close")]
+        public async Task<ActionResult<RecipeRemovalReportModel>> ClosePurge([FromQuery] bool apply = false, CancellationToken cancellationToken = default)
+        {
+            return Removed(await _removal.ClosePurgeAsync(apply, _currentUser.RequiredPersonId, cancellationToken));
+        }
+
         [HttpGet("rights/status")]
         public async Task<ActionResult<SourceRightsStatusModel>> RightsStatus(CancellationToken cancellationToken)
         {

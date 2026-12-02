@@ -10,7 +10,7 @@ using Xunit.Abstractions;
 namespace Nom.Api.Tests.Golden
 {
     /// <summary>
-    /// A book recipe whose method names another recipe of the same book in words (staging checkpoint 13, Y2; referral/3),
+    /// A book recipe whose method names another recipe of the same book in words (staging checkpoint 13, Y2; referral/3; checkpoint 14, Z2; referral/4),
     /// measured against diet-book-referral.tsv: the rule's outcome for each row (<see cref="DietBookReferral"/>), and for a
     /// severe type the hold it adds, read as the store reads it: a referral not found holds the recipe as unknown, and a
     /// recipe of the book it names holds it when that recipe, read alone by its lines and title
@@ -73,7 +73,7 @@ namespace Nom.Api.Tests.Golden
         public void Every_row_gets_its_outcome_and_a_severe_type_holds_every_hit_row_and_no_clear_row()
         {
             var rows = GoldenSet.Read(File).Rows.Where(r => r["status"] is GoldenSet.Ok or GoldenSet.Agent).ToList();
-            rows.Should().HaveCountGreaterThanOrEqualTo(12);
+            rows.Should().HaveCountGreaterThanOrEqualTo(38);
             var wrong = new List<string>();
             foreach (var row in rows)
             {

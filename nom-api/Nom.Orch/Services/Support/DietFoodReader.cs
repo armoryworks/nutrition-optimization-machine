@@ -22,10 +22,21 @@ namespace Nom.Orch.Services.Support
     public sealed class DietFoodCatalog
     {
         /// <summary>One food as the decision reads it, and whether a person or the admission rule curated it (a curated food decides its lines; a line on any other food is read by its words, <see cref="DietFoodWords"/>).</summary>
-        public sealed record Food(long Id, string Name, bool Live, int? CategoryId, string? DataType, string? Category, decimal? GramsPerMilliliter, decimal? GramsPerItem, decimal? ReferenceServingGrams, bool Curated = false, string? FdcId = null);
+        public sealed record Food(long Id, string Name, bool Live, int? CategoryId, string? DataType, string? Category, decimal? GramsPerMilliliter, decimal? GramsPerItem, decimal? ReferenceServingGrams, bool Curated = false, string? FdcId = null)
+        {
+            /// <summary>What the gate read in the name the purge replaced, while the food carries the name the purge gave it (<see cref="DietFrozenReading"/>); null otherwise.</summary>
+            public DietFrozenReading? FrozenName { get; init; }
 
-        /// <summary>One live alias.</summary>
-        public sealed record Alias(long IngredientId, string Text, string? Context);
+            /// <summary>The food's name as the gate reads its words: the frozen name's words, or the name.</summary>
+            public string ReadName => FrozenName?.Text ?? Name;
+        }
+
+        /// <summary>One live alias, or what the gate read in an alias the purge deleted (<see cref="Frozen"/>, with no text).</summary>
+        public sealed record Alias(long IngredientId, string Text, string? Context)
+        {
+            /// <summary>What the gate read in an alias the purge deleted (<see cref="DietFrozenReading"/>); null for a live alias.</summary>
+            public DietFrozenReading? Frozen { get; init; }
+        }
 
         /// <summary>The latest live FDC statement row of a food, without its text.</summary>
         public sealed record Statement(long Id, long IngredientId, string Outcome, string ReaderVersion, DateTime? Modified);
@@ -79,6 +90,7 @@ namespace Nom.Orch.Services.Support
             var aliasRows = new List<Alias>();
             var nutrientRows = new List<(long IngredientId, long NutrientId, decimal Amount)>();
             var statementRows = new List<Statement>();
+            var freezeRows = new List<(long IngredientId, string Kind, string? Context, string? AsName, string Reading)>();
             foreach (var scope in scopes)
             {
                 foreach (var i in await db.Ingredients.IgnoreQueryFilters().AsNoTracking()
@@ -91,6 +103,12 @@ namespace Nom.Orch.Services.Support
                         .Select(a => new { a.IngredientId, a.AliasName, a.SourceContext })
                         .ToListAsync(cancellationToken))
                     .Select(a => new Alias(a.IngredientId, a.AliasName ?? string.Empty, a.SourceContext)));
+                freezeRows.AddRange((await db.IngredientDietFreezes.AsNoTracking()
+                        .Where(f => scope == null || scope.Contains(f.IngredientId))
+                        .OrderBy(f => f.Id)
+                        .Select(f => new { f.IngredientId, f.Kind, f.SourceContext, f.AsName, f.Reading })
+                        .ToListAsync(cancellationToken))
+                    .Select(f => (f.IngredientId, f.Kind, f.SourceContext, f.AsName, f.Reading)));
                 if (ids.Count > 0)
                     nutrientRows.AddRange((await db.IngredientNutrients.AsNoTracking()
                             .Where(n => ids.Contains(n.NutrientId) && (scope == null || scope.Contains(n.IngredientId)))
@@ -104,6 +122,14 @@ namespace Nom.Orch.Services.Support
                         .ToListAsync(cancellationToken))
                         .Select(c => new Statement(c.Id, c.IngredientId, c.Outcome, c.ReaderVersion, c.LastModifiedDate)));
             }
+            foreach (var row in freezeRows)
+            {
+                if (row.Kind == IngredientDietFreezeKind.Alias)
+                    aliasRows.Add(new Alias(row.IngredientId, string.Empty, row.Context) { Frozen = DietFrozenReading.Parse(row.Reading) });
+                else if (row.Kind == IngredientDietFreezeKind.Name && foods.TryGetValue(row.IngredientId, out var named) && string.Equals(named.Name, row.AsName, StringComparison.Ordinal))
+                    foods[row.IngredientId] = named with { FrozenName = DietFrozenReading.Parse(row.Reading) };
+            }
+
             var aliases = aliasRows.GroupBy(a => a.IngredientId).ToDictionary(g => g.Key, g => g.ToArray());
             var nutrients = nutrientRows.GroupBy(n => n.IngredientId)
                 .ToDictionary(g => g.Key, g => g.GroupBy(n => n.NutrientId).ToDictionary(n => n.Key, n => n.Max(x => x.Amount)));
@@ -141,8 +167,13 @@ namespace Nom.Orch.Services.Support
             var hash = new Fnv();
             hash.Add(food.Name).Add(food.Live ? "1" : "0").Add(food.CategoryId).Add(food.DataType).Add(food.Category)
                 .Add(food.GramsPerMilliliter).Add(food.GramsPerItem).Add(food.ReferenceServingGrams).Add(food.Curated ? "curated" : "-");
+            if (food.FrozenName != null) hash.Add("frozen-name").Add(food.FrozenName.Print);
             if (Aliases.TryGetValue(foodId, out var aliases))
-                foreach (var a in aliases.OrderBy(a => a.Text, StringComparer.Ordinal).ThenBy(a => a.Context, StringComparer.Ordinal)) hash.Add(a.Text).Add(a.Context);
+                foreach (var a in aliases.OrderBy(a => a.Text, StringComparer.Ordinal).ThenBy(a => a.Context, StringComparer.Ordinal).ThenBy(a => a.Frozen?.Print, StringComparer.Ordinal))
+                {
+                    hash.Add(a.Text).Add(a.Context);
+                    if (a.Frozen != null) hash.Add("frozen").Add(a.Frozen.Print);
+                }
             hash.Add("|");
             if (Nutrients.TryGetValue(foodId, out var nutrients))
                 foreach (var (id, amount) in nutrients.OrderBy(n => n.Key)) hash.Add(id).Add(amount);
@@ -228,6 +259,8 @@ namespace Nom.Orch.Services.Support
             private readonly string[] _blankedLower;
             private readonly string[] _rawLower;
             private readonly bool[] _aliasFolds;
+            private readonly DietFrozenReading?[] _liveFrozen;
+            private readonly DietFrozenReading?[] _aliasFrozen;
             private readonly Dictionary<string, (HashSet<long> Names, List<int> Aliases)> _rules = new(StringComparer.Ordinal);
             private readonly Dictionary<string, (HashSet<long> Names, HashSet<int> Raw, HashSet<int> Blanked)> _words = new(StringComparer.Ordinal);
             private readonly Dictionary<string, HashSet<long>> _contents = new(StringComparer.Ordinal);
@@ -251,6 +284,8 @@ namespace Nom.Orch.Services.Support
                 _blankedLower = _blanked.Select(t => DietPatternRule.Fold(t).ToLowerInvariant()).ToArray();
                 _rawLower = _aliases.Select(a => DietPatternRule.Fold(a.Text).ToLowerInvariant()).ToArray();
                 _aliasFolds = _aliases.Select((a, i) => DietLineRules.FoldsToAscii(a.Text) || DietLineRules.FoldsToAscii(_blanked[i])).ToArray();
+                _liveFrozen = _live.Select(f => f.FrozenName).ToArray();
+                _aliasFrozen = _aliases.Select(a => a.Frozen).ToArray();
             }
 
             public DietFoodCatalog Catalog { get; }
@@ -267,12 +302,28 @@ namespace Nom.Orch.Services.Support
                 var names = new HashSet<long>();
                 for (var i = 0; i < _live.Length; i++)
                 {
+                    if (_liveFrozen[i] is { } frozenName)
+                    {
+                        if (frozenName.HasNotLike(key)) continue;
+                        if (frozenName.HasLike(key) || frozenName.HasLikePattern(rule.Pattern))
+                        {
+                            names.Add(_live[i].Id);
+                            continue;
+                        }
+                    }
+
                     if (seed != null && !_liveFolds[i] && !_liveLower[i].Contains(seed, StringComparison.Ordinal)) continue;
                     if (_liveDescribed[i] ? rule.IsDescriptionMatch(_liveNames[i]) : rule.IsMatch(_liveNames[i])) names.Add(_live[i].Id);
                 }
                 var aliases = new List<int>();
                 for (var i = 0; i < _aliases.Length; i++)
                 {
+                    if (_aliasFrozen[i] is { } frozen)
+                    {
+                        if (frozen.HasLike(key)) aliases.Add(i);
+                        continue;
+                    }
+
                     if (seed != null && !_aliasFolds[i] && !_blankedLower[i].Contains(seed, StringComparison.Ordinal)) continue;
                     var match = rule.Substring
                         ? (_aliasFolds[i] || seed == null || _rawLower[i].Contains(seed, StringComparison.Ordinal)) && DietCriteriaMatcher.LikeRegex(rule.Pattern).IsMatch(_aliases[i].Text) && rule.IsMatch(_blanked[i])
@@ -290,11 +341,18 @@ namespace Nom.Orch.Services.Support
                 var regex = DietCriteriaMatcher.WordRegex(pattern);
                 var names = new HashSet<long>();
                 for (var i = 0; i < _live.Length; i++)
-                    if (regex.IsMatch(_live[i].Name)) names.Add(_live[i].Id);
+                    if (_liveFrozen[i] is { } frozenName ? frozenName.HasWordRaw(pattern) || (!frozenName.HasNotWordRaw(pattern) && regex.IsMatch(_live[i].Name)) : regex.IsMatch(_live[i].Name)) names.Add(_live[i].Id);
                 var raw = new HashSet<int>();
                 var blanked = new HashSet<int>();
                 for (var i = 0; i < _aliases.Length; i++)
                 {
+                    if (_aliasFrozen[i] is { } frozen)
+                    {
+                        if (frozen.HasWordRaw(pattern)) raw.Add(i);
+                        if (frozen.HasWordBlanked(pattern)) blanked.Add(i);
+                        continue;
+                    }
+
                     if (regex.IsMatch(_aliases[i].Text)) raw.Add(i);
                     if (regex.IsMatch(_blanked[i])) blanked.Add(i);
                 }
@@ -307,15 +365,24 @@ namespace Nom.Orch.Services.Support
             {
                 if (_drinkNames != null) return _drinkNames;
                 var regex = DietCriteriaMatcher.WordRegex(AlcoholLineContext.DrinkNamePattern);
-                _drinkNames = _live.Where(f => regex.IsMatch(f.Name) && AlcoholLineContext.CountsForDiet(AlcoholLineContext.Read(f.Name))).Select(f => f.Id).ToHashSet();
+                _drinkNames = _live.Where(f => f.FrozenName is { } frozen ? frozen.Drink : regex.IsMatch(f.Name) && AlcoholLineContext.CountsForDiet(AlcoholLineContext.Read(f.Name))).Select(f => f.Id).ToHashSet();
                 return _drinkNames;
             }
 
-            internal bool NameCounts(int liveIndex) => (_nameCounts ??= _live.Select(f => DietCriteriaMatcher.NameCounts(f.Name)).ToArray())[liveIndex];
+            internal bool NameCounts(int liveIndex) => (_nameCounts ??= _live.Select(f => f.FrozenName is { } frozen ? frozen.NameCounts : DietCriteriaMatcher.NameCounts(f.Name)).ToArray())[liveIndex];
 
-            internal bool AliasCounts(int aliasIndex) => (_aliasCounts ??= _aliases.Select((a, i) => NamesFood(i) && DietCriteriaMatcher.AliasCounts(_blanked[i])).ToArray())[aliasIndex];
+            internal bool AliasCounts(int aliasIndex) => (_aliasCounts ??= _aliases.Select((a, i) => NamesFood(i) && (a.Frozen is { } frozen ? frozen.Counts : DietCriteriaMatcher.AliasCounts(_blanked[i]))).ToArray())[aliasIndex];
 
-            internal bool NamesFood(int aliasIndex) => (_namesFood ??= _aliases.Select(a => DietCriteriaMatcher.AliasNamesFood(a.Context, a.Text, Catalog.Foods.TryGetValue(a.IngredientId, out var f) ? f.Name : null)).ToArray())[aliasIndex];
+            internal bool NamesFood(int aliasIndex) => (_namesFood ??= _aliases.Select(NamesItsFood).ToArray())[aliasIndex];
+
+            private bool NamesItsFood(DietFoodCatalog.Alias alias)
+            {
+                if (alias.Frozen is { } frozen) return frozen.NamesFood;
+                var food = Catalog.Foods.TryGetValue(alias.IngredientId, out var f) ? f : null;
+                return food?.FrozenName is { } name
+                    ? DietCriteriaMatcher.AliasSourceCounts(alias.Context) && AliasNaming.NamesFood(alias.Text, alias.Context, name.NameWordSet, name.NameJoins)
+                    : DietCriteriaMatcher.AliasNamesFood(alias.Context, alias.Text, food?.Name);
+            }
 
             private bool[]? _namesFood;
 
@@ -363,6 +430,7 @@ namespace Nom.Orch.Services.Support
         public static bool IsDriedFruit(DietFoodCatalog.Food food, IEnumerable<DietFoodCatalog.Alias>? aliases)
         {
             if (!food.Live || food.CategoryId != FruitCategory) return false;
+            if (food.FrozenName is { } frozen) return frozen.Dried;
             var described = (aliases ?? Array.Empty<DietFoodCatalog.Alias>()).Where(a => string.Equals(a.Context?.Trim(), IngredientLinkService.UsdaDescriptionContext, StringComparison.OrdinalIgnoreCase)).Select(a => a.Text).Prepend(food.Name).ToList();
             return described.Any(t => DriedWord.IsMatch(t)) && !described.Any(t => Pressed.IsMatch(t));
         }

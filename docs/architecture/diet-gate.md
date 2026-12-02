@@ -1306,8 +1306,11 @@ that are unchanged since and still carry that load's stamp; a row a later load a
 earlier undo already took back is counted as `alreadyUndone`, apart from `skipped` (V3: a repeated undo dry run answered
 "undone 0, skipped 195"). `DietJudgedHoldTests` walks every pair of types sharing a name in `db/seed.sql`: each covers the
 other, and a hold judged for the name holds every set of both.
-`ops/diet-judged-holds.py` sends a judged-holds TSV (recipe, type, food, judged_by, judged_at, evidence) in batches of
-5,000. The judged files hold web recipe text and stay in the evidence folder outside the repo;
+`ops/diet-judged-holds.py` sends a judged-holds TSV (recipe, type, food, judged_by, judged_at, evidence) in calls of at most
+5,000 rows, each holding whole recipes: every row of a recipe goes in the call of its first row, wherever it stands in the
+files. A dry run cannot see the holds an earlier call of the same run would add, so a recipe split over two calls had the
+implied holds its types share counted in both (the production load of 2026-12-02: dry run 19,570 against 19,566 applied,
+recipe 123929 across calls 2 and 3); with whole recipes the dry run equals the apply whatever the order of the rows. The judged files hold web recipe text and stay in the evidence folder outside the repo;
 `ops/diet-judged-holds/judged-misses.tsv` holds ids, types, food words and file names only: every judged hidden-food miss
 of checkpoints 6 to 8, the ck16 measuring rows, draws 6 to 24 and the ck20 measuring set (78 recipe and type rows; the food
 words were taken from the judges' notes), and a Wheat Allergy row for each of the 20 Celiac misses whose judged food is made
@@ -1601,6 +1604,86 @@ to: the link lanes' business, not the gate's.
 The store version moves (`diet-patterns/9`, `diet-measures/3`, `alias-naming/1`): the first cycle after the deploy builds a
 whole store beside the active one and switches to it when it is complete.
 
+## Group types and their members; a lost paste and a bare meal (staging checkpoint 14, Z8 and Z1; `cleanup2/group-food-facts`)
+
+**Z8.** The single-nut allergies (Almond, Cashew, Walnut, Pecan, Pistachio, Macadamia, Brazil Nut, Hazelnut, Pine Nut) held
+no fact for a food or a line that names nuts without saying which: Mixed Nuts with "1 cup nuts, chopped", chopped nuts,
+nutmeats. Of the 74 Approved recipes with a Mixed Nuts line, 51 to 56 were shown to each of them on v0.3.139. A food or a line
+that names a group without naming the member is now unknown for every member, by one rule read from reference data and the
+criteria, never from the types' names (`DietTypeGroups`, `diet-type-groups/1`):
+
+- **Group and members.** A severe type is a member of a group type of the same kind (`RestrictionKind`; an unclassed type is
+  read as an allergy) when the group's criteria cover the member's and the member's do not cover the group's
+  (`DietTypeCoverage`); a type is a group when it has two members neither of which covers the other. On the shipped types the
+  groups are Tree Nut Allergy (the nine single nuts), Shellfish Allergy (Shrimp, Crab, Lobster, Clam, Mussel, Oyster,
+  Scallop) and Nut Allergy (Peanut, Tree Nut and the nine). Celiac Disease covers Wheat Allergy and FODMAP Sensitivity covers
+  the cashew and pistachio allergies, but they are of another kind (a condition, an intolerance): barley is no wheat and onion
+  no cashew.
+- **Foods.** A member set takes, as a fact of source `group` (`DietGateStoreBuilder.GroupFactSource`), every food the group
+  set holds by its own reading (as containing, or of unknown contents) that no member set holds as containing, where it has
+  no fact of its own or only an alias match. Mixed Nuts, nut butter and a granola whose brands split on tree nuts are unknown
+  for each single nut; Walnuts, held by Walnut Allergy, names that member and is decided for every other member by its own
+  reading. A diet that is not severe and whose criteria cover a member set (Low-FODMAP covers Cashew and Pistachio Allergy)
+  takes these facts from the member as it takes its other unknown facts (source `covered`), so it holds Mixed Nuts too. The
+  group facts are decided for every member before any diet takes from a member, and a set that reads a set decided again is
+  decided again itself at any remove (`DecidedAgain`), so what a covering diet holds never rests on the order of the sets
+  or on which of them a cycle decided again.
+- **Lines.** A line whose own text a group's line rules name and no member's line rule names ("1 cup chopped nuts",
+  "nutmeats", "1 quart shellfish stock") is unknown for every member with the reason `UnknownWord` and the line's food, on
+  whatever food it is linked to; "1 cup pecan nuts" names Pecan Allergy. A nut a book title names and no line carries
+  (`DietRecipeText.LostNuts`) is read the same way, with the reason `Title`. Each line is read alone only where the recipe's
+  lines together name a key of a group.
+- **What it holds that is no group word.** A food or a line the group holds by a nut or shellfish no member type names is
+  unknown for every member too: chestnuts, acorns, beechnuts, ginkgo, hickory and pili nuts for the single nuts; squid,
+  octopus, crayfish and the other shellfish of the group's vocabulary for the single shellfish. The rule cannot tell a nut no
+  member names from a nut the member's own words miss ("pignoli", "noci", "marrons" are pine nuts, walnuts and chestnuts the
+  single types' patterns do not list), so it holds both: unknown is held. A type for such a nut, or a member's pattern for
+  the word, releases it by the same rule.
+- **Signature.** The groups and their members' line rules are part of the words' base signature, so a criteria change that
+  moves a group reads every recipe again.
+
+**Z1.** Three recipes holding wheat left the Celiac and Wheat holds when wrong aliases were rightly removed (checkpoint 13, Y1
+and Y3): 29368 A Pudding Of Corn Meal ("bake it in paste") and 29364 Arrow Root Pudding ("bake it twenty minutes in paste"),
+whose lines name only the pudding's own corn meal or arrowroot, and 48632 SEED CAKE (6) of Dr. Allinson's book, whose
+"twice their weight in meal" is his wholemeal wheat, linked to Fine Yellow Cornmeal. `recipe-text/12`:
+
+- **A lost paste is a wheat dish word.** A book method that bakes, boils, lines or wraps the dish in a paste, a crust or a
+  pastry (now also after a time: "bake it twenty minutes in paste"), bakes it between two crusts or fills the lower crust, while
+  no line names a paste, a crust, a pastry, a dough or a shell, is read as "pastry" (`DietRecipeText.LostPaste`): unknown, with
+  the reason `Method`, for every severe set whose line rules read it (the wheat and gluten types, by `%pastry%`). A line's flour
+  or meal no longer hides the paste, since it is most often the filling's. Where the method makes the paste of a flour or a
+  meal it names ("a paste of rice flour") that phrase is read instead, so a named wheat-free flour clears it and "a crust of
+  fine flour" holds it. Only the crust's own paste counts: one the phrase that bakes or lines the dish in it names ("bake it
+  in a paste of rice flour"), or one made of a flour no line gives and the method does not refer back to ("make a paste of rice
+  flour and water, line the dish"). A paste of the lines' own meal or starch ("make a paste of the corn meal and boiling
+  water, beat in the eggs, and bake it in paste", "a paste with a little cornmeal") is the filling's and leaves "pastry"
+  read. The lost dough of `PasteLost` (every set the dough's classes hold, when no line names a flour, a meal
+  or a starch) is unchanged but for the time.
+- **A bare meal is of no known grain.** A book line whose food words are "meal" alone ("twice their weight in meal", "2 oz. of
+  meal", "a teaspoonful of fine meal"; `DietRecipeText.BareMeal`) is unknown, with the reason `UnknownWord`, for every severe
+  set whose line rules read a meal of a cereal grain the curated catalog knows (the head words of USDA category 20 with
+  "meal": wheat, rye, barley, corn ...), whatever food the line is linked to, unless the line's book names a meal of a grain
+  in its lines and every such meal is corn meal ("corn meal", "Indian meal", "maize meal", "cornmeal";
+  `DietRecipeText.CornMealBook`), as the Southern and Laurel books do. A book that names wheatmeal, oatmeal or rye meal too,
+  or no grain meal, leaves its bare meal unknown. The books are read from every book line that names a meal each cycle (one
+  scan of the lines), and a change to them makes the next cycle a whole one. This also holds 48630 SEED CAKE (4) and 48718
+  GREEN PEA SOUP, shown for Celiac before on the uncurated food "meal".
+
+Both rules only hold: no hold is taken away, so no miss opens.
+
+**What the rule does not reproduce of production's judged holds of 2026-12-02.** The file of 12,503 rows on 1,402 recipes
+(unspecified nuts, unspecified seafood, the five Z1 recipes) is a test set for the rule, not a set the rule replaces. Read
+line by line with the shipped types, the group rule names Tree Nut Allergy without a member on the evidence line of 1,263
+of its 1,393 nut recipes (11,236 of its 12,390 single-nut rows); the rest rest on food facts (Mixed Nuts, nut butter), on the
+types' own unknown readings, or on nothing the rule reads: nut-meat products the tree-nut patterns do not list (protose,
+trumese, nutmese, Emprote, 'Nutter'), "trail mix", misspelt nuts ("wallnut", "cokernut") and lines that hold no nut at all
+("butter the size of a nut"). The 17 shellfish rows are not reproduced: 49596's food names lobster, crab and shrimp "or other
+sea food", so it names members and Clam and Oyster are left to the judged rows, and Shellfish Allergy does not read "sea
+food" at all (119642, 119772). The judged holds therefore stay loaded; operator step 4 below lists which of the file's pairs
+the rule holds by itself. The store version moves (`diet-type-groups/1`,
+`recipe-text/12`): the first cycle after the deploy builds a whole store beside the active one and switches to it when it is
+complete. No schema change.
+
 ## Golden set
 
 `diet-gate.tsv` (see `golden-sets.md`): one food with its aliases and sources and one recipe line on
@@ -1630,7 +1713,10 @@ put Pepper and Cayenne Pepper with "a few grains of" aliases under Carnivore, Ar
 under Celiac and Wheat, rice milk with "milk of the rice" under Milk Allergy, Fine Yellow Cornmeal with its three
 aliases under Celiac and Wheat, and a rolled-oats line whose bracket offers Keto Pancakes under Egg Allergy (offered),
 and keep pearl barley by "grains of pearl barley", an "arrowroot or flour" line, "milk of the cow", Surf and Turf by
-"steak and lobster", Beechnuts for Tree Nut and an oats line "(or make these with an egg)" out.
+"steak and lobster", Beechnuts for Tree Nut and an oats line "(or make these with an egg)" out. Rows dg-gff-01 to dg-gff-06 (staging checkpoint 14, Z8) keep
+Mixed Nuts and a "chopped nuts" line on Walnuts out of the single-nut allergies and a "shellfish stock" line out of Shrimp
+Allergy, and offer walnuts to Pistachio Allergy and crab to Shrimp Allergy; the test adds the default types a row's restriction
+is grouped with (`DietTypeGroups` over the defaults, severity 5 read as an allergy), so a group and its members are present.
 
 `diet-coverage.tsv` (`GoldenDietCoverageTests`): the severe types measured on a judged sample, see the
 checkpoint 5 section above.
@@ -2130,3 +2216,194 @@ store version) reads it by rule, with no model:
 No schema change. The store version moves (`referral/3`): the deploy starts a whole store build beside the active one, which
 switches when complete. Operator check after it: `gate-counts` `recipesByReferral` rises by about the figures above for the
 eleven measured types, and `/diet` of 139034, 57551 and 140984 says "Refers to another recipe" for Milk, Egg and Egg.
+
+### Group types, a lost paste and a bare meal (since `cleanup2/group-food-facts`)
+
+Staging checkpoint 14, Z8 and Z1 (section above). On production's data the change is applied by the deploy itself: the store
+version moves, so the first start builds a whole store beside the active one and switches when it is complete; nothing is
+written outside the diet store, and the old store answers until the switch.
+
+1. Before the deploy, on the staging copy of production with the build that runs there: keep `gate-counts` (per set
+   `recipesHeld`, `recipesUnknownWord`, `recipesByFoodWord`) and the Approved pool shown per severe type, as checkpoint 14 did.
+2. Deploy; wait for `Diet gate build <n> active (switched)` and `gate-counts` with no set left to decide.
+3. Expect, and read: only holds are added. Food facts gain rows of source `group` on the single-nut and single-shellfish sets
+   only (`SELECT s."RestrictionTypeId", count(*) FROM plan."DietFoodFact" f JOIN plan."DietGateSet" s ON s."Id" = f."SetId"
+   JOIN plan."DietGateBuild" b ON b."Id" = s."BuildId" AND b."State" = 'active' WHERE f."Source" = 'group' GROUP BY 1`), and
+   no (set, recipe) pair that was held before is shown after. Mixed Nuts (#275940) carries a `group` fact for each of the nine
+   single nuts, and its 74 Approved recipes are held for each. 29364 and 29368 are held for Celiac Disease and Wheat Allergy
+   with the reason `Method`, 48632, 48630 and 48718 with `UnknownWord`; 104365 (Southern) is not held by its meal.
+4. Read the Approved pool shown per severe type after the switch beside step 1: the single nuts and single shellfish lose the
+   recipes of chestnuts, acorns, beechnuts, squid, crayfish and the like as well as the unnamed nuts and shellfish; Celiac,
+   Wheat and Gluten Sensitivity lose the book recipes baked in a lost paste and the bare meals; a diet that is not severe and
+   covers a member set (Low-FODMAP; any type whose criteria cover a single nut or a single shellfish) loses the foods the
+   members now hold by their group; every other type is unchanged. Every judged hold still holds (`gate-counts` `judged`, and
+   the 12,503 rows of the 2026-12-02 file).
+   To see which of the file's pairs the rule holds by itself, on the staging copy only: take the file's load back with
+   `ops/diet-judged-holds.py --undo <stamp> --apply`, wait for the cycle, list the file's (type, recipe) pairs with no flag
+   in the active build (the file loaded into a temporary table, joined to `plan."DietRecipeFlag"` through
+   `plan."DietGateSet"` by type), then load the file again. Pairs left open there rest on the judged rows alone.
+5. Undo: deploying the previous build moves the version back and builds its store again the same way.
+
+### What a purge took off a food that stays (since `cleanup2/purge-names`)
+
+A purge of removed recipes deletes the aliases and replaces the names that only the purged lines held (`source-rights.md`,
+"Names, dish groups and the diet gate"). The gate read them. On the checkpoint 14 copy the purge moved holds of 132 recipes
+it did not touch, and released 47 (staging checkpoint 14, Z7). For each alias it deletes from a food that stays, and each
+name it replaces, the purge now keeps the gate's readings of the text in `recipe.IngredientDietFreeze`
+(`DietFrozenReading`, no wording). These are the name-pattern rule keys and word patterns it matched, whether it named
+its food and counted, its line rules and its single words. A name also keeps its drink and dried-fruit readings, the
+words aliases are compared with, and the category wording it was. `DietFoodCatalog` loads the rows as aliases with no
+text, or as the food's frozen name while the food still carries the name the purge gave it. The food decision, the
+vocabulary of a curated food's trusted aliases, a line's group and fallback words, and the words a recipe's lines carry
+read them where they read the text. A frozen name is read as the old name for every rule and word pattern of the purge
+(the rules the new name would have matched and the old did not are kept as `NotLike` and `NotWordRaw`); a rule that did
+not stand then, a pattern added or a scoped type renamed, also matches the name the food carries, or the old name where
+its pattern matched it for any type, so a later rule still reaches a food whose lines stand. A food with no row reads
+exactly as before, so no store version moves and nothing is rebuilt at deploy.
+
+Operator check after each purge batch on a rehearsal: `gate-counts` and the (set, recipe) flags of the recipes not
+purged are unchanged by the next cycle. Food facts of the purged foods themselves may go; they have no line elsewhere.
+
+### A referral names a dish the recipe does not make itself (since `cleanup2/referral-precision`)
+
+Staging checkpoint 14, Z2: of 40 recipes `referral/3` newly held, 9 rested on a named recipe that holds the food, 15 named the
+right recipe but were held only because that recipe is itself held as unknown, 11 were wrong referrals (the recipe's own food
+or mixture, a sugar stage, a size, the wrong sauce, a cream sauce among more than 8 titles counted as not found though the
+book's plain CREAM SAUCE is clear) and 5 showed no referral in the stored text. Three of the five were words read together
+across words the title does not hold ("soak barley while the soup is boiling" read as Barley Soup, "between layers of cake"
+as Layer Cake, "cream it as other fondants" as Cream Fondant); the other two do name a recipe of the book ("sweet sauce may
+be sent to table", "make a cold sauce for them"). `DietBookReferral` at `referral/4`, by rule, no model, three values as before:
+
+- **Said as the title says it.** A title matches only where the method says its words in order with no word between them
+  that the title does not hold, and none the title holds left out but its small words ("plain cake" is no Plain Pound Cake);
+  where titles overlap only the longest is read ("steamed apple dumpling" is not also Apple Dumplings). After it a vessel, a
+  tool or a size ("layer cake tins", "a griddle cake turner", "cut tea biscuit size") is no referral.
+- **Not the recipe's own.** A name the lines carry stays the line's food; so does it with a state the food is in ("some
+  boiling sugar"), with the mixture or batter it is made into ("the chicken mixture"), and after a "the" said right before
+  the name with a participle ("the stewed peaches", "the shredded cabbage") or with a preparation the recipe makes itself or
+  uses in its own work ("the chocolate icing" it spreads, "the raspberry syrup" it pours over), as long as a word of it is
+  carried outright (an egg's white does not make "the white sauce" the recipe's own). A preparation the method only serves
+  beside the dish stays a referral ("serve with the brandy sauce" of a pudding whose brandy is its own), and so does one after
+  "the same as" ("make the same as cranberry sauce"). Also none: the recipe's own dough or batter
+  when its lines carry flour or meal ("the biscuit dough"); what the method says it makes ("make a cream sauce of three cups
+  of milk", "strawberry sauce made as follows"); the recipe itself ("these drop-cakes", "fruit puddings of this kind"); the
+  mixture of what it mixes ("the mixture of juice and water": a mixture, batter, dough or foundation is named by a food
+  before it, never after "of"); what a named recipe is made of ("a French dressing of lemon and olive oil" is the book's French
+  Dressing); a stage a boil reaches ("boil the sugar to barley sugar"); a clause that begins by telling the cook what to do
+  ("Cut sandwiches in strips"); a likeness ("roll up like jelly roll", "thicker than for vanilla wafers", "in the manner of
+  buckwheat cakes"; "as" and "the same as" still refer, since "freeze as vanilla ice cream" and "line a form with bread the
+  same as Charlotte of Apples" may carry the named recipe's foods, and so does "like" after a verb that makes, prepares or
+  cooks: "make like cream sauce", "prepare the sauce like vanilla sauce", "cook like scrambled egg"); an imitation
+  ("mock-turtle soup", "called mock cherry pie"); what the recipe is for or eaten with ("For apple puddings.", "ready for
+  such goods as Cream Walnuts", "delicious for fried oysters", "intended to eat with roast pork", "answers for Ice-Cream
+  Cake", "the cutter you use for Saratoga potatoes"), while "use recipe for Soft Custard", what a sentence goes on to say
+  after its "For the filling," or "For caramel custard" ("use Lemon Custard", "add caramel sauce") and a paste or a
+  proportion "used for the apple dumplings" still refer; and a food offered among others ("beef steaks, mutton-chops, or any
+  kind of meat"), which is the title the choice follows in its list, not every title of the sentence ("cook plain omelet,
+  adding sugar or some jelly" still refers). "Make X of" is the recipe's own X only with "a", "an" or "some" before it
+  ("make a cream sauce of three cups of milk"; "make white crackers of milk" is the book's White Crackers).
+  "Paste" is now a finished preparation (puff paste, pie paste), not a mixture.
+- **Resolved to the plain recipe.** The candidates of one name are gathered from both forms (a sauce named by its whole title
+  also gathers the titles that end with it: "Rich Wine Sauce", "Brandy or Wine Sauce" for "wine sauce"). The book's plain
+  recipe of that name (the title is the name and nothing more) stands for it when there is one: "Cover with Cream Sauce" is
+  CREAM SAUCE, not a not-found among a dozen fish dishes with cream sauce. Else the titles that end with the name, never a
+  dish served in or with it ("Salmon and Caper Sauce", "Carrots in White Sauce", "Whipped cream in cups"); of those a title
+  for another dish ("Wine Sauce for Game", "Sweet Sauce for Venison") is left out where another fits the recipe's title, and
+  always when the recipe is a sweet dish (pudding, cake, fritter, dumpling, tart, custard, pancake, puff, snow, trifle,
+  souffle, blancmange, charlotte, sherbet) and the title is for none. A name the book has only as a dish served with it is not
+  found; one that is a curated food's name and the book has only served in something ("whipped cream") is that food.
+- **The unknown hold counted apart.** A found referral still passes on its named recipe's hold (the safe side, as the lead
+  kept it), but the store records why: `Referral` (12) when a named recipe contains a food of the set or the referral is not
+  found; `ReferralUnknown` (22, new) when no named recipe contains a food of the set and one is held only as unknown (a word
+  not understood, no readable line, a referral of its own). The recipe page names it "Refers to a recipe not known";
+  `gate-counts` counts it as `recipesByReferralUnknown`, apart from `recipesByReferral`. No schema change (the reason is a
+  smallint).
+- **Measured on the same read-only copy of staging as `referral/3`** (v0.3.139's flags; the catalog table from curated names
+  and USDA descriptions, without trusted aliases): of 18,907 Approved book recipes 1,363 name a recipe that is found (was
+  1,550) and 91 one that is not (was 77). Newly held per type, `referral/3` -> `referral/4` (of the latter: named recipe
+  contains / not found / named recipe only unknown): Celiac 158 -> 123 (46 / 12 / 65), Wheat 163 -> 126 (49 / 12 / 65), Milk
+  92 -> 72 (32 / 6 / 34), Egg 210 -> 163 (42 / 16 / 105), Peanut 390 -> 303 (3 / 60 / 240), Tree Nut 385 -> 299 (15 / 56 /
+  228), Soy 349 -> 278 (32 / 43 / 203), Sesame 365 -> 281 (0 / 49 / 232), Fish 367 -> 280 (6 / 59 / 215), Shellfish 384 -> 300
+  (0 / 61 / 239), Sulfite 357 -> 288 (67 / 46 / 175). Precision: on a fresh draw of 40 found referrals that newly hold (none
+  of them read before), read after the review's changes, 37 name the recipe the method means (two of them by the precedent
+  that a manner said with "as" refers and that two recipes of one name are both read; 35 counted strictly); the three wrong
+  are a sauce the recipe makes itself ("a very thick brown sauce", "make a cream sauce, using ...") and an imitation that
+  the imitation rule now leaves out. Every Approved book recipe whose `referral/3` referral `referral/4` drops or narrows was
+  listed, whatever its flags (403 recipes), and the 223 that are not the same name resolved to its plain recipe were read:
+  each is a wrong referral of `referral/3`, still held as not found, or one of seven true referrals said in words no title
+  rule reads ("one stuffed head of fresh mushroom", "as for plain cakes", "lemon sauce with egg" for Lemon Sauce--Egg,
+  "Omelettes of Herbs" for Omelette with Herbs, a variant sentence, a line's "dough of loaf bread", "if you use the bread
+  dough"), none of which opens a type today (two are held for the type by their own unknown words). The build report lists
+  them. The three Y2 recipes, 96962 and 120507 stay held, and every `br-*` golden row holds its outcome. Golden rows `br-rp-*`
+  and `br-rpr-*` in `diet-book-referral.tsv`.
+
+No schema change. The store version moves (`referral/4`): the deploy starts a whole store build beside the active one, which
+switches when complete. Operator check after it: `gate-counts` `recipesByReferral` plus `recipesByReferralUnknown` per type
+falls by about the figures above against `referral/3`, `/diet` of 139034, 57551 and 140984 still says "Refers to another
+recipe" for Milk, Egg and Egg, and `/diet` of 80422 (Eggless Rice Pudding, Egg) says "Refers to a recipe not known".
+
+### A dish used but not made, group words and period nut meats (since `cleanup2/dish-used-not-made`)
+
+The lead's decisions of 2026-12-02 on wave 40's open items, on the rule that an unknown is held for a severe type, read by
+one table of reference data, `Contents/diet-held-words.tsv` (`DietHeldWords`, `held-words/1`; its fingerprint is part of the
+store version):
+
+- **A dish the recipe uses but neither makes nor names a recipe for (decision 5).** 52006 Strawberry Cake (Whitehouse)
+  spreads its fruit "between the layers of cake" and makes no cake; `referral/4` rightly finds no referral, so the method's
+  dish word held it for Celiac Disease and Wheat Allergy (by `%cake%`) and Egg Allergy (by its meringue) and showed it to Milk
+  Allergy, by the accident of which type's patterns name a cake. A book method that uses a baked good or a custard as a food
+  (`DietHeldWords.UsedDishes`: a portion of a cake or a roll or a cake something is spread on, `DietRecipeText.Portions`, and
+  a dish word of a method sentence) while no line carries it is now unknown, with the reason `Method`, for every severe type
+  whose foods the dish ordinarily holds: the classes of its lost rows in `diet-dish-words.tsv` (at least half of the recipes
+  titled by it are flagged for the class), read over the web recipes where 20 or more carry it and over every recipe
+  otherwise; `DietHeldWordsTests` checks the table against that file. Cake, bread, bun, cookie, gingerbread, jumble, muffin,
+  roll, rusk, wafer: egg, gluten, milk, wheat; biscuit, cracker, shortcake: gluten, milk, wheat; pastry: egg, gluten, milk, soy,
+  wheat; custard: egg, milk; macaroon: egg, tree nut. The over-hold is kept small where a rule can tell: a recipe whose lines
+  give all the dish is made of makes the dish itself and is read by its lines ("Water Layer Cake" of flour, sugar and water
+  stays clear for Milk): a flour or a meal in the measure a dish is made of, never a starch, a spoonful or a flour "to
+  thicken", which thicken a filling or a glaze spread on a cake the recipe does not make; a custard's egg and its milk or
+  cream, an egg white read only as "whites" or "whites of", never the white of "white sugar" or "white wine"; a dish a referral names ("between layers of Sponge Cake" of a book with a Sponge Cake)
+  is read through that recipe; a dish word followed by a vessel, a tool or a likeness ("custard cups", "biscuit cutter",
+  "pastry bag", "wafer-like slices", "a pasty consistence"), denied ("but not pasty"), likened to ("knead like bread"), the
+  oven's earlier load ("after the bread is done"), a bit of bread that tries the fat, and cakes or rolls the method shapes the
+  recipe's own mixture into ("form into cakes"; not "into a cake mould", nor a cake "cut into small cakes") are no food. The allergy tier counts a used dish as incomplete.
+- **Seafood (decision 1).** "seafood", "sea food" and "shell fish" name the shellfish without saying which: a line or a
+  line's food that says only that is unknown, with the reason `UnknownWord`, for Shellfish Allergy and each of its members,
+  whatever food the line is linked to (119642 Roll-Ups, 119772, 81745 "cold boiled fish or shell fish"). A seafood seasoning
+  or sauce is held too (safe side), although the `%seafood%` pattern names it as an exception for Fish and Shellfish Allergy's
+  own reading. A line that also names a member ("shrimp or seafood seasoning") is read by that member's rule.
+- **An open list (decision 2).** What a line names after "or other", "and other" or "any other" is read alone
+  (`DietRecipeText.OpenTails`): "walnuts, pecans or other nuts" names Tree Nut Allergy for the single nuts it does not name,
+  and 49596's "lobster, crab, shrimp, other sea food" holds Clam, Oyster, Mussel and Scallop Allergy. A line that names a key
+  of a group no member of which is a group (Tree Nut Allergy, Shellfish Allergy) and ends its list with "etc." or "and the
+  like" (`DietRecipeText.OpenList`) names that group the same way (51512 "pumpkin, cashews, almonds, etc.").
+- **Period nut meats (decision 3).** Protose, nuttose, nuttolene, trumese, nutmese, Emprote and "Nutter" (the Battle Creek
+  foods, made of nuts, peanuts and wheat gluten) are unknown, with the reason `UnknownWord`, for Tree Nut Allergy and its
+  members, Peanut Allergy and the gluten types, whatever food the line is linked to: the corpus links protose to Fresh Coconut
+  Meat. Milk and Soy Allergy do not read them.
+- **Which types hold a word.** A type holds a word of the table when its criteria read one of the word's classes
+  (`BrandedConsensus.Reads`); a member type whose criteria read no class (Walnut Allergy, Shrimp Allergy) holds what its
+  nearest group type reads (Tree Nut Allergy, Shellfish Allergy; not Nut Allergy, whose member Tree Nut Allergy is itself a
+  group). No type name appears in the code.
+
+Every rule only adds holds: no hold is taken away, so no miss opens. Versions: `held-words/1`, `recipe-text/13` (open tails,
+portions, the flour and egg lines), `diet-type-groups/2` (the open-list group reading). No schema change.
+
+**Measured on the read-only corpus copy** (the export of staging after checkpoint 13, books with their lines, foods and
+methods; the catalog from curated names and USDA descriptions, without trusted aliases), by building the store in memory
+for the 18,907 Approved book recipes and the 1,402 recipes of production's judged-hold file (its 95 web recipes from the
+file's evidence line), before and after: no (type, recipe) pair held before is shown after. Newly held Approved book recipes
+per type: Milk 77, Egg 85, Soy 31 (pastry), single nuts 9 to 11 (macaroons and the nut meats), Tree Nut and Peanut 4, Celiac,
+Wheat and Gluten Sensitivity 2, the shellfish types 0; the review's three narrowings of what makes a dish (a custard's egg
+and milk, a thickening flour, a cake mould or a cake cut up) add 37 pairs on 29 recipes over the corpus loaded (Egg 16, Soy
+13, Milk 5, Celiac, Wheat and Gluten Sensitivity 1: pies lined with pastry the lines do not make, toast served with a soup
+thickened by a spoonful of flour, a cornstarch filling spread between layers of cake) and take none away. Of the judged file's 12,503 pairs the rules now hold 12,449 by
+themselves (12,237 before, in the same build); the 54 left rest on the judged rows alone: "ground nuts" (four recipes, read as
+groundnuts, peanuts, for the single tree nuts), "trail mix" (62309) and "butter the size of a small nut" (100134, no nut).
+The judged holds therefore stay loaded.
+
+Operator check after the deploy (the store version moves, so a whole store is built beside the active one and switches when
+complete): `/diet` of 52006 says "Named in the method" (reason `Method`) for Milk Allergy; 119642, 119772 and 81745 are held
+for every shellfish type and 49596 for Clam and Oyster Allergy with no judged row needed; a protose recipe (97324) is held for
+Celiac Disease and Peanut Allergy; and, on the staging copy only, the judged-file check of "Group types, a lost paste and a
+bare meal" step 4 leaves about the 54 pairs above open.

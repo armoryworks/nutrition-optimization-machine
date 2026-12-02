@@ -34,6 +34,7 @@ namespace Nom.Orch.Services
         public const string LineChangeType = "LinkRecheckLine";
         public const string WithdrawRun = "withdraw";
         public const string NamesRun = "names";
+        public const string NutMeatsRun = "nut-meats";
         public const string CreatedProperty = "Created";
         public const string AliasProperty = "Alias";
 
@@ -1036,13 +1037,16 @@ namespace Nom.Orch.Services
         /// has a trusted one of that name or the run gave it one (<paramref name="trusted"/>), so a
         /// dry run counts it once as its apply does; and only when the gate accepts the wording for
         /// that food and it adds no restricted food's word to it (<see cref="LinkRecheckRules.MayAlias"/>),
-        /// counted <c>aliasesRefused</c> otherwise.
+        /// counted <c>aliasesRefused</c> otherwise. A target the nut-meats rule names (<see cref="NutMeatLines.Tier"/>)
+        /// needs only the second: the gate holds "nut meats" on Mixed Nuts for the word "meat" and the lead "mixed", which
+        /// the rule accounts for, and without the alias every import and rebuild of the wording would follow the applied
+        /// model link back to the coconut.
         /// </summary>
         private async Task TrustOnTargetAsync(Decided d, long target, HashSet<(long, string)> trusted, DateTime stamp, long personId, LinkRecheckResult result, bool apply, GateCatalog catalog, CancellationToken cancellationToken)
         {
             var name = d.Group.Wording.Length > 511 ? d.Group.Wording[..511] : d.Group.Wording;
             if (!trusted.Add((target, name))) return;
-            if (!LinkRecheckRules.MayAlias(name, d.Verdict.Target!.Food, catalog))
+            if (d.Verdict.Target!.Tier == NutMeatLines.Tier ? LinkRecheckRules.RestrictedWords(name, d.Verdict.Target.Food).Count > 0 : !LinkRecheckRules.MayAlias(name, d.Verdict.Target.Food, catalog))
             {
                 result.AliasesRefused++;
                 return;
@@ -1502,6 +1506,183 @@ namespace Nom.Orch.Services
             return result;
         }
 
+        public async Task<LinkRecheckResult> RelinkNutMeatsAsync(bool apply = false, int sampleSize = 50, CancellationToken cancellationToken = default)
+        {
+            var result = new LinkRecheckResult { Set = NutMeatsRun, Applied = apply, Signature = NutMeatLines.Version };
+            var groupFoods = (await _db.Ingredients.AsNoTracking()
+                    .Where(i => !i.IsDeleted && i.CurationStatusId == (long)CurationStatusEnum.Curated && i.FdcId != null && i.Name.ToLower().Contains(NutMeatLines.GroupFoodName)
+                        && i.IngredientNutrients.Any(n => !n.IsDeleted))
+                    .Select(i => i.Id)
+                    .ToListAsync(cancellationToken))
+                .ToList();
+            var targets = (await _gate.GateFoodsAsync(groupFoods, cancellationToken)).Values
+                .Where(f => NutMeatLines.IsGroupFood(f.Name, f.Description) && !Nom.Data.Nutrition.PreparedFoods.IsPrepared(f.CategoryId, f.DataType, null))
+                .ToList();
+            if (targets.Count != 1)
+            {
+                result.Problem = targets.Count == 0
+                    ? "no curated food with nutrition is named \"" + NutMeatLines.GroupFoodName + "\" with a USDA entry of mixed nuts"
+                    : "more than one curated food is named \"" + NutMeatLines.GroupFoodName + "\" with a USDA entry of mixed nuts";
+                return result;
+            }
+            var target = new RecheckCandidate(NutMeatLines.Tier, targets[0], Array.Empty<GateHold>());
+
+            var lines = await LinesAsync(ScrapedLines(_db, curatedOnly: true).Where(ContainsAny(NutMeatLines.Stems)), cancellationToken);
+            var foods = new Dictionary<long, GateFood>(await _gate.GateFoodsAsync(lines.Select(l => l.FoodId).Distinct().ToList(), cancellationToken));
+            var groups = new Dictionary<(long, string), Group>();
+            foreach (var line in lines)
+            {
+                var wording = WordingOf(line.Raw);
+                if (wording.Length == 0 || line.FoodId == target.Food.Id || !foods.TryGetValue(line.FoodId, out var food) || !NutMeatLines.IsCoconut(food)
+                    || !NutMeatLines.FirstItemNamesNutMeats(wording)) continue;
+                if (NutMeatLines.Stays(wording) is { } stays)
+                {
+                    result.KeptLines[stays] = result.KeptLines.GetValueOrDefault(stays) + 1;
+                    continue;
+                }
+                if (!groups.TryGetValue((line.FoodId, wording), out var group)) groups[(line.FoodId, wording)] = group = new Group { FoodId = line.FoodId, Wording = wording };
+                group.Lines.Add(line);
+            }
+            foreach (var (foodId, wording, food) in await NutMeatWordingsWithoutLinesAsync(target.Food, cancellationToken))
+            {
+                if (groups.ContainsKey((foodId, wording))) continue;
+                groups[(foodId, wording)] = new Group { FoodId = foodId, Wording = wording, KeepWithoutLines = true };
+                foods[foodId] = food;
+            }
+
+            var guard = await DietGuardAsync(cancellationToken);
+            var decisions = groups.Values
+                .OrderByDescending(g => g.Lines.Count).ThenBy(g => g.FoodId).ThenBy(g => g.Wording, StringComparer.Ordinal)
+                .Select(g => new Decided(g, foods[g.FoodId],
+                    new RecheckVerdict(LinkRecheckRules.Move, "nut meats on a coconut (" + NutMeatLines.Version + ")", target, Array.Empty<GateHold>(), NutMeatsRun, Classes: new[] { NutMeatsRun }), null))
+                .ToList();
+            result.Groups = decisions.Count;
+            result.Lines = decisions.Sum(d => d.Group.Lines.Count);
+            foreach (var (type, recipes) in await NutMeatsLoweredAsync(decisions, guard, target.Food.Name + ", " + target.Food.Description, cancellationToken))
+                result.LoweredByName[type] = recipes;
+            Tally(result, decisions, sampleSize);
+            if (decisions.Count == 0) return result;
+
+            var stamp = NewStamp();
+            var summary = new LinkRecheckRunSummary { Set = NutMeatsRun, Stamp = stamp, Signature = NutMeatLines.Version, Groups = result.Groups };
+            long? header = null;
+            using var running = apply ? MarkRunning(stamp) : null;
+            if (apply)
+            {
+                result.Stamp = stamp;
+                header = await StartAsync(NutMeatsRun, stamp, summary, _currentUser.PersonIdOrSystem, cancellationToken);
+            }
+            await WriteAsync(decisions, stamp, result, apply, await _gate.GateCatalogAsync(cancellationToken), cancellationToken);
+            if (header != null)
+            {
+                summary.LinesMoved = result.LinesMoved;
+                summary.AliasesChanged = result.AliasesMoved + result.AliasesUntrusted + result.AliasesRemoved + result.AliasesAdded;
+                await FinishAsync(header.Value, summary, cancellationToken);
+            }
+            _logger.LogInformation("Nut meats relink ({Mode}): {Groups} wordings, {Lines} lines {Verb} to #{Target}, {Kept} lines kept",
+                apply ? "applied" : "dry run", result.Groups, result.LinesMoved, apply ? "moved" : "would move", target.Food.Id, result.KeptLines.Values.Sum());
+            return result;
+        }
+
+        /// <summary>
+        /// The nut-meat wordings a coconut holds with or without a scraped line on it: the name of a retired ingredient an
+        /// applied link merged into a live coconut (the name <see cref="RecipeLineBuilder"/> follows to the coconut), and a
+        /// model, context-less or rule-given alias on a live coconut, each when <see cref="NutMeatLines"/> moves its wording.
+        /// A wording is given only while the run has something to do for it: the coconut still holds a retirable alias of
+        /// it, or <paramref name="target"/> has no trusted alias of it yet that the restricted-word check would allow.
+        /// </summary>
+        private async Task<List<(long FoodId, string Wording, GateFood Food)>> NutMeatWordingsWithoutLinesAsync(GateFood target, CancellationToken cancellationToken)
+        {
+            var found = new HashSet<(long, string)>();
+            var holders = (await _db.Ingredients.IgnoreQueryFilters().AsNoTracking()
+                    .Where(i => i.IsDeleted && i.Name.ToLower().Contains("nut") && i.Name.ToLower().Contains("meat"))
+                    .Select(i => new { i.Id, i.Name })
+                    .ToListAsync(cancellationToken))
+                .Where(i => NutMeatLines.FirstItemNamesNutMeats(IngredientNameNormalizer.WordingKey(i.Name)))
+                .ToDictionary(i => i.Id, i => IngredientNameNormalizer.WordingKey(i.Name));
+            foreach (var chunk in holders.Keys.Chunk(1000))
+            {
+                var picks = await _db.FoodCatalogProposals.AsNoTracking()
+                    .Where(p => p.IngredientId != null && chunk.Contains(p.IngredientId.Value) && p.Field == FoodCatalogReviewService.FdcLinkField && p.Status == FoodProposalStatus.Applied)
+                    .Select(p => p.Id)
+                    .ToListAsync(cancellationToken);
+                foreach (var pickChunk in picks.Chunk(1000))
+                {
+                    foreach (var header in (await _db.AuditLogEntries.AsNoTracking()
+                            .Where(a => a.EntityType == LinkApplyJournal.EntityType && a.ChangeType == LinkApplyJournal.ChangeType
+                                && pickChunk.Contains(a.EntityId) && a.PropertyName == LinkApplyJournal.Header)
+                            .Select(a => a.OldValue)
+                            .ToListAsync(cancellationToken))
+                        .Select(LinkApplyJournal.Read<LinkApplyJournal.HeaderValue>))
+                    {
+                        if (header is { Merged: true } && holders.TryGetValue(header.Food, out var wording)) found.Add((header.Target, wording));
+                    }
+                }
+            }
+
+            var retirable = new HashSet<(long, string)>();
+            foreach (var alias in (await _db.IngredientAliases.AsNoTracking()
+                    .Where(a => !a.IsDeleted && !a.Ingredient.IsDeleted && a.AliasName.ToLower().Contains("nut") && a.AliasName.ToLower().Contains("meat"))
+                    .Select(a => new { a.IngredientId, a.AliasName, a.SourceContext })
+                    .ToListAsync(cancellationToken))
+                .Where(a => Retirable(a.SourceContext)))
+            {
+                var wording = IngredientNameNormalizer.WordingKey(alias.AliasName);
+                found.Add((alias.IngredientId, wording));
+                retirable.Add((alias.IngredientId, wording));
+            }
+
+            var trustedOnTarget = (await _db.IngredientAliases.AsNoTracking()
+                    .Where(a => a.IngredientId == target.Id && !a.IsDeleted)
+                    .Select(a => new { a.AliasName, a.SourceContext })
+                    .ToListAsync(cancellationToken))
+                .Where(a => IngredientAliasTrust.IsTrusted(a.SourceContext))
+                .Select(a => a.AliasName)
+                .ToHashSet(StringComparer.Ordinal);
+            var foods = await _gate.GateFoodsAsync(found.Select(f => f.Item1).ToList(), cancellationToken);
+            return found
+                .Where(f => f.Item1 != target.Id && f.Item2.Length > 0 && foods.TryGetValue(f.Item1, out var food) && !food.Deleted
+                    && NutMeatLines.Moves(f.Item2, food)
+                    && (retirable.Contains(f) || (!trustedOnTarget.Contains(f.Item2.Length > 511 ? f.Item2[..511] : f.Item2) && LinkRecheckRules.RestrictedWords(f.Item2, target).Count == 0)))
+                .OrderBy(f => f.Item1).ThenBy(f => f.Item2, StringComparer.Ordinal)
+                .Select(f => (f.Item1, f.Item2, foods[f.Item1]))
+                .ToList();
+        }
+
+        /// <summary>
+        /// The recipes per restriction type the nut-meats move lowers, each recipe counted once: the types the diet guard reads
+        /// lowered for the recipe's moving lines off their coconut onto <paramref name="targetText"/>, less every type a line the
+        /// recipe keeps still reads (by its food's name, USDA description or its own text: a kept coconut line keeps Coconut
+        /// Allergy).
+        /// </summary>
+        private async Task<Dictionary<string, int>> NutMeatsLoweredAsync(List<Decided> decisions, RecheckDietGuard guard, string targetText, CancellationToken cancellationToken)
+        {
+            var moving = decisions.SelectMany(d => d.Group.Lines.Select(l => (Decided: d, Line: l))).ToList();
+            var places = moving.Select(m => (m.Line.RecipeId, m.Line.FoodId, m.Line.SortOrder)).ToHashSet();
+            var kept = new List<RLine>();
+            foreach (var chunk in moving.Select(m => m.Line.RecipeId).Distinct().Chunk(1000))
+            {
+                kept.AddRange((await _db.RecipeIngredients.AsNoTracking()
+                        .Where(ri => chunk.Contains(ri.RecipeId) && !ri.IsDeleted && (ri.LineKind == null || ri.LineKind == RecipeIngredientLineKind.Ingredient))
+                        .Select(ri => new RLine(ri.RecipeId, ri.IngredientId, ri.SortOrder, ri.RawLine))
+                        .ToListAsync(cancellationToken))
+                    .Where(l => !places.Contains((l.RecipeId, l.FoodId, l.SortOrder))));
+            }
+            var keptFoods = await _gate.GateFoodsAsync(kept.Select(l => l.FoodId).Distinct().ToList(), cancellationToken);
+            var keptByRecipe = kept.ToLookup(l => l.RecipeId);
+
+            var lowered = new Dictionary<string, int>(StringComparer.Ordinal);
+            foreach (var recipe in moving.GroupBy(m => m.Line.RecipeId))
+            {
+                var types = recipe.GroupBy(m => m.Decided)
+                    .SelectMany(d => guard.Lowered(d.Key.Food, targetText, d.Select(m => m.Line.Raw).ToList()))
+                    .ToHashSet(StringComparer.Ordinal);
+                types.RemoveWhere(type => keptByRecipe[recipe.Key].Any(l => keptFoods.TryGetValue(l.FoodId, out var food) && guard.Reads(food, type, new[] { l.Raw })));
+                foreach (var type in types) lowered[type] = lowered.GetValueOrDefault(type) + 1;
+            }
+            return lowered;
+        }
+
         public async Task<LaneQualifyVerdict> AuditAndEvaluateAsync(string set, IReadOnlyList<string> faults, ILaneAuditor? auditor, ILaneAuditCheck? check, CancellationToken cancellationToken = default)
         {
             var reasons = faults.ToList();
@@ -1547,7 +1728,7 @@ namespace Nom.Orch.Services
             var undone = (await _db.AuditLogEntries.AsNoTracking().Where(a => a.EntityType == EntityType && a.ChangeType == UndoChangeType)
                     .Select(a => a.OldValue).ToListAsync(cancellationToken))
                 .ToHashSet(StringComparer.Ordinal);
-            foreach (var set in LinkRecheckRules.AllSets.Concat(LinkRecheckRules.CandidateClasses.Select(LinkRecheckRules.CandidateTier)).Append(WithdrawRun).Append(NamesRun))
+            foreach (var set in LinkRecheckRules.AllSets.Concat(LinkRecheckRules.CandidateClasses.Select(LinkRecheckRules.CandidateTier)).Append(WithdrawRun).Append(NamesRun).Append(NutMeatsRun))
             {
                 var last = await _db.AuditLogEntries.AsNoTracking()
                     .Where(a => a.EntityType == EntityType && a.ChangeType == RunChangeType && a.PropertyName == set)

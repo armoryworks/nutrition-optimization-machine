@@ -60,7 +60,7 @@ namespace Nom.Orch.Services.Support
         public const string Superseded = "superseded";
 
         /// <summary>The rule version a build is made under: a change builds a new build beside the active one.</summary>
-        public static string Version => string.Join(';', StoreVersion, DietPatternRule.Version, StatementLabelTerms.Version, DietDishes.Version, DietVocabulary.Version, DietFoodWords.Version, DietRecipeText.Version, DietTypeCoverage.Version, DietMeasureWords.Version, AliasNaming.Version, AlcoholLineContext.Version, IngredientStatementReader.Version, BrandedConsensus.Signature, DietDishWords.Signature, IngredientLineParser.ReferralSignature, DietSecondGate.StoreEntry, DietAllergyTier.StoreEntry);
+        public static string Version => string.Join(';', StoreVersion, DietPatternRule.Version, StatementLabelTerms.Version, DietDishes.Version, DietVocabulary.Version, DietFoodWords.Version, DietRecipeText.Version, DietTypeCoverage.Version, DietTypeGroups.Version, DietMeasureWords.Version, AliasNaming.Version, AlcoholLineContext.Version, IngredientStatementReader.Version, BrandedConsensus.Signature, DietDishWords.Signature, DietHeldWords.Signature, IngredientLineParser.ReferralSignature, DietSecondGate.StoreEntry, DietAllergyTier.StoreEntry);
 
         /// <summary>The criteria of a set as the gate reads them, without the rule version.</summary>
         public static string CriteriaText(IEnumerable<DietDataCriterion> criteria) =>
@@ -293,7 +293,7 @@ namespace Nom.Orch.Services.Support
                 {
                     var held = flags.Where(f => f.SetId == set.Id).Select(f => f.RecipeId).ToHashSet();
                     foreach (var f in flags.Where(f => f.SetId == set.Id && f.Reason is DietFlagReason.Title or DietFlagReason.Method or DietFlagReason.UnknownWord or DietFlagReason.FoodWord or DietFlagReason.Referral or DietFlagReason.SecondUnread or DietFlagReason.SecondReader or DietFlagReason.Judged
-                        or DietFlagReason.AllergyWords or DietFlagReason.AllergyIncomplete or DietFlagReason.AllergyNotSecondRead or DietFlagReason.ThirdUnread or DietFlagReason.ThirdReader or DietFlagReason.AllergyLinkWords))
+                        or DietFlagReason.AllergyWords or DietFlagReason.AllergyIncomplete or DietFlagReason.AllergyNotSecondRead or DietFlagReason.ThirdUnread or DietFlagReason.ThirdReader or DietFlagReason.AllergyLinkWords or DietFlagReason.ReferralUnknown))
                         textHeld[(type, f.RecipeId)] = (f.Reason, f.CriterionId);
                     held.UnionWith(recipes.Where(id => !decided.Contains(id)));
                     if (held.Count > 0) unknown[type] = held;
@@ -328,12 +328,13 @@ namespace Nom.Orch.Services.Support
     /// <param name="RecipesByMethod">Of the unknown recipes, those a book recipe's method holds (<see cref="DietFlagReason.Method"/>).</param>
     /// <param name="RecipesUnknownWord">Of the unknown recipes, those with a line no curated food decides that names a word the set does not understand (<see cref="DietFlagReason.UnknownWord"/>): the work list the wording and link lanes shrink.</param>
     /// <param name="RecipesByFoodWord">Of the flagged recipes, those a line's word flags that the curated catalog knows only on foods the set flags, or a processing kind (<see cref="DietFlagReason.FoodWord"/>).</param>
-    /// <param name="RecipesByReferral">Of the unknown recipes, those a line sends to another recipe or page of the book (<see cref="DietFlagReason.Referral"/>).</param>
+    /// <param name="RecipesByReferral">Of the unknown recipes, those a line sends to another recipe or page of the book, or whose method names a recipe of the book that it does not hold or that contains a food of the set (<see cref="DietFlagReason.Referral"/>).</param>
     /// <param name="RecipesNotReadBySecondReader">Of the unknown recipes, those the rules find clear and the second reader's pair has not read yet (<see cref="DietFlagReason.SecondUnread"/>, while its gate setting is on).</param>
     /// <param name="RecipesHeldBySecondReader">Of the unknown recipes, those the rules find clear and a stored reading of the pair does not call clearly free (<see cref="DietFlagReason.SecondReader"/>).</param>
     /// <param name="RecipesJudged">Of the flagged recipes, those people judged to hold a food of the type while the rules do not flag them (<see cref="DietFlagReason.Judged"/>).</param>
+    /// <param name="RecipesByReferralUnknown">Of the unknown recipes, those whose method names a recipe of the book that holds no food of the set but is itself held as unknown (<see cref="DietFlagReason.ReferralUnknown"/>): the price of passing that hold on.</param>
     public sealed record DietStoredTypeCount(long TypeId, string Name, string Reading, int Severity, bool Severe, long SetId, string State, int Foods, int RecipesByFood, int RecipesByText, int RecipesUnknown, int RecipesNotDecided, int RecipesHeld, int RecipesHeldOnlyForUnknown,
-        int RecipesNoLine, int RecipesUnknownFood, int RecipesByTitle, int RecipesByMethod, int RecipesUnknownWord = 0, int RecipesByFoodWord = 0, int RecipesByReferral = 0, int RecipesNotReadBySecondReader = 0, int RecipesHeldBySecondReader = 0, int RecipesJudged = 0);
+        int RecipesNoLine, int RecipesUnknownFood, int RecipesByTitle, int RecipesByMethod, int RecipesUnknownWord = 0, int RecipesByFoodWord = 0, int RecipesByReferral = 0, int RecipesNotReadBySecondReader = 0, int RecipesHeldBySecondReader = 0, int RecipesJudged = 0, int RecipesByReferralUnknown = 0);
 
     /// <summary>The count of every set of the active build over the live recipes, with the build it was read from; <see cref="Types"/> is empty before the first build is complete.</summary>
     public sealed record DietStoredCountsReport(int Recipes, long? BuildId, string? Version, DateTime? CompletedAt, DateTime? LastCycleAt, IReadOnlyList<DietStoredTypeCount> Types);
@@ -387,7 +388,7 @@ namespace Nom.Orch.Services.Support
                     Unknown(DietFlagReason.NoLine), Unknown(DietFlagReason.UnknownFood), Unknown(DietFlagReason.Title), Unknown(DietFlagReason.Method), Unknown(DietFlagReason.UnknownWord),
                     mine.Where(f => f.Verdict == DietVerdict.Contains && f.Reason == DietFlagReason.FoodWord).Sum(f => f.Count), Unknown(DietFlagReason.Referral),
                     Unknown(DietFlagReason.SecondUnread), Unknown(DietFlagReason.SecondReader),
-                    mine.Where(f => f.Verdict == DietVerdict.Contains && f.Reason == DietFlagReason.Judged).Sum(f => f.Count)));
+                    mine.Where(f => f.Verdict == DietVerdict.Contains && f.Reason == DietFlagReason.Judged).Sum(f => f.Count), Unknown(DietFlagReason.ReferralUnknown)));
 
                 int Unknown(DietFlagReason reason) => mine.Where(f => f.Verdict == DietVerdict.Unknown && f.Reason == reason).Sum(f => f.Count);
             }
