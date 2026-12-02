@@ -26,7 +26,7 @@ namespace Nom.Orch.Services.Support
     /// </summary>
     public static class DietHeldWords
     {
-        public const string Version = "held-words/1";
+        public const string Version = "held-words/2";
         public const string Resource = "Nom.Orch.Contents.diet-held-words.tsv";
 
         public const string GroupKind = "group";
@@ -127,11 +127,17 @@ namespace Nom.Orch.Services.Support
         private static string DishWords() => @"(?:" + string.Join("|", All.Where(r => r.Kind == DishKind).Select(r => Regex.Escape(r.Word))) + @")(?:e?s)?";
 
         private static readonly Lazy<Regex> NoFood = new(() => new Regex(
-            @"(?<![\p{L}])" + DishWords() + @"(?:[\s-]+(?:" + string.Join("|", DietBookReferral.Vessels.Where(v => v is not ("shell" or "case")).Concat(new[] { "sheet", "brush", "blender", "rack", "paper", "cloth", "oven", "knife", "board", "ring", "grate", "consistency", "consistence", "texture", "like" }).Distinct().Select(Regex.Escape)) + @")(?:e?s)?|-like)(?![\p{L}])"
+            @"(?<![\p{L}])" + DishWords() + @"(?:[\s-]+(?:" + string.Join("|", DietBookReferral.Vessels.Where(v => v is not ("shell" or "case")).Concat(new[] { "sheet", "brush", "blender", "rack", "paper", "cloth", "oven", "knife", "board", "ring", "grate", "consistency", "consistence", "texture", "like", "syringe" }).Distinct().Select(Regex.Escape)) + @")(?:e?s)?|-like)(?![\p{L}])"
             + @"|(?<![\p{L}])like\s+(?:a\s+|an\s+|the\s+)?(?:[\p{L}-]+\s+)?" + DishWords() + @"(?![\p{L}])"
             + @"|(?<![\p{L}])not\s+(?:too\s+)?" + DishWords() + @"(?![\p{L}])"
             + @"|(?<![\p{L}])after\s+(?:the\s+)?" + DishWords() + @"\s+(?:is|are|has|have|was|were|comes?|came)(?![\p{L}])",
             RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled));
+
+        private static readonly Regex FatTried = new(@"(?<![\p{L}])(?:test|tests|tested|testing)(?![\p{L}])", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled);
+
+        private static readonly Regex WaferSheet = new(@"(?<![\p{L}])rice[\s-]+wafers?(?![\p{L}])|(?<![\p{L}])wafer[\s-]+sheets?(?![\p{L}])|(?<![\p{L}])(?:lay|lays|laid|drop|drops|dropped|put|puts|place|places|placed|set|sets|bake|bakes|baked)(?![\p{L}])[^.;]{0,60}?(?<![\p{L}])(?:on|upon|onto)\s+(?:the\s+|sheets?\s+of\s+)?wafers?(?![\p{L}])", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled);
+
+        private static readonly Regex Baked = new(@"(?<![\p{L}])(?:bake|bakes|baked|baking|oven)(?![\p{L}])", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled);
 
         private static readonly Regex FatTest = new(@"(?<![\p{L}])(?:bit|piece|cube|crumb|morsel|slice)s?\s+of\s+bread(?![\p{L}])", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled);
 
@@ -147,7 +153,9 @@ namespace Nom.Orch.Services.Support
         /// a tool or a likeness follows it ("biscuit cutter", "custard cups", "pastry bag", "a pasty consistence", "wafer-like
         /// slices"), where it is denied ("until tender but not pasty"), where the method likens something to it ("knead like
         /// bread"), where it is the oven's earlier load ("after the bread is done"), where a bit of bread tries the heat of the
-        /// fat, and where the method shapes the recipe's own mixture into cakes or rolls ("form into cakes", whose cakes are then
+        /// fat (a sentence that browns it in fat or says it tests: "To test Crisco, heat until a crumb of bread becomes a golden
+        /// brown"), where a baked mixture is laid or dropped on wafers or rice wafers, the edible paper it bakes on (staging
+        /// checkpoint 15, A3: 106532 by its "biscuit syringe", 28729, 48614, 141405), and where the method shapes the recipe's own mixture into cakes or rolls ("form into cakes", whose cakes are then
         /// the recipe's own; never a cake's tin or mould, nor a cake cut into small cakes). A dish is made by the recipe when its
         /// lines name all it is made of (<see cref="Row.Made"/>: a custard's egg and milk), and its lines are then read instead.
         /// In the order found, each once.
@@ -161,11 +169,12 @@ namespace Nom.Orch.Services.Support
                 if (!carried.Contains(word) && Dishes.Value.TryGetValue(word, out var row) && !found.Contains(word) && !Made(row, rawLines)) found.Add(word);
             }
             var read = NoFood.Value.Replace(DietPatternRule.Fold(method), " ");
+            if (Baked.IsMatch(read)) read = WaferSheet.Replace(read, " ");
             var own = Shaped.Matches(read).Select(m => DietFoodWords.Normal(m.Groups[1].Value)).ToHashSet(StringComparer.Ordinal);
             foreach (var sentence in DietRecipeText.Sentences(read, title, rawLines))
             {
                 var folded = NoFood.Value.Replace(DietPatternRule.Fold(sentence), " ");
-                if (HotFat.IsMatch(folded)) folded = FatTest.Replace(folded, " ");
+                if (HotFat.IsMatch(folded) || FatTried.IsMatch(folded)) folded = FatTest.Replace(folded, " ");
                 foreach (var portion in DietRecipeText.Portions(folded)) Add(DietFoodWords.Normal(portion));
                 foreach (var word in DietFoodWords.MethodWords(folded, carried)) Add(word);
             }

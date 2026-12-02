@@ -845,7 +845,7 @@ namespace Nom.Api.Tests.Services
             RowsAnywhere(db, Own).Should().BeEmpty("no wording of a purged recipe that no other recipe uses is left in any table (staging checkpoint 7, S20: 24 proposals and 13 food names)");
             RowsAnywhere(db, "avocado and cilantro for topping").Should().BeEmpty();
             var heldFood = await db.Ingredients.SingleAsync(i => i.Id == x.HeldFood);
-            heldFood.Name.Should().Be("avocado and cilantro", "a food a household holds keeps a name, by its food words");
+            heldFood.Name.Should().Be("avocado cilantro", "a food a household holds keeps a name, by its food words, and a name the purge gives holds no word of grammar (staging checkpoint 15, A7)");
             (await db.Ingredients.IgnoreQueryFilters().SingleAsync(i => i.Id == x.OwnFood)).Name.Should().StartWith(RecipeRemovalService.PurgedValuePrefix);
             (await db.IngredientAliases.IgnoreQueryFilters().AnyAsync(a => a.IngredientId == x.OwnFood)).Should().BeFalse();
             (await db.FoodCatalogProposals.CountAsync(p => p.CurrentValue!.StartsWith(RecipeRemovalService.PurgedValuePrefix))).Should().Be(3);

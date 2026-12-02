@@ -303,7 +303,7 @@ namespace Nom.Api.Tests.Services.MealPlan
         [Fact]
         public void A_new_reading_of_groups_is_a_new_version_of_the_store()
         {
-            DietGateStore.Version.Split(';').Should().Contain(new[] { DietTypeGroups.Version, "recipe-text/13" });
+            DietGateStore.Version.Split(';').Should().Contain(new[] { DietTypeGroups.Version, DietRecipeText.Version });
         }
     }
 }

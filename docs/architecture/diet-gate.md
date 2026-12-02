@@ -1684,6 +1684,56 @@ the rule holds by itself. The store version moves (`diet-type-groups/1`,
 `recipe-text/12`): the first cycle after the deploy builds a whole store beside the active one and switches to it when it is
 complete. No schema change.
 
+## A step that writes aliases or names changes no other recipe (staging checkpoint 15, A4 and A6; `cleanup2/store-side-effects`)
+
+**A4.** The nut-meats relink (`nut-meats/1`) gives 21 trusted aliases to Mixed Nuts ("pounded nut meats", "nut meats,
+pounded to a paste" ...). The store's vocabulary of understood words is built from the curated foods' names, USDA
+descriptions and trusted aliases, so those aliases taught it "pounded", and lines such as "pounded mace", "4 pounded cloves",
+"chicken breasts, pounded thin" and "ice, pounded fine" in 111 recipes the relink does not touch stopped counting as unknown
+in every severe set (26 Approved). It is checkpoint 14's Z7 kind (a catalog write moving the vocabulary), now from a link
+re-check. Two changes close it, by rule and by a check, not by the 111 pairs:
+
+- **State words are understood by rule** (`DietFoodWords.StateWords`, `diet-food-words/6`): pounded, bruised, pulverized
+  and pulverised, slivered, snipped, riced, sieved, scalded, flattened, shucked, husked, sectioned, segmented. They say what a
+  cook did to a food's shape, texture or temperature and add nothing to it. A line drops them as it drops its line words
+  (`Contents/diet-line-words.tsv`, whose derivation needs a word beside 20 curated foods and so missed the rare ones), a method
+  never names a food by them, and the vocabulary's table never holds them, whatever food name, description, alias or frozen
+  reading carries them; so a step that writes an alias holding one does not change how any other line is read. A word of the
+  list names no food alone, no severe criterion or vocabulary term reads it, it is no kind's treatment word ("dried" is), no
+  held, dish, composite, method or spelling word, and no curated food's name or USDA description holds it
+  (`DietFoodWordsTests` checks the list against every such table). A word that says something was added ("buttered",
+  "floured", "creamed", "breaded"), a dish was made ("mashed", "whipped", "scalloped", "smashed", a lost-dish word for milk) or
+  that names a food ("ground nuts") is never one. A line whose only food word was a state word ("pounded") names no food and
+  stays unknown.
+- **Every step that writes aliases or food names lists what it would change elsewhere.** `DietGateStoreBuilder.SideEffectsAsync`
+  reads the active build's sets and facts and takes each set's reading twice by the store's own rules: as the catalog stands,
+  and with the step laid over it (`DietCatalogOverlay`: the aliases it adds and removes, the names it gives, the lines it
+  moves), the facts of the foods it writes decided again as a cycle would decide them (`FreshFacts`, the computation
+  `DecideFoodsAsync` stores). It reads the recipes on a food the step writes or on a wording whose group moves and, when a
+  word's reading moves for some severe set (a word the vocabulary learns or forgets, or whose class, form or hold in a method
+  moves), every recipe whose lines, line foods' names, book title or method (any recipe's when the allergy tier is on) hold
+  the word, with the book recipes that refer to any of them. The answer (`sideEffects`) gives the (set, recipe) pairs outside
+  the recipes whose lines the step moves whose verdict or reason moves (`pairs`, `byType` as recipes per type,
+  `approvedRecipes`, the first 200 in `sample` with the reading before and after), the moved words (`words`) and the pairs
+  that move only through a found referral to a recipe whose lines the step moves (`throughReferral`, a part of `pairs`, since
+  such a recipe is outside the step's own too). Nothing is written. The expected answer is none, and the operator stops on any.
+  It covers the link re-check family through its one writer (`LinkRecheckService.WriteAsync`): the nut-meats relink's dry run
+  and apply (an apply with any pair, or when the check could not run (`checked` false), applies nothing and says why in
+  `problem`), every re-check set's dry run that is no lane run, and the catalog-name check's dry run (its
+  renames). Not covered, with their own proofs: the purge (`IngredientDietFreeze`, "What a purge took off a food that stays"),
+  the verified wording loads (a wording row changes groups, which the cycle after it reads), the link lane's apply (paused) and
+  a person's edit in Admin.
+
+**A6.** The food a passed-on unknown hold cites (reason `ReferralUnknown`) moved from cycle to cycle (31303 "Three Good-Sized
+Cakes": Rye Bread #279899, then unsweetened chocolate #30872, with each retention apply, undo and purge). A cycle over the
+changes loaded the catalog of its scope's own lines only, so a named recipe outside the scope was read with every line on no
+known food, by its words, and its first unknown line was another than a whole cycle's. Such a cycle now loads the foods of the
+named recipes' lines too, so the cited food is the one a whole cycle cites (`DietBookReferralTests`). Within one cycle,
+different sets may still cite different foods: each set cites the first line or food that holds it.
+
+The store version moves (`diet-food-words/6`): the first cycle after the deploy builds a whole store beside the active one and
+switches to it when complete. That build releases what the state words held by themselves; see the operator step below.
+
 ## Golden set
 
 `diet-gate.tsv` (see `golden-sets.md`): one food with its aliases and sources and one recipe line on
@@ -1717,6 +1767,10 @@ and keep pearl barley by "grains of pearl barley", an "arrowroot or flour" line,
 Mixed Nuts and a "chopped nuts" line on Walnuts out of the single-nut allergies and a "shellfish stock" line out of Shrimp
 Allergy, and offer walnuts to Pistachio Allergy and crab to Shrimp Allergy; the test adds the default types a row's restriction
 is grouped with (`DietTypeGroups` over the defaults, severity 5 read as an allergy), so a group and its members are present.
+Rows dg-oh42-01 to dg-oh42-08 (staging checkpoint 15, A3, and the fourth lead note of 2026-12-02) offer Cooked Oatmeal to
+Walnut Allergy, Farina to Peanut Allergy and "toasted pine nuts" on a piñon food to Pistachio Allergy, and keep Farina out of
+Tree Nut Allergy, a mixture of named nuts on Mixed Nuts out of Cashew Allergy, "ground nuts" out of Almond Allergy, "trail
+mix" out of Walnut Allergy and "trail mix with almonds" on Almonds out of Peanut Allergy.
 
 `diet-coverage.tsv` (`GoldenDietCoverageTests`): the severe types measured on a judged sample, see the
 checkpoint 5 section above.
@@ -2407,3 +2461,115 @@ complete): `/diet` of 52006 says "Named in the method" (reason `Method`) for Mil
 for every shellfish type and 49596 for Clam and Oyster Allergy with no judged row needed; a protose recipe (97324) is held for
 Celiac Disease and Peanut Allergy; and, on the staging copy only, the judged-file check of "Group types, a lost paste and a
 bare meal" step 4 leaves about the 54 pairs above open.
+
+### State words and the side-effect check (since `cleanup2/store-side-effects`)
+
+1. **Before the deploy, on the staging copy**, take the (set, recipe, verdict, reason) snapshot of the active build, as the
+   checkpoints do.
+2. Deploy. The store version moves (`diet-food-words/6`), so a whole store is built beside the active one; after the switch,
+   take the snapshot again and compare. Expected: no pair is newly held; the pairs released are those held only by a line
+   whose only unknown word was a state word (about the 112 recipes of checkpoint 15's relink release that hold "pounded" or
+   "pulverized", 8 of them Approved, for every severe set, with the nut sets joining, and the recipes with "bruised",
+   "scalded", "sieved", "riced", "slivered" and the like on a line read by its words: of the 99,216 book recipes of the
+   checkpoint 15 export, 774 hold such a line on a food that is no curated food's name). Record the count per type and the
+   Approved among them, and read the released recipes for a miss: a state word adds nothing, so a recipe released is read by
+   the same other words that clear a line without it.
+3. **Nut-meats relink:** `POST /api/FoodCatalog/link-recheck/nut-meats?apply=false&sampleSize=200` now answers `sideEffects`.
+   Expect `checked` true and `pairs` 0 (no word of the 21 aliases moves a reading once "pounded" is a state word). Stop on any
+   pair; the apply refuses then too, with `problem` saying so. On `checked` false, `problem` says why (no active build of the
+   store's version, or its sets not yet the criteria's): wait for the cycle and run the dry run again.
+4. Any re-check set's dry run and the catalog-name check's dry run answer `sideEffects` the same way; stop on any pair before
+   applying.
+
+### Vacuum of the store's tables and the write log's size (staging checkpoint 15, A9)
+
+`plan."DietRecipeFlag"` is the store's largest table (about 1.6 GB with 7 million rows on the checkpoint 15 copy). A
+`VACUUM (ANALYZE)` of it starts a parallel index vacuum (`max_parallel_maintenance_workers` is 2), which fails in the
+database container's 64 MB `/dev/shm` with "could not resize shared memory segment ... No space left on device". Vacuum
+it with `VACUUM (ANALYZE, PARALLEL 0) plan."DietRecipeFlag"` (5 s there), or `SET max_parallel_maintenance_workers = 0`
+first in the session; vacuum the other tables one at a time. The write log `plan."DietGateWrite"` is drained by every
+changes cycle, but a writer that touches many foods (a purge's renames, a sweep, a relink) leaves its dead rows behind:
+after the purge of 8,990 recipes it held 507 MB with 0 live rows. That is dead space, not a backlog; check
+`SELECT count(*) FROM plan."DietGateWrite"` is 0 after the next changes cycle, then `VACUUM (ANALYZE) plan."DietGateWrite"`.
+
+### Over-holds of the group, dish and meal rules; ground nuts, trail mix, one list of products (since `cleanup2/over-holds-42`)
+
+Staging checkpoint 15 (A1, A3) and the fourth lead note of 2026-12-02. Every change is by rule, with the finding's recipes as
+tests (`DietOverHoldsTests`) and golden rows `dg-oh42-01` to `-08`:
+
+- **A bare meal on any line (A1).** 48632 SEED CAKE (6) of Dr. Allinson's book was shown for Celiac Disease and Wheat
+  Allergy: its "twice their weight in meal" sits on Fine Yellow Cornmeal, and the bare-meal reading passed over lines a lane
+  had given a kind of no food (note, instruction, equipment; the line lanes give such kinds to food lines: "pepper and salt"
+  as a note, "buttered bread" as an instruction). `DietRecipeText.BareMeal` now reads every line of a book recipe, whatever its
+  kind, and whatever food it is linked to. On the in-memory corpus copy the Allinson line is held by the earlier rule too, so
+  the kind is the likely cause on staging, not a proven one; the judged row stays loaded until a checkpoint shows 48632 held
+  by the rule alone.
+- **A book's bare meal is corn meal when the book names corn meal nine times in ten (A3).** `DietRecipeText.CornMealBook` also
+  takes a book whose lines name corn meal ("corn meal", "Indian meal", "maize meal", "cornmeal") at least ten times and in at
+  least nine in ten of the meals of a grain they name: Housekeeping in Old Virginia (19 corn meals, one "unbolted wheat meal")
+  and Lea's Domestic Cookery (29 corn and Indian meals, one oatmeal, one "com meal"). Their egg breads, batter cakes, pones,
+  journey cakes and fried oysters "dipped in meal" are corn dishes. A book whose other grain meals are more than one in ten
+  (Aunt Caroline's Dixieland, Things Mother Used to Make, Alcott's Vegetable Diet) keeps its bare meal unknown: the over-holds
+  of 129164 and 29111 stay, as the rule cannot tell their meal.
+- **What a group passes to its members (A3).** A group set's fact of a food passes to its members only when it is the group's
+  own reading of the food (its name, description, aliases, category or contents: Mixed Nuts, nut butter, chestnuts, acorns,
+  crayfish) or a consensus that the food usually holds the group's foods (Trail Mix); an unknown the branded consensus gave
+  only because the food's category is read (Farina, Crisp Rice Cereal, Corn Flakes, Shredded Wheat: a few breakfast cereals
+  of the category name tree nuts) does not, nor a split whose makers state the group's class in fewer than one in five of the
+  statements read (`GroupSplitShare`; Cooked Oatmeal, 19 of 118, the flavoured oatmeals). The group itself still holds them.
+  A split of at least that share (Granola, 195 of 388; Macaroons, 16 of 69; brownies, 8 of 38) still passes: its food's own
+  recipe commonly holds some of the group's foods, which may be any member's (60601, a granola, was judged right at
+  checkpoint 15). Almond Allergy reads the tree nut class of the consensus by its own probe word, so it keeps its own unread
+  facts on the cereals.
+- **A line that names its member (A3).** A member set does not hold a line by a fact its food took from a group when every
+  line on that food names members of each group the set belongs to and nothing of the group once those members' words are
+  taken out (`DietGateStoreBuilder.MemberFoodsOf`, `GroupRules.NamesMembersOnly`): "⅓ cup toasted pine nuts" on Roasted Shelled
+  Piñon Nuts (a food Tree Nut Allergy holds and Pine Nut Allergy's `%pine nut%` misses) is no longer held for Pistachio or
+  Cashew Allergy, nor "1 cup brazil nuts" on the dried brazilnuts (one word, which `%brazil nut%` misses) for the other single
+  nuts; Pine Nut and Brazil Nut Allergy hold them by the line. A line that names nuts of a mixture beside the nuts it lists
+  ("chopped nuts (pistachios, walnuts, almonds, pecans, or a mixture)", 39960, A2) keeps the group's fact for the nuts it
+  does not name, since its "nuts" is read by the group's own rule once the named ones are taken out; a line "piñon nuts", which
+  no member's pattern names, is still held for the other single nuts (the rule cannot tell a nut no member names from a
+  member its words miss). The crayfish tails of 126998 are a lobster by the label terms ("langoustine"), so the single
+  shellfish types other than Lobster no longer hold them, as checkpoint 15 judged crayfish held for them an over-hold.
+- **Wafers, a biscuit syringe, a crumb that tests the fat (A3).** A baked mixture laid or dropped on wafers or rice wafers (the
+  edible paper it bakes on: 28729, 48614), a "biscuit syringe" (106532, 106859) and a crumb of bread in a sentence that tests
+  the fat ("To test Crisco, heat until a crumb of bread becomes a golden brown": 141405, 46662) are no dish the recipe uses
+  (`DietHeldWords.UsedDishes`). Wafers laid between ice cream, or a crumb that coats the food, are still read.
+- **Ground nuts, trail mix (fourth note, 1).** "ground nut" (two words, any plural, or with a hyphen) and "trail mix" are
+  group rows of `diet-held-words.tsv`: unknown, with the reason `UnknownWord`, for Tree Nut Allergy and every single tree nut
+  (trail mix also for the peanut types), whatever food the line sits on (113476, 120897, 141585, 81712, 62309). A line that
+  also names, for each class of the row, a member of a group of that class whose members are no groups ("ground nuts
+  (walnuts)") is read by that member's rule; a trail mix's peanuts are of a class no such group reads, so "trail mix with
+  almonds" or "trail mix and walnuts" stays unknown for every nut and peanut type it does not name (review of the branch); a
+  peanut names no tree nut, so Peanut Allergy's reading of "ground nuts" as groundnuts no longer keeps the row from the single
+  tree nuts (`HeldWordsOf` reads the member exception only for the nearest group).
+- **One list of period products (fourth note).** Nuttoria and fibrose join the products of `diet-held-words.tsv` (held as
+  protose is), and `NutMeatLines` reads its products from that table, so the nut-meats relink and the diet gate keep one list.
+  The relink moves nothing it did not move before (`nut-meats/1`).
+- **Not changed.** Sea urchin is held for the single shellfish through the vocabulary's FARE row "sea urchin" of the shellfish
+  class (no member names it), the kind checkpoint 14 kept for squid and snail; "sea" alone holds nothing. Sea Cucumber linked
+  to "Irish moss" (114995) and "Nut Cakes" titles of yeast doughnuts are link and title faults the group rule cannot see.
+
+Versions: `held-words/2`, `diet-type-groups/3`, `recipe-text/14`; the store builds whole beside the active one. No schema
+change.
+
+**Measured on the read-only corpus copy** (the 99,216 book recipes of the staging export, every status, the catalog from
+curated names and USDA descriptions without trusted aliases, built in memory before and after for 29 severe types):
+released (type, recipe) pairs: each single tree nut but Almond 123 to 132 (Farina 81, Cooked Oatmeal 10, other breakfast
+cereals 26, a rice cake and a corn cake 2, a brazil-nut or hazel-nut line naming its nut 4 to 13), Almond 12 (the named nuts
+10), Peanut 117 (cereals), Tree Nut Allergy 2 (a rice
+cake and a corn cake, held only by Nut Allergy's peanut-side unknown), Celiac Disease and Wheat Allergy 6 each (the
+Virginia and Lea bare meals), Milk Allergy 4 and Egg Allergy 2 (wafers, syringe, crumb), each single shellfish but Lobster 1
+(126998); entered: the five ground-nut recipes for every tree nut type (47 pairs). Every release that is not a breakfast
+cereal was read with its lines and method (27 recipes): none holds the released type's food; the cereal releases are the
+farina puddings, mushes and porridges of A3. Of the judged-holds file of 2026-12-02, the corpus holds 11,638 pairs by rule before and 11,674
+after (the 36 ground-nut pairs); none is released.
+
+Operator check after the deploy (staging first): `/diet` of 61428 shows it to Pistachio Allergy and holds it for Pine Nut
+Allergy; the farina puddings 105176 and 111351 are shown to the single nuts but Almond (Almond reads the cereals itself) and
+held for Tree Nut Allergy; 113476, 120897, 141585 and 81712 are held for every single tree nut by `UnknownWord` with the
+judged rows undone (staging only); 106532 and 141405 are shown to Milk Allergy unless another line holds them; 93378 is
+shown to Celiac Disease and Wheat Allergy; 39960 and 42181 stay held for every single nut they do not name; and no (set,
+recipe) pair of the judged-holds file is shown. The single-nut pools rise by about the released counts above times the share
+of Approved recipes, and Peanut Allergy's by its cereals.

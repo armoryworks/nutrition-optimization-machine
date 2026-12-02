@@ -20,7 +20,7 @@ namespace Nom.Orch.Services.Support
     public static class DietTypeGroups
     {
         /// <summary>The version of this reading, part of the store's version (<see cref="DietGateStore.Version"/>).</summary>
-        public const string Version = "diet-type-groups/2";
+        public const string Version = "diet-type-groups/3";
 
         /// <summary>A severe restriction set as the reading takes it: its key, its type, the type's kind and its criteria.</summary>
         public sealed record Type(string Key, long TypeId, string? Kind, IReadOnlyCollection<DietDataCriterion> Criteria);

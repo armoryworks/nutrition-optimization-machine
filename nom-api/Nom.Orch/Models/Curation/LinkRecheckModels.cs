@@ -124,8 +124,11 @@ namespace Nom.Orch.Models.Curation
         public Dictionary<string, int> KeptLines { get; set; } = new();
         /// <summary>The nut-meats relink: per restriction type whose reading of the name, the USDA entry and the lines a move lowers (Coconut Allergy, off a coconut), the recipes it lowers, each recipe once and none that keeps a line still read for the type (a coconut line it keeps); the move's own diet guard does not hold a move to a USDA food with its entry (<see cref="Nom.Orch.Services.Support.RecheckDietGuard"/>).</summary>
         public Dictionary<string, int> LoweredByName { get; set; } = new();
-        /// <summary>Why the nut-meats relink found no food to move the lines to, and so moved nothing; null when it found one.</summary>
+        /// <summary>Why the nut-meats relink found no food to move the lines to, or would change the diet gate's reading of recipes whose lines it does not move (<see cref="SideEffects"/>), and so moved nothing; null when it did neither.</summary>
         public string? Problem { get; set; }
+
+        /// <summary>The (type, recipe) pairs outside the run's own recipes whose diet reading its writes would change, read by the store's rules before anything is written (staging checkpoint 15, A4); on a dry run that is no lane run, and on the nut-meats relink's dry run and apply. The operator stops on any; the nut-meats relink applies nothing when there is one.</summary>
+        public Nom.Orch.Services.Support.DietSideEffects? SideEffects { get; set; }
     }
 
     /// <summary>What a run's journal header keeps: the set, the stamp, who ran it, its counts and whether it ran to its end (a run cut off keeps the header written before its first write); the status adds whether a run not complete is still going in this process.</summary>
@@ -211,6 +214,9 @@ namespace Nom.Orch.Models.Curation
         public DateTime? Stamp { get; set; }
         public int Renamed { get; set; }
         public List<LinkRecheckNameRow> Listed { get; set; } = new();
+
+        /// <summary>On the dry run: the (type, recipe) pairs whose diet reading the renames would change (staging checkpoint 15, A4); the operator stops on any.</summary>
+        public Nom.Orch.Services.Support.DietSideEffects? SideEffects { get; set; }
     }
 
     /// <summary>The re-check as the Pipeline page shows it: on or off, the rules' version and signature, the classes that may write by rule (and why none may, when the per-class record is not current), and the newest run of each set.</summary>

@@ -67,7 +67,7 @@ namespace Nom.Orch.Services.Support
     /// </summary>
     public static class AlcoholRetention
     {
-        public const string Version = "alcohol-retention/15";
+        public const string Version = "alcohol-retention/16";
         public const string ResourceName = "Nom.Orch.Nutrition.usda-retention-r6-alcohol.tsv";
 
         /// <summary>Kilocalories per gram of alcohol, the FDC calorie factor; energy falls by this much for each gram of alcohol that does not stay.</summary>
@@ -333,6 +333,24 @@ namespace Nom.Orch.Services.Support
 
         private static readonly Regex Marinade = new(@"\bmarinat\w*|\bmarinades?\b", Options);
 
+        private static readonly Regex ServeHot = new(@"\b(?:serve|serves|served|serving|send|sent)\b(?<o>(?:(?!\b(?:cold|cool|iced|chilled|with|or)\b)[^.;])*?)\b(?:(?:very|quite|piping|boiling|scalding|really)\s+)?hot\b(?!\s+(?:or|and)\s+cold\b)(?!\s+(?!(?:with|and|as|at|in|on|to|for|from|or|garnish\w*)\b)\p{L})", Options);
+
+        private static readonly Regex BareObject = new(@"^\s*(?:(?:it|them|this|these|the\s+whole|up|out|at\s+once|immediately|directly|(?:to\s+)?(?:the\s+)?table)\s*)*$", Options);
+
+        private static readonly Regex GravyWord = new(@"\bgravy\b", Options);
+
+        private static readonly Regex GravyElsewhere = new(@"\b(?:over|on|onto|upon|into)\s+(?:the|a|an|your|each)\b(?![^.;,]*\bgravy\b)", Options);
+
+        private static readonly Regex OnTheFire = new(@"^\W*(?:then\s+)?(?:\p{L}+\s+){0,2}?(?:it|them|the\s+whole)\b", Options);
+
+        private static readonly Regex PreviousRecipe = new(@"\b(?:proceed|prepare|make|do)\s+(?:it\s+|this\s+|them\s+)?(?:exactly\s+)?(?:as|like)\s+(?:in|for|with)?\s*(?:the\s+)?(?:previous|preceding|foregoing|last|above|former)\s+(?:recipe|receipt|one|soup)\b", Options);
+
+        private static readonly Regex SoupWord = new(@"\b(?:soup|stock|broth|consomm[eé]|bouillon|gravy)\b", Options);
+
+        private static readonly Regex Embers = new(@"\b(?:up)?on\s+(?:the\s+)?(?:hot\s+|warm\s+|live\s+)?(?:embers|ashes|cinders|hearth)\b|\b(?:in|over)\s+(?:the\s+)?(?:hot\s+|warm\s+|live\s+)?(?:embers|ashes)\b", Options);
+
+        private static readonly Regex Infused = new(@"\b(?:infus\w*|steep\w*|mixture|jar|pot|pipkin|vessel|bottle)\b", Options);
+
         private static readonly Regex NewPrep = new(
             @"^\W*(?:then\s+)?(?:melt|toast|brown|chop|dice|slice|grate|peel|rinse|heat)\s+(?:together\s+|down\s+)?(?:the\s+|some\s+|your\s+|a\s+|an\s+)?(?:[\d/.]+\s*(?:ounces?|oz|cups?|grams?|g|tablespoons?|teaspoons?|tbsps?|tsps?|pounds?|lbs?)\s+(?:of\s+)?)?(?>(?:(?:large|small|medium|heavy|nonstick|non|stick|cast|iron|deep|shallow|big|clean|dry|electric)[\s-]+)*)(?!(?:to|in|into|on|onto|over|up|down|back|out|it|them|this|these|all|until|for|at|together|well|gently|each|both|half|one|and|or|any|every|skillet|pan|griddle|oven|grill|waffle|wok|pot|saucepan|oil|butter|fat|lard|broiler|fryer|frying|remaining)\b)(?<o>\p{L}{3,})",
             Options);
@@ -506,6 +524,9 @@ namespace Nom.Orch.Services.Support
             (new Regex(@"\bthree\s+quarters?\s+of\s+an\s+hour\b", Options), "45 minutes"),
             (new Regex(@"\b(?:a\s+)?quarter\s+(?:of\s+an\s+)?hour\b", Options), "15 minutes"),
             (new Regex(@"\bhalf\s+(?:an\s+)?hour\b|\ba\s+half\s+hour\b|\bhalf-hour\b", Options), "30 minutes"),
+            (new Regex(@"\bpo[eéê]l(?:e|é|ée|er|ed|ing)?\b", Options), "pot roast"),
+            (new Regex(@"\bpour(?:s|ed)?\s+(it|them|the\s+batter)\s+thin(?:ly)?\s+(?:over|into|on|in)\s+(?:the\s+|a\s+)?(?:frying\s+)?pan\b", Options), "fry $1 thin in the pan"),
+            (new Regex(@"(\bif\s+(?:it\s+(?:is|be|seems?)\s+)?(?:yet\s+|still\s+)?too\s+(?:soft|thin|stiff|thick|dry|wet|moist)\b[^.;]*?)\s+(?:and|then)\s+(?=(?:bake|boil|fry|roast|simmer|steam|stew)\b)", Options), "$1; "),
         };
 
         private static readonly Regex SeparateStep = new(
@@ -541,7 +562,7 @@ namespace Nom.Orch.Services.Support
             Options);
 
         private static readonly Regex MixAll = new(
-            @"\b(?:mix|mixes|mixed|stir|stirs|stirred|beat|beats|combine\w*|blend\w*|whisk\w*|fold\w*|toss\w*|put|puts|putting|add|adds|added|adding|lay|lays|laid|place|places|placed|work)\b[^.;]*?\b(?:all\s+(?:the\s+)?(?:other\s+|remaining\s+)?(?:\p{L}+\s+)?ingredients|(?:icing|frosting|glaze|filling|topping|sauce|dressing|wet|liquid)\s+ingredients|(?:all|them|it|everything)\s+(?:well\s+)?together|everything|all\s+(?:in|into)|(?:the\s+)?(?:remaining|other|above|following)\s+ingredients|(?:the\s+)?rest\s+of\s+the\s+ingredients)\b|^\W*(?:mix|stir|beat|combine|blend)\s+(?:well\s+)?together\s*(?:[,.;]|$)|^\W*(?:mix|stir|beat|combine|blend)\s+(?:well|thoroughly)\s*(?:[,.;]|$)",
+            @"\b(?:mix|mixes|mixed|stir|stirs|stirred|beat|beats|combine\w*|blend\w*|whisk\w*|fold\w*|toss\w*|put|puts|putting|add|adds|added|adding|lay|lays|laid|place|places|placed|work)\b[^.;]*?\b(?:all\s+(?:the\s+)?(?:other\s+|remaining\s+)?(?:\p{L}+\s+)?ingredients|(?:icing|frosting|glaze|filling|topping|sauce|dressing|wet|liquid)\s+ingredients|(?:all|them|it|everything)\s+(?:well\s+)?together|everything|all\s+(?:in|into)|(?:the\s+)?(?:remaining|other|above|following)\s+ingredients|(?:the\s+)?rest\s+of\s+the\s+ingredients)\b|^\W*(?:mix|stir|beat|combine|blend)\s+(?:well\s+)?together\s*(?:[,.;]|$)|^\W*(?:mix|stir|beat|combine|blend)\s+(?:it\s+|them\s+)?(?:well|thoroughly)\s*(?:[,.;]|$)",
             Options);
 
         private static readonly Regex DryIngredients = new(@"\b(?:dry|dried)\s+ingredients\b", Options);
@@ -917,6 +938,8 @@ namespace Nom.Orch.Services.Support
                     && !LeftCold(string.Join(" ", after.Prepend(sentence[lead.Index..]))) && OnTheStove(sentences, index))
                     return Of(UpTo, Simmer);
                 if (Basted.IsMatch(own) && Scan(new[] { (index > 0 ? sentences[index - 1] : string.Empty) + " " + sentence[..clauseStart] }) is { Stove: true } or { Oven: true }) return Of(UpTo, HotLiquid);
+                if (!Cold.IsMatch(sentence[..position]) && !after.Any(s => KeptCold.IsMatch(s) || Frozen.IsMatch(s)) && HotDish(sentences, index, position, after)) return Of(HotLiquid);
+                if (OnEmbers(sentences, index, position)) return Of(UpTo, Simmer);
                 if (after.Any(s => OvernightWords.IsMatch(s) && !Storage.IsMatch(s) && !ShortOvernight.IsMatch(s)) && !after.Any(s => Sealed.IsMatch(s))) return Of(Overnight);
                 return Of(NoHeat);
             }
@@ -1523,6 +1546,55 @@ namespace Nom.Orch.Services.Support
             "roast" or "roasts" or "joint" => RoastKind,
             _ => null,
         };
+
+        /// <summary>
+        /// Whether a drink no heat follows goes into a dish that is hot (staging checkpoint 15, A5): the sentence puts it in a
+        /// gravy ("Serve with a good gravy ..., and a glass of port wine"), unless its clause puts it over, on or into another
+        /// food or names something cold after it ("Thicken the gravy, and pour a glass of rum over the cold pudding" says nothing
+        /// of the gravy), the method makes a soup, stock or gravy as the
+        /// previous recipe does ("Proceed as in the previous recipe ... Add two glasses of sherry"), or the run serves the
+        /// drink's own dish hot: "Serve quite hot" after a drink put back into the saucepan or a sentence that heats, "Serve
+        /// the collops very hot" when the drink's sentence names the collops. A dish served hot with something else ("Serve the
+        /// pudding hot with the sauce") says nothing of the drink's part.
+        /// </summary>
+        private static bool HotDish(List<string> sentences, int index, int position, List<string> after)
+        {
+            var sentence = sentences[index];
+            if (GravyWord.Matches(sentence[..position]).LastOrDefault() is { } gravy && !sentence[(gravy.Index + gravy.Length)..position].Contains(';')
+                && sentence[position..].Split(';')[0] is var rest && !Cold.IsMatch(rest) && !GravyElsewhere.IsMatch(rest)) return true;
+            if (Enumerable.Range(0, index + 1).Any(i => PreviousRecipe.IsMatch(sentences[i])) && Enumerable.Range(0, index + 1).Any(i => SoupWord.IsMatch(sentences[i]))) return true;
+            var prior = index > 0 && !NewComponent.IsMatch(sentence) && !SeparateStep.IsMatch(sentence) ? sentences[index - 1] : string.Empty;
+            var served = ServeHot.Matches(sentence).Where(m => m.Index > position).Concat(after.Skip(1).SelectMany(s => ServeHot.Matches(s)));
+            foreach (var m in served)
+            {
+                var what = m.Groups["o"].Value;
+                if (BareObject.IsMatch(what))
+                {
+                    if (PanVessel.IsMatch(sentence) || PanVessel.IsMatch(prior) || Heats(prior)) return true;
+                }
+                else if (LineWord.Matches(what).LastOrDefault() is { } noun && noun.Value.Length > 2 && Regex.IsMatch(sentence, @"\b" + WordForms(noun.Value) + @"\b", Options)) return true;
+            }
+            return false;
+        }
+
+        /// <summary>
+        /// Whether the drink stands on hot embers or ashes with no time the reader can take ("Let the Mixture infuse for
+        /// twenty-four Hours upon hot Embers": staging checkpoint 15, A5, 28454): its own sentence after it, or one that infuses
+        /// the mixture on them; a later sentence of its run before a separate preparation or a new part that infuses or sets the
+        /// mixture, its jar or its pot, or "it", "them" or "the whole", on them ("Set it upon the hearth all night"); or, in a
+        /// method of one part, an earlier sentence that infuses or sets the mixture, its jar or its pot on them when nothing cold
+        /// comes between it and the drink (the strained "Liquor" that names the claret after its infusion). Shoots or chestnuts
+        /// roasted in the embers, before the drink or after it, or hot ashes stirred into a drink, put no drink on the fire.
+        /// </summary>
+        private static bool OnEmbers(List<string> sentences, int index, int position)
+        {
+            if (Cold.IsMatch(sentences[index][..position])) return false;
+            if (Embers.IsMatch(sentences[index][position..]) || (Embers.IsMatch(sentences[index]) && Infused.IsMatch(sentences[index]))) return true;
+            if (sentences.Skip(index + 1).TakeWhile(s => !SeparateStep.IsMatch(s) && !NewComponent.IsMatch(s)).Any(s => Embers.IsMatch(s) && (Infused.IsMatch(s) || OnTheFire.IsMatch(s)))) return true;
+            if (sentences.Any(s => SeparateStep.IsMatch(s) || NewComponent.IsMatch(s))) return false;
+            var first = sentences.FindIndex(s => Embers.IsMatch(s) && Infused.IsMatch(s));
+            return first >= 0 && first < index && !sentences.Skip(first + 1).Take(index - first - 1).Any(s => Cold.IsMatch(s) || ColdAct.IsMatch(s));
+        }
 
         private static string WordForms(string word) =>
             "(?:" + Regex.Escape(word) + "(?:s|es)?" + (word.EndsWith('y') ? "|" + Regex.Escape(word[..^1]) + "ies" : string.Empty) + ")";

@@ -566,9 +566,42 @@ separate main food the drink's heat (RAH-3); a saucepan mixture chilled or set a
 `up-to:simmer:10` to `up-to:simmer` (same factor). On the corpus copy the fixes change one more line's basis (that row's
 kind, same factor) and no factor, so the fifth draw's readings stand.
 
+### Staging checkpoint 15: a drink in a hot soup, sauce or gravy, or on hot embers (`alcohol-retention/16`)
+
+Checkpoint 15 read `/15` on its fresh draw (40 by kind, 20 below 100 %) and found both bars met, but five single values of
+100 % `no-heat` on drinks that go into something hot (A5: sherry added to a mock-turtle soup made as the previous recipe,
+port in a gravy made from the bones and thickened with cornflour, claret infused a day upon hot embers, port stirred into
+collops served very hot, port put back into the saucepan of boiled broth and served quite hot; 85 % or less supported),
+two bounds of 100 % clearly too high in the 40 (pancake batter poured thin over the pan; brandy in a pound cake "if yet too
+soft add flour and bake slowly") and one in the 20 (brandy in a forcemeat poêled an hour and a half, read 85 %).
+
+| Kind | Rule |
+|---|---|
+| A drink no heat follows, put into a gravy (the gravy named before it in its sentence, a serving clause included: "Serve with a good gravy ..., and a glass of port wine") | The gravy is hot: 85 % (`hot-liquid`). Not a gravy said to be cold, nor when a semicolon comes between or the drink's clause puts it over, on or into another food or names something cold after it ("Thicken the gravy, and pour a glass of rum over the cold pudding"). |
+| A method that makes its soup, stock or gravy as the previous recipe does ("Proceed as in the previous recipe, but color the stock ...") | The drink goes into that hot soup: 85 %. |
+| The run serves the drink's dish hot ("Serve quite hot", "Serve the collops very hot", "add the wine and serve it up hot") | 85 % when nothing is named as served (or "it", "them", "to table") and the drink's sentence or the one before it is on a pan, pot or the heat; or when the dish served hot is named in the drink's sentence. A dish served hot with something else says nothing of the drink's part ("Serve the pudding hot with the sauce"), nor a hot dish the drink is eaten with ("Send them to table hot and eat them with ... white wine"), nor a sentence after the drink's that starts a new sauce ("Prepare a sauce of white wine ... Serve hot"). |
+| The drink's mixture set or infused upon hot embers, ashes or the hearth | Heat for no time the reader can take: up to 85 % (`up-to:simmer`). The drink's own sentence counts when the embers come after the drink or it infuses the mixture on them; a later sentence of its run only when it infuses or sets the mixture, its jar or pot, or "it", "them" or "the whole", on them ("Set it upon the hearth all night"). In a method of one part an earlier sentence that infuses the mixture, its jar or pot on the embers counts when nothing cold comes between ("Liquor" strained after it). Shoots or chestnuts roasted in the embers, before the drink or after it, or hot ashes put into a drink, put no drink on the fire. |
+| "Pour it (or the batter) thin over the pan" | Frying, for no time: up to 85 %. |
+| "If yet too soft add flour and bake slowly" | The condition is on the flour; the bake is the dish's own and certain. |
+| "Poêle" (poéle, poele) | A pot-roast in the oven, with the time given ("for one and a half hours": `timed:bake:90`, 20 %). |
+| "Mix it well" as the only mixing of a recipe that never names its drink | The mixture of all the ingredients, read from there (an estimate, as "mix well"). |
+
+**Measured offline on the local copy of a fresh production copy** (11,118 recipes, 12,061 drink lines; `/15` against
+`/16`): 22 lines on 22 recipes change, 21 down and one only in its basis (92909, same factor), none up; every changed
+line was read against its steps: the five A5 kinds (sweetbreads with sherry in the gravy poured under them, a shrimp
+sauce in a stewpan, a sturgeon's sauce of gravy and white wine, red wine in a brown gravy, a white sauce made like No. 2 with
+white wine, a veal dish "when nearly done, add the wine and serve it up hot", a carp's gravy with port, a stewed round of
+beef's gravy, a pan of game served very hot), the three bounds, a pie liquored when baked and served hot, and Escoffier's
+pullet poêled in white wine (`up-to:bake`, 45 %). None reads below what the steps support. Before the narrowing of the
+served-hot and embers rules a first pass read five lines too low (cider with hot ashes put in, ale warmed beside roasted
+shoots, wine eaten with fritters, a wine sauce made after a pudding's boil); they are the other-side rows. Rule rows
+`ar-oh42-01` to `-17` (`-09` to `-16` are the other side; `-15` to `-17` from the branch's review, which changed no line
+of the offline diff). Not done: 68160 (wine boiled down from three gallons to four
+quarts, read 85 % as a marinade bound) stays as it was.
+
 ## Golden set and scorer
 
-`alcohol-retention.tsv` (339 rows since `alcohol-retention/15`: ar-rah40-01 to -35 rule-given; 304 rows since `alcohol-retention/14`: ar-rb39-01 to -22 rule-given; 282 rows since `alcohol-retention/13`: ar-ck27pr-01 to -13 rule-given; 260 rows since `alcohol-retention/11`: ar-ck23r-01 to -12 rule-given; 241 rows since `alcohol-retention/10`: the 189 below, 49 of them changed by hand to the upper
+`alcohol-retention.tsv` (356 rows since `alcohol-retention/16`: ar-oh42-01 to -17 rule-given; 339 rows since `alcohol-retention/15`: ar-rah40-01 to -35 rule-given; 304 rows since `alcohol-retention/14`: ar-rb39-01 to -22 rule-given; 282 rows since `alcohol-retention/13`: ar-ck27pr-01 to -13 rule-given; 260 rows since `alcohol-retention/11`: ar-ck23r-01 to -12 rule-given; 241 rows since `alcohol-retention/10`: the 189 below, 49 of them changed by hand to the upper
 bound (the note of each says what it was), ar-ck15-01 to ar-ck15-20 (rule-given, step texts written for the rule) and
 32 cookbook recipes of the fresh draws, `agent-review-alcohol-retention-2026-11-24-ck15`, `agent`; earlier: 189 rows since `alcohol-retention/9`: 162 rule-given, `rule:alcohol-retention`, `ok`, ar-ck10s-01 to ar-ck10s-11 from staging checkpoint 5 and its review, ar-ck11-01 to ar-ck11-15 from staging checkpoint 6, ar-ck12a-01 to ar-ck12a-36 from the fresh draws and their review; 9 realistic methods
 judged by the builder, `agent-review-alcohol-retention-2026-11-21`, `agent`, and 17 cookbook recipes from the fresh

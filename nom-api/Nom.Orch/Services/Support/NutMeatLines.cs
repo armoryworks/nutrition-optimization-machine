@@ -15,7 +15,8 @@ namespace Nom.Orch.Services.Support
     /// (<see cref="RecipeLineBuilder"/>, an applied link's merged name). A line moves when it sits on a food whose name or
     /// USDA description names coconut, the first item of its wording (before a comma, semicolon, bracket, "or" or "and", and
     /// before a ratio phrase, <see cref="LinkRecheckRules.BeforeRatio"/>) names nut meats, and no part of the wording names
-    /// coconut, a single nut or a period nut-meat product; it moves to the food that names nuts without saying which
+    /// coconut, a single nut or a period nut-meat product (the products of <see cref="DietHeldWords"/>, the one list the diet
+    /// gate holds them by); it moves to the food that names nuts without saying which
     /// (<see cref="IsGroupFood"/>). A line that names its nut ("hickory nut meats") or a product ("Protose ... or other
     /// nut-meat") stays and is counted. No model; see docs/architecture/link-recheck.md, "Nut meats on coconut".
     /// </summary>
@@ -43,7 +44,7 @@ namespace Nom.Orch.Services.Support
             @"\b(?:almonds?|walnuts?|hickory|hickories|hickory[\s-]*nuts?|pecans?|hazel[\s-]*nuts?|filberts?|chestnuts?|cashews?|pistachios?|pistachioes|macadamias?|brazil[\s-]*nuts?|brazils|pine[\s-]*nuts?|pine[\s-]*kernels?|pignolias?|pignoli|pi[nñ]ons?|butternuts?|beech[\s-]*nuts?|pea[\s-]*nuts?|ground[\s-]*nuts?|cob[\s-]*nuts?|acorns?|barcelona)\b",
             Options);
 
-        private static readonly Regex Product = new(@"\b(?:protose|nuttose|nuttolene|nuttoria|trumese|nutmese|fibrose|emprote|nutter)\b", Options);
+        private static readonly Regex Product = new(@"\b(?:" + string.Join("|", DietHeldWords.All.Where(r => r.Kind == DietHeldWords.ProductKind).Select(r => Regex.Escape(r.Word))) + @")\b", Options);
 
         private static readonly Regex Item = new(@"\s*(?:[,;(\[]|\bor\b|\band\b|&)\s*", Options);
 

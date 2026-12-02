@@ -280,6 +280,14 @@ namespace Nom.Api.Controllers
             return Removed(await _removal.ClosePurgeAsync(apply, _currentUser.RequiredPersonId, cancellationToken));
         }
 
+        /// <summary>Deletes for good the wordings no recipe that is not removed holds, wherever a value still holds them (food names, aliases, proposals, lane decisions, journal values, the names a purge gave), maxTexts at a time (default 2,000) in key order after the cursor after; it cannot be undone, so the apply needs backupTaken=true after a database backup and the planSignature of the batch's own dry run with the same after; a dry run unless apply=true. Call again with after set to the answer's next until next is null.</summary>
+        [HttpPost("rights/removal/purge/sweep")]
+        public async Task<ActionResult<RecipeRemovalReportModel>> SweepPurge([FromQuery] bool apply = false, [FromQuery] bool backupTaken = false, [FromQuery] int? maxTexts = null,
+            [FromQuery] string? after = null, [FromQuery] string? planSignature = null, CancellationToken cancellationToken = default)
+        {
+            return Removed(await _removal.SweepAsync(apply, backupTaken, _currentUser.RequiredPersonId, maxTexts, after, planSignature, cancellationToken));
+        }
+
         [HttpGet("rights/status")]
         public async Task<ActionResult<SourceRightsStatusModel>> RightsStatus(CancellationToken cancellationToken)
         {

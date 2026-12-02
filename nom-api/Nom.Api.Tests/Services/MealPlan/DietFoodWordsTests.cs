@@ -207,5 +207,60 @@ namespace Nom.Api.Tests.Services.MealPlan
             DietCriteriaMatcher.LineCounts("1/4 cup beef stock (or water)").Should().BeFalse();
             DietCriteriaMatcher.LineCounts("1/4 cup beef stock").Should().BeFalse();
         }
+
+        [Theory]
+        [InlineData("a little pounded mace", "mace")]
+        [InlineData("4 pounded allspice berries", "allspice|berry")]
+        [InlineData("2 chicken breasts, pounded thin", "chicken|breast")]
+        [InlineData("1/2 cup slivered almonds", "almond")]
+        [InlineData("2 cloves garlic, bruised", "garlic")]
+        public void A_state_word_is_understood_by_rule_as_a_line_word_is(string line, string words)
+        {
+            DietFoodWords.Words(line).Should().Equal(words.Split('|'));
+            DietFoodWords.MethodWords("Add the pounded mace.", new HashSet<string>()).Should().Equal("mace");
+        }
+
+        [Fact]
+        public void No_alias_puts_a_state_word_into_the_vocabulary_so_a_line_that_holds_one_reads_the_same_with_or_without_it()
+        {
+            var catalog = new[]
+            {
+                new DietFoodWords.Food(1, "Mace", 2, "Spices, mace, ground"),
+                new DietFoodWords.Food(2, "Mixed Nuts", 12, "Nuts, mixed nuts, dry roasted, with peanuts, with salt added"),
+            };
+            var aliased = catalog.Select(f => f.Id == 2 ? f with { Aliases = new[] { "pounded nut meats", "nut meats, pounded to a paste" } } : f).ToArray();
+            foreach (var foods in new[] { catalog, aliased })
+            {
+                var table = DietFoodWords.TableOf(foods);
+                table.IndexOf("pounded").Should().Be(-1, "staging checkpoint 15, A4: the nut-meats relink's trusted aliases put \"pounded\" into the store's vocabulary and released 111 recipes it did not touch");
+                var milk = DietFoodWords.Build(table, _ => false, _ => Array.Empty<IReadOnlyList<string>>(), new HashSet<string>(), Array.Empty<DietFoodWords.Kind>());
+                milk.Read(table.Read("a little pounded mace")).Value.Should().Be(DietFoodWords.WordClass.Clear);
+            }
+        }
+
+        [Fact]
+        public void A_state_word_names_no_food_and_no_rule_reads_it()
+        {
+            var words = DietFoodWords.StateWords.ToList();
+            words.Should().OnlyContain(w => DietFoodWords.IsStateWord(DietFoodWords.Normal(w)), "each is read in the form the reading keeps");
+            var terms = DietVocabulary.All.SelectMany(t => DietFoodWords.AllWords(t.Term)).ToHashSet(StringComparer.Ordinal);
+            var patterns = DefaultRestrictionCriteria.ByName.Values.SelectMany(v => v.Patterns).SelectMany(p => DietFoodWords.AllWords(p.Replace('%', ' ').Replace('_', ' '))).ToHashSet(StringComparer.Ordinal);
+            var kinds = DefaultRestrictionCriteria.ByName.Values.SelectMany(v => DietFoodWords.KindsOf(v.Patterns)).Select(k => k.Word).ToHashSet(StringComparer.Ordinal);
+            var held = DietHeldWords.All.Select(r => r.Word).Concat(DietDishWords.All.Select(r => r.Word)).SelectMany(DietFoodWords.AllWords).ToHashSet(StringComparer.Ordinal);
+            var methods = DietFoodWords.MethodDishes.Select(d => d.Word).Concat(DietFoodWords.MethodFoods.Select(f => f.Word)).Concat(DietFoodWords.Spellings.SelectMany(v => new[] { v.Variant, v.Word })).ToHashSet(StringComparer.Ordinal);
+            foreach (var word in words.Select(DietFoodWords.Normal))
+            {
+                DietFoodWords.Grammar.Should().NotContain(word);
+                DietFoodWords.LineWords.Select(w => w.Word).Should().NotContain(word, "a line word is already understood");
+                DietFoodWords.CompositeWords.Should().NotContain(word);
+                terms.Should().NotContain(word, "no vocabulary term names it");
+                patterns.Should().NotContain(word, "no restriction pattern reads it");
+                kinds.Should().NotContain(word, "it is no treatment word of a kind (dried is)");
+                held.Should().NotContain(word);
+                methods.Should().NotContain(word);
+            }
+            words.Should().NotContain(new[] { "dried", "mashed", "whipped", "creamed", "buttered", "floured", "breaded", "stuffed", "ground" }, "a word that says something was added, a dish was made or a food it names (ground nuts) is no state word");
+            DietFoodWords.Version.Should().Be("diet-food-words/6");
+        }
     }
 }

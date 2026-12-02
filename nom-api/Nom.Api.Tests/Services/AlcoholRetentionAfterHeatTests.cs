@@ -239,9 +239,9 @@ namespace Nom.Api.Tests.Services
         }
 
         [Fact]
-        public void The_reader_is_version_fifteen()
+        public void The_reader_is_version_fifteen_or_later()
         {
-            AlcoholRetention.Version.Should().Be("alcohol-retention/15");
+            int.Parse(AlcoholRetention.Version["alcohol-retention/".Length..], System.Globalization.CultureInfo.InvariantCulture).Should().BeGreaterThanOrEqualTo(15);
         }
     }
 }

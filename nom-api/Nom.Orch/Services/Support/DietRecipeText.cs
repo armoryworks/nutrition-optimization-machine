@@ -25,7 +25,7 @@ namespace Nom.Orch.Services.Support
     /// </summary>
     public static class DietRecipeText
     {
-        public const string Version = "recipe-text/13";
+        public const string Version = "recipe-text/14";
 
         /// <summary>The terms the method is not read for: words a method uses as a verb, a shape, a meat's juices or a word for what a line already names more often than as the food ("roll it in a cloth", "make into little flat cakes", "the pig's own gravy", "a smooth batter of rice", "a dough of peanut butter", "mix the nuts" of walnut meats).</summary>
         public static readonly IReadOnlyList<string> MethodSkips = new[] { "roll", "cake", "gravy", "batter", "dough", "paste", "nut", "sandwich" };
@@ -212,12 +212,16 @@ namespace Nom.Orch.Services.Support
 
         /// <summary>
         /// Whether a book's lines make its bare meal corn meal: they name a meal of a grain ("corn meal", "Indian meal", "cornmeal")
-        /// and every meal they name of a grain is one of <see cref="CornMealWords"/>. A book that also names wheatmeal, oatmeal or
-        /// rye meal, or names no meal of a grain at all, leaves its bare meal unknown.
+        /// and every meal they name of a grain is one of <see cref="CornMealWords"/>, or they name corn meal at least
+        /// <see cref="MinCornMeals"/> times and in at least <see cref="CornMealShare"/> of the meals of a grain they name (staging
+        /// checkpoint 15, A3: Housekeeping in Old Virginia names corn meal 19 times and "unbolted wheat meal" once; its egg
+        /// breads, batter cakes and pones of "meal" are corn). A book that names wheatmeal, oatmeal or rye meal more than seldom,
+        /// or names no meal of a grain at all, leaves its bare meal unknown (Dr. Allinson's "meal" is his wheatmeal).
         /// </summary>
         public static bool CornMealBook(IEnumerable<string?> rawLines)
         {
-            var corn = false;
+            var corn = 0;
+            var other = 0;
             foreach (var line in rawLines)
             {
                 var words = DietFoodWords.Words(line);
@@ -228,12 +232,18 @@ namespace Nom.Orch.Services.Support
                     if (word == "meal") grain = i > 0 ? words[i - 1] : null;
                     else if (word.EndsWith("meal", StringComparison.Ordinal) && MealWord.Match(word) is { Success: true } m && m.Groups["grain"].Success) grain = m.Groups["grain"].Value;
                     if (grain == null) continue;
-                    if (!CornMealWords.Contains(grain)) return false;
-                    corn = true;
+                    if (CornMealWords.Contains(grain)) corn++;
+                    else other++;
                 }
             }
-            return corn;
+            return corn > 0 && (other == 0 || (corn >= MinCornMeals && corn >= CornMealShare * (corn + other)));
         }
+
+        /// <summary>The fewest meals of corn a book that also names a meal of another grain must name for its bare meal to be corn meal (<see cref="CornMealBook"/>).</summary>
+        public const int MinCornMeals = 10;
+
+        /// <summary>The share of a book's meals of a grain that must be corn meal for its bare meal to be corn meal when it names a meal of another grain too (<see cref="CornMealBook"/>): nine in ten.</summary>
+        public const double CornMealShare = 0.9;
 
         private static readonly Regex PieCrust = new(@"(?<![\p{L}])(?:(?:fill|line|lined|cover|covered)\s+(?:with\s+)?(?:the\s+)?(?:lower|under|bottom|top|upper)\s+crusts?|(?:after|when)\s+the\s+(?:pie|tart)\s+is\s+baked)(?![\p{L}])", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled);
 

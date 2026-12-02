@@ -65,7 +65,7 @@ namespace Nom.Api.Controllers
         public async Task<ActionResult<LinkRecheckNameResult>> Names([FromQuery] bool apply = false) =>
             Ok(await _recheck.CheckNamesAsync(apply, HttpContext.RequestAborted));
 
-        /// <summary>Move the lines that say "nut meats" without naming a nut off a coconut food onto the food that names nuts without saying which, under one stamp the undo takes; a dry run unless apply=true.</summary>
+        /// <summary>Move the lines that say "nut meats" without naming a nut off a coconut food onto the food that names nuts without saying which, under one stamp the undo takes; a dry run unless apply=true. The answer lists the (type, recipe) pairs outside the moved recipes whose diet reading the run would change (sideEffects); with any, or when the check could not run, it applies nothing.</summary>
         [HttpPost("nut-meats")]
         public async Task<ActionResult<LinkRecheckResult>> NutMeats([FromQuery] bool apply = false, [FromQuery] int sampleSize = 50) =>
             Ok(await _recheck.RelinkNutMeatsAsync(apply, Math.Clamp(sampleSize, 0, 5000), HttpContext.RequestAborted));

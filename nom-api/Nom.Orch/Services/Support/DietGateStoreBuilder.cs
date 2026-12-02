@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.Globalization;
 using System.Linq;
+using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.EntityFrameworkCore;
@@ -31,7 +32,7 @@ namespace Nom.Orch.Services.Support
     /// retired and its rows removed. The job keeps only the fingerprints and the sets' food facts in memory between
     /// cycles (R9) and reloads them from the stored rows after a restart.
     /// </summary>
-    public sealed class DietGateStoreBuilder
+    public sealed partial class DietGateStoreBuilder
     {
         /// <summary>How many recipe ids one read of the lines covers.</summary>
         public const int LineWindow = 2000;
@@ -100,13 +101,16 @@ namespace Nom.Orch.Services.Support
             /// <summary>The group sets a line of the recipe names without naming a member (<see cref="GroupLinesOf"/>), each with that line's food, in the order of the lines.</summary>
             public (string Group, long IngredientId)[] GroupLines { get; init; } = Array.Empty<(string, long)>();
 
+            /// <summary>The foods every line of which names members of a group set and nothing of the group no member names (<see cref="MemberFoodsOf"/>), each with that group.</summary>
+            public (string Group, long IngredientId)[] MemberFoods { get; init; } = Array.Empty<(string, long)>();
+
             /// <summary>The group sets a nut the title names and no line carries (<see cref="DietRecipeText.LostNuts"/>) names without naming a member.</summary>
             public string[] GroupTitles { get; init; } = Array.Empty<string>();
 
             /// <summary>The rule keys of what a book recipe's method bakes, boils or wraps the dish in when no line names that paste, crust or pastry (<see cref="DietRecipeText.LostPaste"/>).</summary>
             public string[] PasteRules { get; init; } = Array.Empty<string>();
 
-            /// <summary>The food of a book recipe's line that names a bare meal, of no grain, where its book names no meal but corn meal (<see cref="DietRecipeText.BareMeal"/>); null for none.</summary>
+            /// <summary>The food of a book recipe's line that names a bare meal, of no grain, unless its book's meal is corn meal (<see cref="DietRecipeText.BareMeal"/>, <see cref="DietRecipeText.CornMealBook"/>), whatever food the line is linked to and whatever kind a lane gave the line (staging checkpoint 15, A1: 48632's "twice their weight in meal"); null for none.</summary>
             public long? BareMeal { get; init; }
 
             public bool Referral { get; init; }
@@ -341,6 +345,19 @@ namespace Nom.Orch.Services.Support
             return referrals;
         }
 
+        /// <summary>
+        /// The catalog of a cycle over the changes with the foods of the lines of every recipe a found referral names (staging
+        /// checkpoint 15, A6): the scope's catalog holds only its own recipes' foods, so a named recipe outside the scope was
+        /// read with its lines on no known food, by their words, and the food its unknown hold cites (31303 "Three Good-Sized
+        /// Cakes": Rye Bread, then unsweetened chocolate) moved with each kind of cycle; read with its foods it is the one a
+        /// whole cycle reads.
+        /// </summary>
+        private static async Task<DietFoodCatalog> WithReferredFoodsAsync(ApplicationDbContext db, DietFoodCatalog catalog, Referrals referrals, List<long> nutrientIds, CancellationToken cancellationToken)
+        {
+            var missing = referrals.Texts.Values.SelectMany(t => t.Lines.Select(l => l.IngredientId)).Where(id => !catalog.Foods.ContainsKey(id)).ToHashSet();
+            return missing.Count == 0 ? catalog : await DietFoodCatalog.LoadAsync(db, nutrientIds, cancellationToken, catalog.Foods.Keys.Concat(missing).ToHashSet());
+        }
+
         /// <summary>Whether a food of a recipe a found referral names moved.</summary>
         private static bool ReferredMoved(DietBookReferral.Outcome outcome, Referrals referrals, HashSet<long> moved) =>
             outcome.Referred.Any(id => referrals.Texts.TryGetValue(id, out var text) && text.Lines.Any(x => moved.Contains(x.IngredientId)));
@@ -372,6 +389,27 @@ namespace Nom.Orch.Services.Support
         internal sealed record GroupRules(string Group, HashSet<string> Keys, HashSet<string> MemberKeys)
         {
             public bool NamesGroupOnly(IReadOnlyCollection<string> named) => named.Any(Keys.Contains) && !named.Any(MemberKeys.Contains);
+
+            /// <summary>The name patterns of the members' line rules ("%pine nut%", "%walnut%"), whatever type their exceptions are scoped to.</summary>
+            public HashSet<string> MemberPatterns { get; } = MemberKeys.Select(PatternOf).Where(p => p != null).Select(p => p!).ToHashSet(StringComparer.Ordinal);
+
+            /// <summary>
+            /// Whether a text names members of the group and nothing of the group once the members it names are taken out
+            /// ("toasted pine nuts", "1/2 cup walnuts"; not "chopped nuts (pistachios, walnuts, almonds, pecans, or a mixture)",
+            /// whose "nuts" the group's own rule still reads), each member's word taken out with what ends it ("pine nuts",
+            /// "pecan nuts").
+            /// </summary>
+            public bool NamesMembersOnly(DietLineRules.Matcher lines, DietLineRules.Line text, IReadOnlyCollection<string> named)
+            {
+                var members = named.Select(PatternOf).Where(p => p != null && MemberPatterns.Contains(p)).Select(p => p!).Distinct().ToList();
+                if (members.Count == 0 || string.IsNullOrWhiteSpace(text.RawLine)) return false;
+                var rest = DietPatternRule.Fold(text.RawLine);
+                foreach (var pattern in members)
+                    rest = Regex.Replace(rest, Regex.Escape(pattern.Trim('%')) + @"\p{L}*(?:\s+nuts?)?", " ", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+                return !lines.Read(new[] { text with { RawLine = rest } }, false).Rules.Any(Keys.Contains);
+            }
+
+            private static string? PatternOf(string key) => key.StartsWith("like:%", StringComparison.Ordinal) && key.IndexOf('\n') is var end and > 6 && key[end - 1] == '%' ? key[5..end] : null;
 
             /// <summary>The vocabulary classes the group set's criteria read (<see cref="BrandedConsensus.Reads"/>).</summary>
             public IReadOnlySet<string> Classes { get; init; } = new HashSet<string>(StringComparer.Ordinal);
@@ -804,6 +842,7 @@ namespace Nom.Orch.Services.Support
                 var second = secondOn ? new SecondReads(await DietSecondGate.LoadAsync(db, recipeScope, cancellationToken)) : null;
                 var tier = await TierAsync(db, tierOn, second, recipeScope, specs, cancellationToken);
                 var referrals = await ReferralsAsync(db, recipes, words, recipeCatalog.Foods, cancellationToken);
+                recipeCatalog = await WithReferredFoodsAsync(db, recipeCatalog, referrals, NutrientIds(specs), cancellationToken);
                 (changed, readings) = ReadScope(readers, recipes, storedPrints, moved, words, recipeCatalog.Foods, second, judged, tier, referrals);
                 foreach (var id in recipes.Servings.Keys)
                 {
@@ -993,9 +1032,9 @@ namespace Nom.Orch.Services.Support
         /// flagged or of unknown contents and its category is one of single commodities (<see cref="DietFoodWords.PlainCategories"/>),
         /// and as unknown otherwise or when no curated food is of it; the rows and their classes are part of the signature.
         /// </summary>
-        internal static async Task<Words> WordsAsync(ApplicationDbContext db, Readers readers, List<Spec> specs, List<SetState> sets, CancellationToken cancellationToken)
+        internal static async Task<Words> WordsAsync(ApplicationDbContext db, Readers readers, List<Spec> specs, List<SetState> sets, CancellationToken cancellationToken, DietCatalogOverlay? overlay = null)
         {
-            var (table, hash) = await VocabularyAsync(db, readers, specs, sets, cancellationToken);
+            var (table, hash) = await VocabularyAsync(db, readers, specs, sets, cancellationToken, overlay);
             var clarifiers = await ClarifiersAsync(db, cancellationToken);
             var mealKeys = MealKeysOf(table, readers);
             var cornBooks = await CornMealBooksAsync(db, cancellationToken);
@@ -1127,12 +1166,14 @@ namespace Nom.Orch.Services.Support
                 .ToList();
 
         /// <summary>The table of a cycle's curated foods and every severe set's vocabulary of it, with the signature so far; <see cref="WordsAsync"/> adds the category rows. A food flagged only by its brands' consensus (<see cref="BrandedConsensus.FactSource"/>) is no knowledge of its words: "soup" in an old cookbook's "soup stock" is not the condensed soup a can holds; nor is a fruit flagged only as dried by its description (<see cref="DietFoodReader.DriedFruitSource"/>): "cherries" in a line are not the dried cherries, though "prunes" and "raisins" are always dried (<see cref="DietFoodReader.NamesDriedFruit"/>).</summary>
-        internal static async Task<(DietFoodWords.Table Table, DietFoodCatalog.Fnv Hash)> VocabularyAsync(ApplicationDbContext db, Readers readers, List<Spec> specs, List<SetState> sets, CancellationToken cancellationToken)
+        internal static async Task<(DietFoodWords.Table Table, DietFoodCatalog.Fnv Hash)> VocabularyAsync(ApplicationDbContext db, Readers readers, List<Spec> specs, List<SetState> sets, CancellationToken cancellationToken, DietCatalogOverlay? overlay = null)
         {
-            var rows = await db.Ingredients.AsNoTracking()
-                .Where(i => i.CurationStatusId == (long)CurationStatusEnum.Curated)
-                .Select(i => new { i.Id, i.Name, i.FdcCategoryId })
-                .ToListAsync(cancellationToken);
+            var rows = (await db.Ingredients.AsNoTracking()
+                    .Where(i => i.CurationStatusId == (long)CurationStatusEnum.Curated)
+                    .Select(i => new { i.Id, i.Name, i.FdcCategoryId })
+                    .ToListAsync(cancellationToken))
+                .Select(i => overlay != null && overlay.Names.TryGetValue(i.Id, out var renamed) ? i with { Name = renamed } : i)
+                .ToList();
             var descriptions = new Dictionary<long, string>();
             var aliases = new Dictionary<long, List<string>>();
             foreach (var batch in rows.Select(r => r.Id).Chunk(5000))
@@ -1140,7 +1181,10 @@ namespace Nom.Orch.Services.Support
                              .Where(a => batch.Contains(a.IngredientId))
                              .Where(IngredientAliasTrust.IsTrustedAlias)
                              .Select(a => new { a.Id, a.IngredientId, a.AliasName, a.SourceContext })
-                             .ToListAsync(cancellationToken)).OrderBy(a => a.Id))
+                             .ToListAsync(cancellationToken)).OrderBy(a => a.Id)
+                             .Select(a => (IngredientId: a.IngredientId, AliasName: a.AliasName, SourceContext: a.SourceContext))
+                             .Where(a => overlay == null || !overlay.Removes(a.IngredientId, a.AliasName, a.SourceContext))
+                             .Concat((overlay?.AddedTo(batch, trusted: true) ?? Enumerable.Empty<(long, string, string?)>()).Select(x => (IngredientId: x.Item1, AliasName: x.Item2, SourceContext: x.Item3))))
                 {
                     if (a.SourceContext == IngredientLinkService.UsdaDescriptionContext && descriptions.TryAdd(a.IngredientId, a.AliasName ?? string.Empty)) continue;
                     if (!aliases.TryGetValue(a.IngredientId, out var list)) aliases[a.IngredientId] = list = new List<string>();
@@ -1479,17 +1523,39 @@ namespace Nom.Orch.Services.Support
         /// no member set holds as containing (staging checkpoint 14, Z8: Mixed Nuts, held for Tree Nut Allergy, named none of the
         /// nine single-nut allergies): a food that names the group without naming the member is unknown for every member, and
         /// one a member holds (Walnuts) names that member and is decided for each other member by its own reading. Each set's
-        /// facts are this cycle's where it was decided again, its stored ones otherwise; facts the group itself took are not read.
+        /// facts are this cycle's where it was decided again, its stored ones otherwise; facts the group itself took are not read,
+        /// nor the unknowns the branded consensus gave the group that say nothing of a member (<see cref="PassesToMembers"/>).
         /// </summary>
-        internal static IEnumerable<long> TakenFromGroup(SetState group, IReadOnlyList<SetState> members, IReadOnlyDictionary<long, Dictionary<long, Fact>> own, IReadOnlySet<long> scope)
+        internal static IEnumerable<long> TakenFromGroup(SetState group, IReadOnlyList<SetState> members, IReadOnlyDictionary<long, Dictionary<long, Fact>> own, IReadOnlySet<long> scope, Func<long, IReadOnlyList<ConsensusRow>>? consensus = null)
         {
             IReadOnlyDictionary<long, Fact> FactsOf(SetState s) => own.TryGetValue(s.Row.Id, out var fresh) ? fresh : s.Facts;
             var memberFacts = members.Select(FactsOf).ToList();
+            var classes = ClassesOf(group.Spec);
             foreach (var (food, held) in FactsOf(group))
                 if (held.Verdict is DietVerdict.Contains or DietVerdict.Unknown && held.Source is not (CoveredFactSource or GroupFactSource) && scope.Contains(food)
+                    && PassesToMembers(held, classes, consensus?.Invoke(food) ?? Array.Empty<ConsensusRow>())
                     && !memberFacts.Any(f => f.TryGetValue(food, out var fact) && fact.Verdict == DietVerdict.Contains))
                     yield return food;
         }
+
+        /// <summary>The share of a food's read statements that must state a class a group set reads for a split of the branded consensus to pass to the members (<see cref="PassesToMembers"/>): one in five.</summary>
+        public const double GroupSplitShare = 0.2;
+
+        /// <summary>
+        /// Whether a group set's fact of a food passes to its members (staging checkpoint 15, A3): a fact of the group's own reading
+        /// of the food (its name, description, aliases, category or contents) does, and so does a consensus that the food usually
+        /// holds the group's foods (Trail Mix). An unknown the branded consensus gave only because the food's category is read
+        /// (Farina, Crisp Rice Cereal: a few breakfast cereals of the category name tree nuts) does not, nor a split whose makers
+        /// state the group's class in fewer than <see cref="GroupSplitShare"/> of the statements read (Cooked Oatmeal: 19 of 118,
+        /// the flavoured oatmeals); the group itself still holds them. A split of at least that share (Granola, 195 of 388;
+        /// Macaroons, 16 of 69) is a food whose own recipe commonly holds some of the group's foods, which may be any member's.
+        /// </summary>
+        internal static bool PassesToMembers(Fact held, IReadOnlyCollection<string> classes, IReadOnlyList<ConsensusRow> rows) => held.Source switch
+        {
+            BrandedConsensus.UnreadFactSource => false,
+            BrandedConsensus.SplitFactSource => rows.Any(r => r.Verdict == BrandedConsensus.Split && classes.Contains(r.Class) && r.Products > 0 && r.Stating >= GroupSplitShare * r.Products),
+            _ => true,
+        };
 
         /// <summary>
         /// The sets whose food facts are decided again over every food: each set that is building, and each set that reads one of
@@ -1518,42 +1584,12 @@ namespace Nom.Orch.Services.Support
             if (subset.Count > 0)
             {
                 await catalog.LoadStatementsAsync(db, subset, cancellationToken);
-                var reading = DietFoodReader.Read(catalog, subset);
-                var takes = sets.ToDictionary(s => s.Row.Id, s => TakesFrom(s, sets));
-                var reads = sets.ToDictionary(s => s.Row.Id, s => takes[s.Row.Id].Concat(s.Groups.SelectMany(g => g.Members.Prepend(g.Group))).Where(a => a != s).Distinct().ToList());
-                var again = DecidedAgain(sets, reads);
-                var own = new Dictionary<long, Dictionary<long, Fact>>();
-                foreach (var set in sets)
-                {
-                    if (changedFoods.Count == 0 && !again.Contains(set)) continue;
-                    set.FoodClock.Start();
-                    own[set.Row.Id] = Facts(DietFoodReader.Decide(reading, set.Spec.Criteria), set.Spec.Criteria);
-                    set.FoodClock.Stop();
-                }
-                var scopes = sets.Where(s => own.ContainsKey(s.Row.Id)).ToDictionary(s => s.Row.Id, s => again.Contains(s) ? subset : changedFoods);
-                foreach (var set in sets)
-                {
-                    if (!own.TryGetValue(set.Row.Id, out var facts)) continue;
-                    set.FoodClock.Start();
-                    foreach (var (group, members) in set.Groups)
-                        foreach (var food in TakenFromGroup(group, members, own, scopes[set.Row.Id]))
-                            if (!facts.TryGetValue(food, out var mine) || mine.Verdict == DietVerdict.AliasOnly)
-                                facts[food] = new Fact(DietVerdict.Unknown, null, null, GroupFactSource);
-                    set.FoodClock.Stop();
-                }
+                var (own, scopes) = FreshFacts(catalog, sets, subset, changedFoods);
                 foreach (var set in sets)
                 {
                     if (!own.TryGetValue(set.Row.Id, out var facts)) continue;
                     set.FoodClock.Start();
                     var scope = scopes[set.Row.Id];
-                    foreach (var covered in takes[set.Row.Id])
-                    {
-                        var theirs = (own.TryGetValue(covered.Row.Id, out var fresh) ? fresh : covered.Facts).Where(f => f.Value.Source != CoveredFactSource);
-                        foreach (var (food, unknown) in theirs)
-                            if (unknown.Verdict == DietVerdict.Unknown && scope.Contains(food)
-                                && (!facts.TryGetValue(food, out var mine) || mine.Verdict == DietVerdict.AliasOnly))
-                                facts[food] = new Fact(DietVerdict.Unknown, null, null, CoveredFactSource);
-                    }
                     foreach (var food in scope)
                     {
                         set.Facts.TryGetValue(food, out var old);
@@ -1586,6 +1622,55 @@ namespace Nom.Orch.Services.Support
                 await InsertFactsAsync(db, inserts, cancellationToken);
             }, cancellationToken);
             return factMoved;
+        }
+
+        /// <summary>
+        /// Each set's facts of the foods a cycle decides, as <see cref="DecideFoodsAsync"/> stores them, without storing them:
+        /// per set its own reading of <paramref name="subset"/>, the unknowns a group set passes to its members and those a
+        /// covered set passes on, each within the foods the set decides again (every food of <paramref name="subset"/> for a set
+        /// being built or reading one, <paramref name="changedFoods"/> otherwise); a set not decided again has none.
+        /// </summary>
+        internal static (Dictionary<long, Dictionary<long, Fact>> Own, Dictionary<long, HashSet<long>> Scopes) FreshFacts(DietFoodCatalog catalog, List<SetState> sets, HashSet<long> subset, HashSet<long> changedFoods)
+        {
+            var reading = DietFoodReader.Read(catalog, subset);
+            var takes = sets.ToDictionary(s => s.Row.Id, s => TakesFrom(s, sets));
+            var reads = sets.ToDictionary(s => s.Row.Id, s => takes[s.Row.Id].Concat(s.Groups.SelectMany(g => g.Members.Prepend(g.Group))).Where(a => a != s).Distinct().ToList());
+            var again = DecidedAgain(sets, reads);
+            var own = new Dictionary<long, Dictionary<long, Fact>>();
+            foreach (var set in sets)
+            {
+                if (changedFoods.Count == 0 && !again.Contains(set)) continue;
+                set.FoodClock.Start();
+                own[set.Row.Id] = Facts(DietFoodReader.Decide(reading, set.Spec.Criteria), set.Spec.Criteria);
+                set.FoodClock.Stop();
+            }
+            var scopes = sets.Where(s => own.ContainsKey(s.Row.Id)).ToDictionary(s => s.Row.Id, s => again.Contains(s) ? subset : changedFoods);
+            foreach (var set in sets)
+            {
+                if (!own.TryGetValue(set.Row.Id, out var facts)) continue;
+                set.FoodClock.Start();
+                foreach (var (group, members) in set.Groups)
+                    foreach (var food in TakenFromGroup(group, members, own, scopes[set.Row.Id], id => catalog.Foods.TryGetValue(id, out var f) ? catalog.ConsensusOf(f) : Array.Empty<ConsensusRow>()))
+                        if (!facts.TryGetValue(food, out var mine) || mine.Verdict == DietVerdict.AliasOnly)
+                            facts[food] = new Fact(DietVerdict.Unknown, null, null, GroupFactSource);
+                set.FoodClock.Stop();
+            }
+            foreach (var set in sets)
+            {
+                if (!own.TryGetValue(set.Row.Id, out var facts)) continue;
+                set.FoodClock.Start();
+                var scope = scopes[set.Row.Id];
+                foreach (var covered in takes[set.Row.Id])
+                {
+                    var theirs = (own.TryGetValue(covered.Row.Id, out var fresh) ? fresh : covered.Facts).Where(f => f.Value.Source != CoveredFactSource);
+                    foreach (var (food, unknown) in theirs)
+                        if (unknown.Verdict == DietVerdict.Unknown && scope.Contains(food)
+                            && (!facts.TryGetValue(food, out var mine) || mine.Verdict == DietVerdict.AliasOnly))
+                            facts[food] = new Fact(DietVerdict.Unknown, null, null, CoveredFactSource);
+                }
+                set.FoodClock.Stop();
+            }
+            return (own, scopes);
         }
 
         /// <summary>
@@ -1750,11 +1835,35 @@ namespace Nom.Orch.Services.Support
         }
 
         /// <summary>
+        /// The foods of the recipe each line of which names members of a group set and nothing of the group that no member names,
+        /// each with that group (staging checkpoint 15, A3: "⅓ cup toasted pine nuts" on Roasted Shelled Piñon Nuts, a food Tree Nut
+        /// Allergy holds and Pine Nut Allergy's patterns miss, was held for Pistachio Allergy by the group's fact). A member set
+        /// does not hold such a line by a fact it took from that group: the line names the member it means, and that member's
+        /// own rule reads it. A line that also names the group's foods without a member ("chopped nuts (pistachios, walnuts,
+        /// almonds, pecans, or a mixture)") keeps the group's fact. Read only where the recipe's lines name a member's key.
+        /// </summary>
+        internal static (string Group, long IngredientId)[] MemberFoodsOf(Readers readers, IReadOnlyList<DietLineRules.Line> texts, IReadOnlyCollection<string> named)
+        {
+            if (readers.Groups.Count == 0 || !readers.Groups.Any(g => named.Any(g.MemberKeys.Contains))) return Array.Empty<(string, long)>();
+            var own = texts.Select(t => readers.Lines.Read(new[] { t }, false).Rules).ToList();
+            var result = new List<(string Group, long IngredientId)>();
+            foreach (var food in texts.Select(t => t.IngredientId).Distinct())
+                foreach (var group in readers.Groups)
+                    if (Enumerable.Range(0, texts.Count).Where(i => texts[i].IngredientId == food).All(i => group.NamesMembersOnly(readers.Lines, texts[i], own[i])))
+                        result.Add((group.Group, food));
+            return result.ToArray();
+        }
+
+        /// <summary>
         /// The vocabulary classes the recipe's lines hold by a group word or a product of <see cref="DietHeldWords"/> they name, in
         /// the line's text or its food's name, each with the line's food, whatever food the line is linked to (lead decisions of
         /// 2026-12-02 (1) and (3): "cold boiled fish or shell fish", "Protose, cut in small dice" on Fresh Coconut Meat). A group
-        /// word is not read in a text that names a member of a group reading its class ("crab or sea food" is read by Crab
-        /// Allergy's rule), unless it stands in an open list ("lobster, crab, shrimp, other sea food").
+        /// word is not read in a text that names, for each of its classes, a member of a group reading that class whose members
+        /// are no groups ("crab or sea food" is read by Crab Allergy's rule), unless it stands in an open list ("lobster, crab,
+        /// shrimp, other sea food"); a word of a class no such group reads, as a trail mix's peanuts, is read whatever members the
+        /// text names ("trail mix with almonds" says nothing of the other nuts or the peanuts it holds); a
+        /// peanut, a member of Nut Allergy only, names no tree nut, so "ground nuts", which Peanut Allergy reads as groundnuts, is
+        /// still read for the single tree nuts (lead note of 2026-12-02, fourth).
         /// </summary>
         internal static (string Class, long IngredientId)[] HeldWordsOf(Readers readers, IReadOnlyList<LineRow> lines, IReadOnlyDictionary<long, DietFoodCatalog.Food> foods)
         {
@@ -1772,7 +1881,7 @@ namespace Nom.Orch.Services.Support
                         if (hit.Row.Kind == DietHeldWords.GroupKind && !hit.Open)
                         {
                             own ??= readers.Lines.Read(new[] { new DietLineRules.Line(line.RecipeId, line.IngredientId, line.SortOrder, text) }, false).Rules.ToArray();
-                            if (readers.Groups.Any(g => g.Classes.Overlaps(hit.Row.Classes) && own.Any(g.MemberKeys.Contains))) continue;
+                            if (hit.Row.Classes.All(c => readers.Groups.Any(g => g.Nearest && g.Classes.Contains(c) && own.Any(g.MemberKeys.Contains)))) continue;
                         }
                         foreach (var c in hit.Row.Classes)
                             if (result == null || !result.Contains((c, line.IngredientId))) (result ??= new List<(string, long)>()).Add((c, line.IngredientId));
@@ -1789,9 +1898,10 @@ namespace Nom.Orch.Services.Support
             var foodIds = lines.Select(x => x.IngredientId).Distinct().ToArray();
             var lineWords = WordsOf(lines, words, foods);
             var groupLines = GroupLinesOf(readers, read, matched);
+            var memberFoods = MemberFoodsOf(readers, read, matched);
             var heldWords = HeldWordsOf(readers, lines, foods);
             if (book == null)
-                return new Reading(print, matched, drinks, foodIds, lines.Count(x => !DietRecipeText.IsPlaceholder(x.RawLine) && (x.LineKind == null || !NoFoodKinds.Contains(x.LineKind))), Array.Empty<string>(), Array.Empty<string>()) { Words = lineWords, Table = words.Table, Referral = IngredientLineParser.HasReferral(lines.Select(x => x.RawLine)), GroupLines = groupLines, HeldWords = heldWords };
+                return new Reading(print, matched, drinks, foodIds, lines.Count(x => !DietRecipeText.IsPlaceholder(x.RawLine) && (x.LineKind == null || !NoFoodKinds.Contains(x.LineKind))), Array.Empty<string>(), Array.Empty<string>()) { Words = lineWords, Table = words.Table, Referral = IngredientLineParser.HasReferral(lines.Select(x => x.RawLine)), GroupLines = groupLines, MemberFoods = memberFoods, HeldWords = heldWords };
             var method = DietFoodWords.Respell(book.Method);
             var raws = lines.Select(x => DietFoodWords.Respell(x.RawLine)).ToList();
             var elsewhere = DietRecipeText.RefersElsewhere(raws, method);
@@ -1814,7 +1924,7 @@ namespace Nom.Orch.Services.Support
                 DietDishWords.Carried(ingredientLines.Select(x => x.RawLine), lines.Select(x => foods.GetValueOrDefault(x.IngredientId)?.ReadName)));
             var lostNuts = DietRecipeText.LostNuts(DietFoodWords.Respell(book.Name), raws, method).Select(t => new DietLineRules.Line(id, 0, 0, t)).ToList();
             var bareMeal = book.Book != null && words.CornMealBooks.Contains(book.Book) ? null
-                : lines.Where(x => (x.LineKind == null || !NoFoodKinds.Contains(x.LineKind)) && DietRecipeText.BareMeal(DietFoodWords.Respell(x.RawLine))).Select(x => (long?)x.IngredientId).FirstOrDefault();
+                : lines.Where(x => DietRecipeText.BareMeal(DietFoodWords.Respell(x.RawLine))).Select(x => (long?)x.IngredientId).FirstOrDefault();
             return new Reading(print, matched, drinks, foodIds, DietRecipeText.BuildsOnAnother(method, raws) ? 0 : lines.Count(x => !DietRecipeText.IsPlaceholder(x.RawLine) && (x.LineKind == null || !NoFoodKinds.Contains(x.LineKind))), titleRules, methodRules)
             {
                 Words = lineWords,
@@ -1827,6 +1937,7 @@ namespace Nom.Orch.Services.Support
                 FlourLost = DietRecipeText.LeaveningLost(raws),
                 NutRules = readers.Lines.Read(lostNuts, false).Rules.ToArray(),
                 GroupLines = groupLines,
+                MemberFoods = memberFoods,
                 GroupTitles = GroupLinesOf(readers, lostNuts, readers.Lines.Read(lostNuts, false).Rules).Select(g => g.Group).Distinct(StringComparer.Ordinal).ToArray(),
                 PasteRules = readers.Lines.Read(DietRecipeText.LostPaste(method, raws).Select(t => new DietLineRules.Line(id, 0, 0, t)).ToList(), false).Rules.ToArray(),
                 BareMeal = bareMeal,
@@ -2082,7 +2193,8 @@ namespace Nom.Orch.Services.Support
                 }
             if (reading.Lines == 0) return new Flag(DietVerdict.Unknown, DietFlagReason.NoLine, null, null);
             foreach (var food in reading.Foods)
-                if (!_foodPrints.ContainsKey(food) || set.Facts.TryGetValue(food, out var fact) && fact.Verdict == DietVerdict.Unknown)
+                if (!_foodPrints.ContainsKey(food) || set.Facts.TryGetValue(food, out var fact) && fact.Verdict == DietVerdict.Unknown
+                    && !(fact.Source == GroupFactSource && set.GroupKeys.Count > 0 && set.GroupKeys.All(g => reading.MemberFoods.Contains((g, food)))))
                     return new Flag(DietVerdict.Unknown, DietFlagReason.UnknownFood, food, null);
             if (!set.Spec.Severe) return null;
             if (unknownLine != null) return new Flag(DietVerdict.Unknown, DietFlagReason.UnknownWord, unknownLine.IngredientId, null);

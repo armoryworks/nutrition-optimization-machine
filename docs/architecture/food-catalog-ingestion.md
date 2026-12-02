@@ -1885,7 +1885,12 @@ since the link is skipped like a moved one, its lines counted in `skippedRebuilt
 `linesSkippedRebuilt`), and nothing of it is written: undo the rebuild first and the link then comes
 back whole. With `leaveMovedLines=true` those lines stay where the rebuild put them, their journal
 rows kept as `LinkApplyLeft`, and the rest of the link is taken back. A rebuild that replaced only
-the steps does not count. An alias changed since is left
+the steps does not count. A line of a recipe purged since the link (staging checkpoint 15, A8) is
+neither moved nor rebuilt: its source wording is deleted for good, so it cannot go back and there is
+no later change to undo first. It never holds the link: it is counted in `skippedPurged` (and the
+sample's `linesSkippedPurged`, both also in `linesSkipped`), its journal row is kept as
+`LinkApplyLeft`, and the rest of the link is taken back by default. A link whose every line was
+purged is left as it is ("every one of its N lines was purged with its recipe"). An alias changed since is left
 where it is and counted. When another applied link still stands on the USDA food, its status row
 is handed to the newest such link with a journal, whose own undo restores the status; links
 taken back earlier in the same call do not count as standing, so the dry run reports what the

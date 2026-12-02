@@ -656,6 +656,61 @@ quote. Both now read one definition, `WordingInUse` (`Nom.Orch/Services/Support/
   read again; that tier is off in production. The non-store matcher (`DietCriteriaMatcher`) is used only where no store
   is in use.
 
+**One list of places, a purge that reaches what an earlier batch left, and the sweep (staging checkpoint 15, A7 to A9).**
+
+- **One list** (`WordingPlaces`). Every place that can hold a line's wording is named once, and the plan, the scan and
+  the sweep read the same list. A *whole* place holds a wording as its whole value: the names, stored names and plurals
+  of the foods named from lines (no FDC id, not curated; live or deleted; read without the " (id)" a purge added and the
+  " (deleted #id)" or " (merged into #id)" a merge added), every alias but the USDA description, the wording a link
+  proposal is keyed by (live or deleted), the key of a wording lane's subject, the wording and example lines of a link
+  re-check decision, and the name a purge gave a food (`recipe.IngredientDietFreeze.AsName`). A *quoting* place holds one
+  anywhere: a description, a proposed value, a reason, a lane decision's other JSON, a frozen reading, the wording table
+  and the food, alias and proposal journal. A scan place that is not on the list fails
+  `RecipeRemovalTests.Every_place_the_purge_scans_is_on_the_one_list_and_every_whole_place_gives_its_texts`.
+- **A later purge takes what an earlier batch left** (A7). A batch kept a wording that a line of a recipe it did not
+  take still held, such as another source's retired recipe purged later. That later purge read only its own lines' whole
+  texts, so when its line was longer ("water to thin the glaze" against "water to thin") the shorter wording stayed: on
+  the checkpoint 15 copy in 357 deleted foods' names, about 250 proposal values, aliases with a word of grammar and
+  lane decisions. A batch's texts now also hold every text of a whole place that is a wording and stands, as a run of
+  whole words, in one of the batch's lines as written or normalized. The one definition of a wording in use decides it
+  as before.
+- **A word of measure makes a wording too** (A7). "Only food words" now also means no measure word of the line parser
+  ("healthy pinch sea salt" is a wording). A measure that also names a food (cup, pint, pound, dash, splash, squeeze,
+  sprinkle, shake) counts as one only after a word of size or care and before a food word ("generous squeeze honey");
+  elsewhere it is the food ("chocolate sprinkles", "peanut butter cups", "milk shakes" stay food words). A name a purge gives by food words leaves out every word of grammar and
+  measure ("coconut or avocado oil" becomes "coconut avocado oil"), so a purge never names a food by a wording. When a
+  purge renames a food it renamed before, the name row of `recipe.IngredientDietFreeze` it replaces is deleted (target
+  `recipe.IngredientDietFreeze (replaced names)`): the row written for the new name carries its reading forward, so the
+  gate reads as before and no old name stays in `AsName`. A name row the gate no longer reads, because the food was
+  renamed since, is deleted under the same target when its `AsName` holds a free wording. The scan reads `AsName` (place
+  `recipe.IngredientDietFreeze.AsName`).
+- **The sweep** (`POST api/ScrapingSource/rights/removal/purge/sweep?apply=&backupTaken=&maxTexts=&after=&planSignature=`)
+  cleans a database an earlier build purged, whose purged lines are gone. Its texts are the texts of the whole places
+  that are wordings and that no line of a recipe not purged holds, and no catalog name (the one definition with nothing
+  taken: a retired recipe waiting for its purge still holds its lines' wordings). It follows them exactly as a purge
+  follows a batch's free wordings, with the same plan, targets, scan and journal (`RecipePurgeFood`,
+  `RecipePurgeFoodName`, `RecipePurgeAlias`, `RecipePurgeProposal`, under a run of kind `sweep`), keeps an applied link
+  that moved a line of a recipe not purged, and freezes what the diet gate read in every alias it deletes and every name it
+  replaces. It takes `maxTexts` wordings a call (default 2,000) in key order after the cursor `after`; the answer gives
+  `texts`, `remaining` and `next` (null on the last batch). It cannot be undone: the apply needs `backupTaken=true` and
+  the `planSignature` of the batch's own dry run with the same `after`. Food words stay ("dairy-free milk", "vegan
+  pesto": the scan counts them `keptFoodWords`), as does a reason that quotes a catalog food's name. On a database purged
+  with this build the sweep finds what no purge was ever asked to take: wordings of lines a rebuild or a split rewrote
+  and of public-domain books, left in deleted foods, deleted proposals and aliases. On the checkpoint 15 copy (read
+  only, 2026-12-02) 3,902 distinct texts are free wordings; a little under half of their rows stand in a purged recipe's line, the rest are of
+  this other kind.
+- **An applied link's undo after a purge** (A8): see `food-catalog-ingestion.md`; a purged line counts as purged
+  (`skippedPurged`), never as moved, and the rest of the link is taken back by default.
+- **Vacuum after a purge or a sweep** (A9). Vacuum the touched tables one at a time, and `plan."DietRecipeFlag"` with
+  `VACUUM (ANALYZE, PARALLEL 0)`: a plain `VACUUM (ANALYZE)` of that table starts a parallel index vacuum
+  (`max_parallel_maintenance_workers` 2) that fails in the database container's 64 MB `/dev/shm` with "could not resize
+  shared memory segment ... No space left on device". The other tables take `VACUUM (ANALYZE)`. The purge's food
+  renames go through the diet store's write log: on the checkpoint 15 copy `plan."DietGateWrite"` grew from under 40 MB
+  to 507 MB with 0 live rows after the 8,990 recipes; it is dead space the next vacuum of that table returns to its free
+  map, not a backlog (check `SELECT count(*) FROM plan."DietGateWrite"` is 0 after the next changes cycle). The full list
+  for after a purge: the 15 tables of checkpoint 14 plus `recipe."DishGroup"`, `recipe."IngredientDietFreeze"`,
+  `plan."DietFoodFact"`, `plan."DietRecipeFlag"` (with `PARALLEL 0`) and `plan."DietGateWrite"`.
+
 Cost: the plan reads every line, catalog name, food, alias, proposal, lane decision and food, alias or proposal journal
 row once per call (on the checkpoint 13 copy 837,375 lines, 288,842 foods, 240,724 proposals, 121,651 journal rows and
 1,025 decisions; the reads take under a second on the database), and matches them in memory: a few seconds a call

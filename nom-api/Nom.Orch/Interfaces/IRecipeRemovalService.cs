@@ -31,6 +31,16 @@ namespace Nom.Orch.Interfaces
         /// <summary>Closes the open purge run as it stands, so a run whose next batch cannot be applied never blocks a purge of another scope: what it purged stays purged and the rest stays retired for a later run; a dry run unless apply.</summary>
         Task<RecipeRemovalReportModel> ClosePurgeAsync(bool apply, long personId, CancellationToken cancellationToken = default);
 
+        /// <summary>
+        /// Follows the wordings no recipe that is not removed holds (<see cref="Services.Support.WordingInUse"/> with nothing taken)
+        /// out of every place that can hold one (<see cref="Services.Support.WordingPlaces"/>), as a purge follows its batch's
+        /// wordings, so a database a purge left wordings in is cleaned: <paramref name="maxTexts"/> wordings a call (default
+        /// 2,000) in key order after <paramref name="after"/>; irreversible, so the apply needs <paramref name="backupTaken"/>
+        /// and the <paramref name="planSignature"/> of the batch's own dry run. A dry run unless apply; call again with the
+        /// answer's next until it is null.
+        /// </summary>
+        Task<RecipeRemovalReportModel> SweepAsync(bool apply, bool backupTaken, long personId, int? maxTexts = null, string? after = null, string? planSignature = null, CancellationToken cancellationToken = default);
+
         /// <summary>Per source and per class the recipes taken, retired and purged, the runs and an unfinished run.</summary>
         Task<RecipeRemovalStatusModel> StatusAsync(CancellationToken cancellationToken = default);
     }

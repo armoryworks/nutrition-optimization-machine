@@ -2,6 +2,8 @@ word	kind	classes	made	source
 seafood	group	shellfish	-	lead decision 2026-12-02 (1): seafood names fish and shellfish together (FARE), so a line or a food that says only that is unknown for Shellfish Allergy and each of its members, a seafood seasoning or sauce too (safe side)
 sea food	group	shellfish	-	lead decision 2026-12-02 (1): seafood written in two words (119642 Roll-Ups, 49596 Cheese-Sea-food Souffle)
 shell fish	group	shellfish	-	lead decision 2026-12-02 (1): shellfish written in two words (81745 Pimento Salad, "cold boiled fish or shell fish")
+ground nut	group	treenut	-	lead note 2026-12-02 (fourth, 1): "ground nuts" in two words names nuts ground or groundnuts without saying which, so it is unknown for Tree Nut Allergy and each single tree nut (113476, 120897, 141585, 81712); Peanut Allergy reads it by its own pattern
+trail mix	group	treenut|peanut	-	lead note 2026-12-02 (fourth, 1): a trail mix holds nuts and peanuts it does not name (62309), so it is unknown for the nut types and each single nut whatever nuts the line names besides ("trail mix with almonds")
 protose	product	treenut|peanut|wheat|gluten	-	lead decision 2026-12-02 (3): a period nut meat of the Battle Creek foods, made of nuts, peanuts and wheat gluten; the corpus links it to coconut meat (judged holds of 2026-12-02)
 nuttose	product	treenut|peanut|wheat|gluten	-	lead decision 2026-12-02 (3): a period nut meat of the Battle Creek foods
 nuttolene	product	treenut|peanut|wheat|gluten	-	lead decision 2026-12-02 (3): a period nut meat of the Battle Creek foods, like nuttose ("and the like")
@@ -9,6 +11,8 @@ trumese	product	treenut|peanut|wheat|gluten	-	lead decision 2026-12-02 (3): a pe
 nutmese	product	treenut|peanut|wheat|gluten	-	lead decision 2026-12-02 (3): a period nut meat of the Battle Creek foods
 emprote	product	treenut|peanut|wheat|gluten	-	lead decision 2026-12-02 (3): a period food of malted nuts and cereal
 nutter	product	treenut|peanut|wheat|gluten	-	lead decision 2026-12-02 (3): a period nut butter sold by that name
+nuttoria	product	treenut|peanut|wheat|gluten	-	lead note 2026-12-02 (fourth): one list for the period products; a period nut food named beside protose in NutMeatLines, held as protose is
+fibrose	product	treenut|peanut|wheat|gluten	-	lead note 2026-12-02 (fourth): one list for the period products; a period nut-meat food ("Protose, Fibrose ..., or other nut-meat"), held as protose is
 biscuit	dish	gluten|milk|wheat	flour	lead decision 2026-12-02 (5); diet-dish-words.tsv lost rows, web (77 titles)
 bread	dish	egg|gluten|milk|wheat	flour	lead decision 2026-12-02 (5); diet-dish-words.tsv lost rows, web (421 titles)
 bun	dish	egg|gluten|milk|wheat	flour	lead decision 2026-12-02 (5); diet-dish-words.tsv lost rows, all (189 titles)

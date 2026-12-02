@@ -444,7 +444,13 @@ namespace Nom.Orch.Services
                 header = await StartAsync(set, stamp, summary, _currentUser.PersonIdOrSystem, cancellationToken);
                 foreach (var d in acting) stamps[d] = stamp;
             }
-            await WriteAsync(acting, stamp, result, apply, catalog, cancellationToken);
+            var overlay = !apply && mode == null ? new DietCatalogOverlay() : null;
+            await WriteAsync(acting, stamp, result, apply, catalog, cancellationToken, overlay);
+            if (overlay != null)
+            {
+                result.SideEffects = await DietGateStoreBuilder.SideEffectsOfAsync(_db, overlay, cancellationToken);
+                _db.ChangeTracker.Clear();
+            }
             if (mode != null) await RecordAsync(set, signature, mode, lane, lane ? decisions : decisions.Where(d => d.Skip == null).ToList(), stamps, cancellationToken);
             if (header != null)
             {
@@ -820,7 +826,7 @@ namespace Nom.Orch.Services
         /// import lands there and the link lane asks about it again through the gate. Every alias
         /// and food change is journaled under the stamp too.
         /// </summary>
-        private async Task WriteAsync(List<Decided> decisions, DateTime stamp, LinkRecheckResult result, bool apply, GateCatalog catalog, CancellationToken cancellationToken)
+        private async Task WriteAsync(List<Decided> decisions, DateTime stamp, LinkRecheckResult result, bool apply, GateCatalog catalog, CancellationToken cancellationToken, DietCatalogOverlay? overlay = null)
         {
             var personId = _currentUser.PersonIdOrSystem;
             var homes = new Dictionary<string, long?>(StringComparer.Ordinal);
@@ -846,7 +852,7 @@ namespace Nom.Orch.Services
                     else
                     {
                         if (!homes.TryGetValue(d.Group.Wording, out var home))
-                            homes[d.Group.Wording] = home = await HomeAsync(d.Group.Wording, d.Food, stamp, personId, result, apply, cancellationToken);
+                            homes[d.Group.Wording] = home = await HomeAsync(d.Group.Wording, d.Food, stamp, personId, result, apply, cancellationToken, overlay);
                         if (home is not { } found || found == d.Food.Id)
                         {
                             result.NoHome++;
@@ -858,6 +864,7 @@ namespace Nom.Orch.Services
                     var moved = 0;
                     foreach (var line in d.Group.Lines)
                     {
+                        overlay?.Moves.Add((line.RecipeId, line.FoodId, line.SortOrder, target));
                         if (!apply)
                         {
                             touched.Add(line.RecipeId);
@@ -886,11 +893,11 @@ namespace Nom.Orch.Services
                     }
                     if (move) result.LinesMoved += moved;
                     else result.LinesUnlinked += moved;
-                    if (d.Unknown && moved > 0) await MarkUnknownAsync(target, d.Group.Wording, marked, stamp, personId, result, apply, cancellationToken);
+                    if (d.Unknown && moved > 0) await MarkUnknownAsync(target, d.Group.Wording, marked, stamp, personId, result, apply, cancellationToken, overlay);
                     if (moved > 0 && d.Group.WordingRowId is { } wordingRow && !result.WordingRows.Contains(wordingRow)) result.WordingRows.Add(wordingRow);
 
-                    await RetireAliasesAsync(d, retired, stamp, personId, result, apply, cancellationToken);
-                    if (move) await TrustOnTargetAsync(d, target, trusted, stamp, personId, result, apply, catalog, cancellationToken);
+                    await RetireAliasesAsync(d, retired, stamp, personId, result, apply, cancellationToken, overlay);
+                    if (move) await TrustOnTargetAsync(d, target, trusted, stamp, personId, result, apply, catalog, cancellationToken, overlay);
                     if (apply) await _db.SaveChangesAsync(cancellationToken);
                 }
                 if (tx != null) await tx.CommitAsync(cancellationToken);
@@ -913,7 +920,7 @@ namespace Nom.Orch.Services
         /// With <paramref name="apply"/> false nothing is written: the counts are made and a planned
         /// new food is <see cref="PlannedHome"/>.
         /// </summary>
-        private async Task<long?> HomeAsync(string wording, GateFood source, DateTime stamp, long personId, LinkRecheckResult result, bool apply, CancellationToken cancellationToken)
+        private async Task<long?> HomeAsync(string wording, GateFood source, DateTime stamp, long personId, LinkRecheckResult result, bool apply, CancellationToken cancellationToken, DietCatalogOverlay? overlay = null)
         {
             var name = wording.Length > 2000 ? wording[..2000] : wording;
             var live = await _db.Ingredients.AsNoTracking().Where(i => !i.IsDeleted && i.Name.ToLower() == name)
@@ -924,6 +931,7 @@ namespace Nom.Orch.Services
                 if (same.Id != source.Id || string.IsNullOrWhiteSpace(source.Description)) return null;
                 var renamed = await FreeNameAsync(RenameFor(source, name), source.Id, cancellationToken);
                 result.FoodsRenamed++;
+                if (overlay != null) overlay.Names[source.Id] = renamed;
                 if (apply)
                 {
                     var renaming = await _db.Ingredients.SingleAsync(i => i.Id == source.Id, cancellationToken);
@@ -1008,7 +1016,7 @@ namespace Nom.Orch.Services
             || context.StartsWith(MovedAliasPrefix, StringComparison.Ordinal);
 
         /// <summary>Removes the wording's aliases on the food its lines left that a rule or a model pick put there (never a USDA description, a person's or a retired food's name), each once in a run (<paramref name="retired"/>, by food and name, the alias key), so a dry run counts an alias two groups share as its apply does, and every alias of the wording goes, in name order.</summary>
-        private async Task RetireAliasesAsync(Decided d, HashSet<(long, string)> retired, DateTime stamp, long personId, LinkRecheckResult result, bool apply, CancellationToken cancellationToken)
+        private async Task RetireAliasesAsync(Decided d, HashSet<(long, string)> retired, DateTime stamp, long personId, LinkRecheckResult result, bool apply, CancellationToken cancellationToken, DietCatalogOverlay? overlay = null)
         {
             var aliases = (await _db.IngredientAliases.Where(a => a.IngredientId == d.Food.Id && !a.IsDeleted).ToListAsync(cancellationToken))
                 .OrderBy(a => a.AliasName, StringComparer.Ordinal)
@@ -1016,6 +1024,7 @@ namespace Nom.Orch.Services
                 .ToList();
             foreach (var alias in aliases)
             {
+                overlay?.Remove(alias.IngredientId, alias.AliasName, alias.SourceContext);
                 if (!apply)
                 {
                     if (IngredientAliasTrust.IsTrusted(alias.SourceContext)) result.AliasesUntrusted++;
@@ -1042,7 +1051,7 @@ namespace Nom.Orch.Services
         /// the rule accounts for, and without the alias every import and rebuild of the wording would follow the applied
         /// model link back to the coconut.
         /// </summary>
-        private async Task TrustOnTargetAsync(Decided d, long target, HashSet<(long, string)> trusted, DateTime stamp, long personId, LinkRecheckResult result, bool apply, GateCatalog catalog, CancellationToken cancellationToken)
+        private async Task TrustOnTargetAsync(Decided d, long target, HashSet<(long, string)> trusted, DateTime stamp, long personId, LinkRecheckResult result, bool apply, GateCatalog catalog, CancellationToken cancellationToken, DietCatalogOverlay? overlay = null)
         {
             var name = d.Group.Wording.Length > 511 ? d.Group.Wording[..511] : d.Group.Wording;
             if (!trusted.Add((target, name))) return;
@@ -1054,6 +1063,8 @@ namespace Nom.Orch.Services
             var context = MovedAliasPrefix + d.Verdict.Target!.Tier;
             var existing = await _db.IngredientAliases.IgnoreQueryFilters().FirstOrDefaultAsync(a => a.IngredientId == target && a.AliasName == name, cancellationToken);
             if (existing is { IsDeleted: false } && IngredientAliasTrust.IsTrusted(existing.SourceContext)) return;
+            if (existing is { IsDeleted: false }) overlay?.Remove(target, existing.AliasName, existing.SourceContext);
+            overlay?.Added.Add((target, name, context));
             if (!apply)
             {
                 if (d.Group.Aliases.Count > 0) result.AliasesMoved++;
@@ -1085,13 +1096,15 @@ namespace Nom.Orch.Services
         /// with the context <see cref="RecheckDietGuard.UnknownContentsContext"/>, journaled as the run's other aliases are, so
         /// the run's undo removes it (staging checkpoint 7, S15). A food already marked is left as it is.
         /// </summary>
-        private async Task MarkUnknownAsync(long food, string wording, HashSet<string> marked, DateTime stamp, long personId, LinkRecheckResult result, bool apply, CancellationToken cancellationToken)
+        private async Task MarkUnknownAsync(long food, string wording, HashSet<string> marked, DateTime stamp, long personId, LinkRecheckResult result, bool apply, CancellationToken cancellationToken, DietCatalogOverlay? overlay = null)
         {
             if (!marked.Add(food == PlannedHome ? "\u0001" + wording : food.ToString(CultureInfo.InvariantCulture))) return;
             var name = food == PlannedHome ? wording : (await _db.Ingredients.AsNoTracking().Where(i => i.Id == food).Select(i => i.Name).SingleAsync(cancellationToken)) ?? wording;
             name = name.Length > 511 ? name[..511] : name;
             var existing = food == PlannedHome ? null : await _db.IngredientAliases.IgnoreQueryFilters().FirstOrDefaultAsync(a => a.IngredientId == food && a.AliasName == name, cancellationToken);
             if (existing is { IsDeleted: false, SourceContext: RecheckDietGuard.UnknownContentsContext }) return;
+            if (existing is { IsDeleted: false }) overlay?.Remove(food, existing.AliasName, existing.SourceContext);
+            overlay?.Added.Add((food, name, RecheckDietGuard.UnknownContentsContext));
             if (!apply)
             {
                 result.FoodsMarkedUnknown++;
@@ -1488,7 +1501,14 @@ namespace Nom.Orch.Services
                 if (!LinkRecheckRules.NameContradicts(food.Name, food.Description) && fix == null) continue;
                 result.Listed.Add(new LinkRecheckNameRow { IngredientId = food.Id, Name = food.Name, Description = food.Description!, FdcId = food.FdcId, NewName = fix });
             }
-            if (!apply || result.Listed.All(r => r.NewName == null)) return result;
+            if (!apply)
+            {
+                var overlay = new DietCatalogOverlay();
+                foreach (var row in result.Listed.Where(r => r.NewName != null)) overlay.Names[row.IngredientId] = row.NewName!;
+                if (!overlay.IsEmpty) result.SideEffects = await DietGateStoreBuilder.SideEffectsOfAsync(_db, overlay, cancellationToken);
+                return result;
+            }
+            if (result.Listed.All(r => r.NewName == null)) return result;
 
             var stamp = NewStamp();
             var summary = new LinkRecheckRunSummary { Set = NamesRun, Stamp = stamp, Signature = LinkRecheckRules.Signature };
@@ -1565,19 +1585,32 @@ namespace Nom.Orch.Services
 
             var stamp = NewStamp();
             var summary = new LinkRecheckRunSummary { Set = NutMeatsRun, Stamp = stamp, Signature = NutMeatLines.Version, Groups = result.Groups };
-            long? header = null;
-            using var running = apply ? MarkRunning(stamp) : null;
+            var catalog = await _gate.GateCatalogAsync(cancellationToken);
+            var overlay = new DietCatalogOverlay();
+            await WriteAsync(decisions, stamp, apply ? new LinkRecheckResult() : result, false, catalog, cancellationToken, overlay);
+            result.SideEffects = await DietGateStoreBuilder.SideEffectsOfAsync(_db, overlay, cancellationToken);
+            _db.ChangeTracker.Clear();
+            if (!result.SideEffects.Checked)
+            {
+                result.Problem = "the side-effect check could not run (" + result.SideEffects.Problem + "): nothing is applied";
+                result.Applied = false;
+                return result;
+            }
+            if (result.SideEffects.Pairs > 0)
+            {
+                result.Problem = $"the move would change the diet reading of {result.SideEffects.Pairs} (type, recipe) pairs of recipes whose lines it does not move (sideEffects): nothing is applied";
+                result.Applied = false;
+                return result;
+            }
             if (apply)
             {
+                using var running = MarkRunning(stamp);
                 result.Stamp = stamp;
-                header = await StartAsync(NutMeatsRun, stamp, summary, _currentUser.PersonIdOrSystem, cancellationToken);
-            }
-            await WriteAsync(decisions, stamp, result, apply, await _gate.GateCatalogAsync(cancellationToken), cancellationToken);
-            if (header != null)
-            {
+                var header = await StartAsync(NutMeatsRun, stamp, summary, _currentUser.PersonIdOrSystem, cancellationToken);
+                await WriteAsync(decisions, stamp, result, true, catalog, cancellationToken);
                 summary.LinesMoved = result.LinesMoved;
                 summary.AliasesChanged = result.AliasesMoved + result.AliasesUntrusted + result.AliasesRemoved + result.AliasesAdded;
-                await FinishAsync(header.Value, summary, cancellationToken);
+                await FinishAsync(header, summary, cancellationToken);
             }
             _logger.LogInformation("Nut meats relink ({Mode}): {Groups} wordings, {Lines} lines {Verb} to #{Target}, {Kept} lines kept",
                 apply ? "applied" : "dry run", result.Groups, result.LinesMoved, apply ? "moved" : "would move", target.Food.Id, result.KeptLines.Values.Sum());

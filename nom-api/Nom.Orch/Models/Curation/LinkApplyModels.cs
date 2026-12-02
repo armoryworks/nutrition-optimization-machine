@@ -14,6 +14,8 @@ namespace Nom.Orch.Models.Curation
         public int LinesSkipped { get; set; }
         /// <summary>Lines of a recipe rebuilt since the link; counted in LinesSkipped too.</summary>
         public int LinesSkippedRebuilt { get; set; }
+        /// <summary>Lines of a recipe purged since the link; counted in LinesSkipped too.</summary>
+        public int LinesSkippedPurged { get; set; }
         /// <summary>Empty when the link is taken back; otherwise why it is left as it is.</summary>
         public string Skipped { get; set; } = string.Empty;
     }
@@ -30,6 +32,8 @@ namespace Nom.Orch.Models.Curation
         public int LinesSkipped { get; set; }
         /// <summary>Lines of a recipe whose lines a rebuild rewrote since the link. The link is left as it is until the rebuild is undone; with leaveMovedLines the lines stay where the rebuild put them, their journal row is kept, and the rest of the link is taken back.</summary>
         public int SkippedRebuilt { get; set; }
+        /// <summary>Lines of a recipe purged since the link (staging checkpoint 15, A8): its source wording is deleted for good, so they cannot go back. They never hold the link: the rest of its lines are taken back by default, and a link whose every line was purged is left as it is. Counted in LinesSkipped too.</summary>
+        public int SkippedPurged { get; set; }
         /// <summary>Lines left on the linked food because moving them back to the wording's food would lower a recipe's diet flags (<see cref="Nom.Orch.Services.Support.LineMoveDietGuard"/>); counted in LinesSkipped too, so the link is left as it is unless leaveMovedLines.</summary>
         public int LinesHeldByDiet { get; set; }
         /// <summary>Wording foods the link had merged away that come back.</summary>

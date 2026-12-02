@@ -200,6 +200,39 @@ namespace Nom.Api.Tests.Services.MealPlan
         }
 
         [Fact]
+        public async Task The_food_a_passed_on_unknown_hold_cites_is_the_same_in_a_whole_cycle_and_a_cycle_over_the_changes()
+        {
+            using var db = NewContext(DietRecipeStateClearer.Shared);
+            Household(db);
+            var squares = Curated("Apples", 9, "Apples, raw, with skin");
+            var sugar = Curated("Sugar", 19, "Sugars, granulated");
+            var water = Curated("Water", 14, "Water, tap");
+            var rice = Curated("Rice", 20, "Rice, white, long-grain, raw");
+            var raisins = Curated("Raisins", 9, "Raisins, seedless");
+            var crumbs = new IngredientEntity { Name = "quorble crumbs", CurationStatusId = (long)CurationStatusEnum.NonCurated };
+            db.Ingredients.AddRange(squares, sugar, water, rice, raisins, crumbs);
+            await db.SaveChangesAsync();
+            var hard = Book("HARD SAUCE", "Beat it light and set it on ice.", (squares.Id, "1 square zibbet"), (crumbs.Id, "1 cup quorble crumbs"));
+            var pudding = Book("Eggless Rice Pudding", "Boil the rice in the water with the sugar and serve with hard sauce.", (rice.Id, "1 cup rice"), (water.Id, "1 quart water"), (sugar.Id, "1/2 cup sugar"));
+            db.Recipes.AddRange(hard, pudding);
+            await db.SaveChangesAsync();
+            await DefaultRestrictionCriteria.EnsureAsync(db);
+            var builder = new DietGateStoreBuilder();
+            await builder.RunAsync(db);
+            var sets = (await new HouseholdRestrictionResolver(db).ResolveSevereForPersonAsync(PersonId)).Stored!.SetIds;
+            async Task<(DietVerdict, DietFlagReason, long?)> FlagAsync() =>
+                (await db.DietRecipeFlags.AsNoTracking().Where(f => sets.Contains(f.SetId) && f.RecipeId == pudding.Id).ToListAsync())
+                    .Select(f => (f.Verdict, f.Reason, f.IngredientId)).Single();
+            (await FlagAsync()).Should().Be((DietVerdict.Unknown, DietFlagReason.ReferralUnknown, (long?)crumbs.Id), "the hard sauce's apple line sits on a curated food; its crumbs line is read by its words");
+
+            db.RecipeIngredients.Add(new RecipeIngredientEntity { RecipeId = pudding.Id, IngredientId = raisins.Id, MeasurementId = Gram, Quantity = 1m, RawLine = "1/2 cup raisins", SortOrder = 3 });
+            await db.SaveChangesAsync();
+            (await builder.RunChangesAsync(db)).RecipesDecided.Should().BeGreaterThan(0);
+            (await FlagAsync()).Should().Be((DietVerdict.Unknown, DietFlagReason.ReferralUnknown, (long?)crumbs.Id),
+                "staging checkpoint 15, A6 (31303): a cycle over the changes reads the named recipe with its lines' foods, as a whole cycle does, so the cited food does not move with the kind of cycle");
+        }
+
+        [Fact]
         public void A_phrase_is_a_referral_only_when_it_names_a_dish_or_mixture_the_recipe_does_not_make_itself()
         {
             var table = DietFoodWords.TableOf(new[]

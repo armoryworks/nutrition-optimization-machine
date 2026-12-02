@@ -12,8 +12,8 @@ namespace Nom.Orch.Services.Support
     /// What a recipe's words mean to a severe restriction set when no curated food decides them (staging checkpoint 7, S3:
     /// four checkpoints each failed on words nobody had listed: sponge-fingers, gaufrettes, a brownie, lo mein, cookies,
     /// Spry, balsamic, dried currants, dried cranberries). A line was safe unless a listed term matched it; it is now safe
-    /// only when it is understood. Each food word of the line (its words without amounts, measures, grammar and the
-    /// line words of <c>Contents/diet-line-words.tsv</c>) is read against the curated catalog, per set: a word the catalog
+    /// only when it is understood. Each food word of the line (its words without amounts, measures, grammar, the
+    /// line words of <c>Contents/diet-line-words.tsv</c> and the state words, <see cref="StateWords"/>) is read against the curated catalog, per set: a word the catalog
     /// knows only on foods the set flags is <see cref="WordClass.Flagged"/> (on a flagged food whose own name or trusted alias
     /// holds a term of the set, the term's word when it is one word; on one whose name holds none, the words of its USDA
     /// description's first part; and the one word of the second part of a description whose first part is a term of the
@@ -30,7 +30,7 @@ namespace Nom.Orch.Services.Support
     /// </summary>
     public static class DietFoodWords
     {
-        public const string Version = "diet-food-words/5";
+        public const string Version = "diet-food-words/6";
         public const string LineWordsResource = "Nom.Orch.Contents.diet-line-words.tsv";
         public const string MethodFoodsResource = "Nom.Orch.Contents.diet-method-foods.tsv";
         public const string MethodDishesResource = "Nom.Orch.Contents.diet-method-dishes.tsv";
@@ -54,11 +54,33 @@ namespace Nom.Orch.Services.Support
             "thirteen", "fourteen", "fifteen", "sixteen", "seventeen", "eighteen", "nineteen", "twenty", "thirty", "forty", "fifty", "sixty", "seventy", "eighty", "ninety", "hundred", "thousand",
         };
 
+        /// <summary>
+        /// The words for what a cook does to a food's shape, texture or temperature that add nothing to it: pounded, bruised,
+        /// pulverised, slivered, snipped, riced, sieved, scalded, flattened, shucked, husked, sectioned, segmented.
+        /// They are understood by rule (staging checkpoint 15, A4): a line reads them as it reads its line words, a method never
+        /// names a food by them, and no food's name or alias puts them into the vocabulary, so a step that writes an alias that
+        /// carries one ("pounded nut meats" on Mixed Nuts) does not change how "pounded mace" or "breasts, pounded thin" in other
+        /// recipes are read. A word of the list names no food alone, no severe criterion reads it as a term, it is no treatment
+        /// word of a kind ("dried" is one), no held, dish or composite word, and no curated food's name or USDA description
+        /// holds it, so no food's facts depend on it; a word that says something was added ("buttered", "floured", "creamed",
+        /// "breaded") or a dish was made ("mashed", "whipped", "scalloped") is never one. Part of <see cref="Version"/>.
+        /// </summary>
+        public static readonly IReadOnlySet<string> StateWords = new HashSet<string>(StringComparer.Ordinal)
+        {
+            "pounded", "bruised", "pulverized", "pulverised", "slivered", "snipped", "riced", "sieved", "scalded", "flattened", "shucked", "husked",
+            "sectioned", "segmented",
+        };
+
         private static readonly Regex Letters = new(@"\p{L}+(?:['’]\p{L}+)*", RegexOptions.CultureInvariant | RegexOptions.Compiled);
 
         private static readonly Lazy<HashSet<string>> Measures = new(() => IngredientLineParser.MeasureWords.ToHashSet(StringComparer.Ordinal));
 
-        private static readonly Lazy<HashSet<string>> LineWordSet = new(() => LineWords.Select(w => w.Word).ToHashSet(StringComparer.Ordinal));
+        private static readonly Lazy<HashSet<string>> LineWordSet = new(() => LineWords.Select(w => w.Word).Concat(StateWords.Select(Normal)).ToHashSet(StringComparer.Ordinal));
+
+        private static readonly Lazy<HashSet<string>> StateWordSet = new(() => StateWords.Select(Normal).ToHashSet(StringComparer.Ordinal));
+
+        /// <summary>Whether a normalised word is one of <see cref="StateWords"/>.</summary>
+        public static bool IsStateWord(string word) => StateWordSet.Value.Contains(word);
 
         /// <summary>One word of <c>Contents/diet-line-words.tsv</c>: a word recipe lines use beside their food (chopped, divided, softened, garnish, optional) more often than they name a food by it, that no severe restriction reads, with the distinct curated foods and the lines it stood beside when it was derived, the lines that held it alone and the lines in which it named the food.</summary>
         public sealed record LineWord(string Word, int Foods, int Lines, int Alone, int Own);
@@ -197,7 +219,7 @@ namespace Nom.Orch.Services.Support
             return result;
         }
 
-        /// <summary>The food words of a recipe line: <see cref="AllWords"/> without the line words.</summary>
+        /// <summary>The food words of a recipe line: <see cref="AllWords"/> without the line words and the state words.</summary>
         public static List<string> Words(string? text)
         {
             var words = AllWords(text);
@@ -308,14 +330,14 @@ namespace Nom.Orch.Services.Support
                 for (var i = 0; i < Foods.Count; i++)
                 {
                     var food = Foods[i];
-                    FoodWords[i] = AllWords(food.Name).Concat(AllWords(food.Description)).Concat((food.Aliases ?? Array.Empty<string>()).SelectMany(AllWords))
+                    FoodWords[i] = TableWords(food.Name).Concat(TableWords(food.Description)).Concat((food.Aliases ?? Array.Empty<string>()).SelectMany(TableWords))
                         .Distinct(StringComparer.Ordinal).Select(Add).ToArray();
                     var source = !string.IsNullOrWhiteSpace(food.Description) ? food.Description! : food.Name;
                     var parts = Regex.Replace(source, @"\([^)]*\)", " ").Split(',');
-                    var first = AllWords(parts[0]).Select(Add).ToList();
+                    var first = TableWords(parts[0]).Select(Add).ToList();
                     FoodHeads[i] = first.Distinct().ToArray();
-                    FoodKinds[i] = parts.Length > 1 ? AllWords(parts[1]).Distinct(StringComparer.Ordinal).Select(Add).ToArray() : Array.Empty<int>();
-                    var second = parts.Length > 1 ? AllWords(parts[1]).Select(Add).ToList() : new List<int>();
+                    FoodKinds[i] = parts.Length > 1 ? TableWords(parts[1]).Distinct(StringComparer.Ordinal).Select(Add).ToArray() : Array.Empty<int>();
+                    var second = parts.Length > 1 ? TableWords(parts[1]).Select(Add).ToList() : new List<int>();
                     if (first.Count == 1 && food.CategoryId is { } plain && PlainCategories.Contains(plain))
                     {
                         if (!commodities.TryGetValue(first[0], out var of)) commodities[first[0]] = of = new HashSet<int>();
@@ -328,7 +350,7 @@ namespace Nom.Orch.Services.Support
                     else if (first.Count > 1)
                         foreach (var w in first.Take(first.Count - 1)) Variety(first[^1], w);
                     if (first.Count > 0)
-                        foreach (var part in parts.Skip(1).Select(AllWords).Where(p => p.Count == 1)) Variety(Add(part[0]), first[0]);
+                        foreach (var part in parts.Skip(1).Select(TableWords).Where(p => p.Count == 1)) Variety(Add(part[0]), first[0]);
                     if (food.CategoryId is not { } category) continue;
                     if (!heads.TryGetValue(category, out var set)) heads[category] = set = new HashSet<int>();
                     foreach (var w in FoodHeads[i]) set.Add(w);
@@ -384,6 +406,13 @@ namespace Nom.Orch.Services.Support
 
             /// <summary>The indexes of a line's food words (<see cref="Words"/>), -1 for a word no curated food holds.</summary>
             public int[] Read(string? text) => Words(text).Select(IndexOf).ToArray();
+        }
+
+        private static List<string> TableWords(string? text)
+        {
+            var words = AllWords(text);
+            words.RemoveAll(IsStateWord);
+            return words;
         }
 
         /// <summary>The table of a cycle's curated foods.</summary>
@@ -486,6 +515,11 @@ namespace Nom.Orch.Services.Support
                 if (unknown != -2) return new LineReading(unknownClass, unknown);
                 return shape >= 0 && !understood ? new LineReading(WordClass.NotKnown, shape) : new LineReading(WordClass.Clear, -1);
             }
+
+            /// <summary>Each kind's treatment word with the head words it flags with, as words of <paramref name="table"/>.</summary>
+            public IReadOnlyDictionary<string, HashSet<string>> KindWords(Table table) =>
+                _kinds.GroupBy(k => table.WordAt(k.Word), StringComparer.Ordinal)
+                    .ToDictionary(g => g.Key, g => g.SelectMany(k => k.Heads).Select(table.WordAt).ToHashSet(StringComparer.Ordinal), StringComparer.Ordinal);
 
             /// <summary>The signature of the set's reading: every word's class and the kinds.</summary>
             internal void AddTo(DietFoodCatalog.Fnv hash, Table table)

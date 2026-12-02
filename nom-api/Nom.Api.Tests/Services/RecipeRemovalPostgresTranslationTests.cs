@@ -111,5 +111,27 @@ namespace Nom.Api.Tests.Services
             lines.Should().Contain("\"RecipeIngredient\"").And.Contain("INNER JOIN").And.Contain("\"IsDeleted\"");
             catalog.Should().Contain("\"FdcId\"").And.Contain("\"CurationStatusId\"");
         }
+
+        [Fact]
+        public void The_reads_of_the_whole_places_the_plan_and_the_sweep_share_translate()
+        {
+            using var db = Postgres();
+            var foods = Nom.Orch.Services.Support.WordingPlaces.FoodNamesOf(db).ToQueryString();
+            var aliases = Nom.Orch.Services.Support.WordingPlaces.AliasNamesOf(db).ToQueryString();
+            var proposals = Nom.Orch.Services.Support.WordingPlaces.LinkWordingsOf(db).ToQueryString();
+            var decisions = Nom.Orch.Services.Support.WordingPlaces.DecisionsOf(db).ToQueryString();
+            var frozen = Nom.Orch.Services.Support.WordingPlaces.FrozenNamesOf(db).ToQueryString();
+            var frozenNow = RecipeRemovalService.FreezeNamesOf(db).ToQueryString();
+            var purged = db.RecipeRemovals.AsNoTracking().Where(r => r.PurgedAtUtc != null && r.UndoneAtUtc == null && new List<long> { 1 }.Contains(r.RecipeId)).Select(r => r.RecipeId).ToQueryString();
+            foreach (var sql in new[] { foods, aliases, proposals, decisions, frozen, frozenNow, purged }) _output.WriteLine(sql);
+
+            foods.Should().Contain("\"PluralNameNormalized\"").And.Contain("\"FdcId\"").And.NotContain("\"IsDeleted\" = FALSE", "deleted foods are a place too");
+            aliases.Should().Contain("\"IngredientAlias\"").And.Contain("\"SourceContext\"").And.NotContain("\"IsDeleted\" = FALSE");
+            proposals.Should().Contain("\"CurrentValue\"").And.Contain("\"Field\"").And.NotContain("\"IsDeleted\" = FALSE");
+            decisions.Should().Contain("\"LaneDecision\"").And.Contain("CASE");
+            frozen.Should().Contain("\"AsName\"");
+            frozenNow.Should().Contain("\"AsName\"").And.Contain("\"Ingredient\"").And.NotContain("\"IsDeleted\" = FALSE", "a deleted food's name rows are read too");
+            purged.Should().Contain("\"PurgedAtUtc\"");
+        }
     }
 }

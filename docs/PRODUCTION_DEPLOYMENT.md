@@ -347,9 +347,15 @@ upstream nom_backend {
 
 ### Performance Optimization
 
+Maintenance runs with no parallel workers: the database container's 64 MB `/dev/shm` is too small for a parallel index
+vacuum or index build of `plan."DietRecipeFlag"` ("could not resize shared memory segment ... No space left on device";
+see `docs/architecture/diet-gate.md`, "Vacuum of the store's tables").
+
 ```bash
 # Database optimization
 docker exec nom_postgres psql -U nom -d nom << EOF
+SET max_parallel_maintenance_workers = 0;
+
 -- Analyze tables
 ANALYZE;
 

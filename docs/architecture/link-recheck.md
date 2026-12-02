@@ -715,7 +715,8 @@ cocoanut, cocoa-nut), the first item of its wording (cut at a comma, semicolon, 
 ratio phrase, `LinkRecheckRules.BeforeRatio`) names nut meats, and nothing in the wording names coconut, a single nut
 (almond, walnut, hickory, pecan, hazel-nut, filbert, chestnut, cashew, pistachio, macadamia, Brazil nut, pine nut and
 pignolia, butternut, beech-nut, peanut and ground-nut, cob-nut, acorn, Barcelona) or a period nut-meat product (Protose,
-Nuttose, Nuttolene, Nuttoria, Trumese, Nutmese, Fibrose, Emprote, Nutter). Such a line goes to the one curated food with
+Nuttose, Nuttolene, Nuttoria, Trumese, Nutmese, Fibrose, Emprote, Nutter: since `cleanup2/over-holds-42` read from the
+products of the diet gate's `Contents/diet-held-words.tsv`, one list for both). Such a line goes to the one curated food with
 nutrition whose catalog name is "Mixed Nuts" and whose USDA entry is of mixed nuts (Mixed Nuts #275940, "Nuts, mixed nuts,
 dry roasted, with peanuts, with salt added"); with none, or more than one, nothing moves and the answer's `problem` says
 why. A line that names its nut ("hickory nut meats"), coconut ("grated cocoa-nut meat") or a product stays, counted in
@@ -755,3 +756,13 @@ On the production judged-holds evidence (`production/judged-holds-2026-12-02/evi
 277456), the rule moves the line of 122 recipes (wordings "nut meats" 52, "chopped nut meats" 37 and twenty more forms),
 reads none of the 39 Protose lines and leaves "chopped fruit per cupful of nut meats". `NutMeatsRelinkTests` hold the
 rule, the run, the rebuild, the undo and the diet sets before, during and after.
+
+**What it changes elsewhere (staging checkpoint 15, A4).** The 21 trusted aliases the run gives Mixed Nuts once taught the
+diet gate's vocabulary "pounded", which released 111 recipes the run does not touch in every severe set. The vocabulary now
+reads state words by rule (`DietFoodWords.StateWords`, see `diet-gate.md`, "A step that writes aliases or names changes no
+other recipe"), and the run's dry run and apply answer `sideEffects`: the (type, recipe) pairs outside the recipes whose lines
+it moves whose diet reading its writes would change, read by the store's rules from the active build with the run's aliases,
+names and moves laid over the catalog (`DietGateStoreBuilder.SideEffectsAsync`). The expected answer is none. With any pair
+the apply writes nothing and `problem` says why; the operator stops. The same answer comes with every re-check set's dry run
+that is no lane run and with the catalog-name check's dry run.
+

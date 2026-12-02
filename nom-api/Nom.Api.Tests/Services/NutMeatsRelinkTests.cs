@@ -347,5 +347,174 @@ namespace Nom.Api.Tests.Services
             }
             (await FlagsAsync(db, CoconutAllergy))[bread.Id].Should().BeNull("the line says nut meats, not coconut: the move releases the hold the wrong food gave (LoweredByName says how many)");
         }
+
+        private const long MilkAllergy = 60700;
+
+        private static async Task<Catalog> StoreWorldAsync(ApplicationDbContext db)
+        {
+            db.Set<ReferenceEntity>().Add(new ReferenceEntity { Id = MilkAllergy, Name = "Milk Allergy", RestrictionKind = RestrictionKinds.Allergy });
+            var c = await CatalogAsync(db);
+            db.Ingredients.AddRange(Food("Cloves", "Spices, cloves, ground", "171321", 2), Food("Mace", "Spices, mace, ground", "171326", 2), Food("Lobster", "Crustaceans, lobster, northern, raw", "174208", 15));
+            await db.SaveChangesAsync();
+            return c;
+        }
+
+        private static async Task<List<string>> PairsAsync(ApplicationDbContext db, long recipeId)
+        {
+            db.ChangeTracker.Clear();
+            var build = await db.DietGateBuilds.AsNoTracking().Where(b => b.State == DietGateStore.Active).OrderByDescending(b => b.Id).FirstAsync();
+            var sets = await db.DietGateSets.AsNoTracking().Where(s => s.BuildId == build.Id).ToDictionaryAsync(s => s.Id, s => $"type {s.RestrictionTypeId} min {s.MinimumSeverity}");
+            return (await db.DietRecipeFlags.AsNoTracking().Where(f => sets.Keys.Contains(f.SetId) && f.RecipeId == recipeId).ToListAsync())
+                .Select(f => $"{sets[f.SetId]} | {f.Verdict} | {f.Reason}").OrderBy(p => p, StringComparer.Ordinal).ToList();
+        }
+
+        [Fact]
+        public async Task The_relink_changes_no_diet_reading_of_a_recipe_whose_lines_it_does_not_move()
+        {
+            await using var db = DietContext();
+            var c = await StoreWorldAsync(db);
+            var mace = new IngredientEntity { Name = "pounded mace", CurationStatusId = (long)CurationStatusEnum.NonCurated };
+            var breasts = new IngredientEntity { Name = "chicken breasts, pounded thin", CurationStatusId = (long)CurationStatusEnum.NonCurated };
+            db.Ingredients.AddRange(mace, breasts);
+            await db.SaveChangesAsync();
+            var cake = Book("Nut Cake", (c.Coconut, "1 cup pounded nut meats"), (c.Raisins, "1 cup raisins"));
+            var potted = Book("Potted Lobster", (await db.Ingredients.SingleAsync(i => i.Name == "Lobster"), "2 lobsters"), (mace, "a little pounded mace"));
+            var cutlets = Book("Cold Chicken", (breasts, "8 chicken breasts, pounded thin"));
+            db.Recipes.AddRange(cake, potted, cutlets);
+            await db.SaveChangesAsync();
+            await DefaultRestrictionCriteria.EnsureAsync(db);
+            await new DietGateStoreBuilder().RunAsync(db);
+            var before = (await PairsAsync(db, potted.Id)).Concat(await PairsAsync(db, cutlets.Id)).ToList();
+            before.Should().Contain(p => p.Contains(nameof(DietFlagReason.UnknownWord)), "no curated food of this catalog knows chicken, so the cutlets are held by their words before and after");
+
+            var dry = await Recheck(db).RelinkNutMeatsAsync();
+            dry.SideEffects.Should().NotBeNull();
+            dry.SideEffects!.Checked.Should().BeTrue(dry.SideEffects.Problem);
+            dry.SideEffects.Pairs.Should().Be(0, "staging checkpoint 15, A4: the trusted alias \"pounded nut meats\" on Mixed Nuts no longer teaches the vocabulary \"pounded\"");
+            dry.SideEffects.Words.Should().NotContain("pounded");
+            dry.Problem.Should().BeNull();
+            var run = await Recheck(db).RelinkNutMeatsAsync(apply: true);
+            (run.LinesMoved, run.AliasesAdded).Should().Be((1, 1));
+            run.SideEffects!.Pairs.Should().Be(dry.SideEffects.Pairs);
+            db.ChangeTracker.Clear();
+            await new DietGateStoreBuilder().RunAsync(db);
+            (await PairsAsync(db, potted.Id)).Concat(await PairsAsync(db, cutlets.Id)).Should().Equal(before, "every (type, recipe) pair of a recipe the relink does not touch reads as before");
+        }
+
+        [Fact]
+        public async Task A_relink_whose_alias_would_change_another_recipes_reading_lists_the_pair_and_applies_nothing()
+        {
+            await using var db = DietContext();
+            var c = await StoreWorldAsync(db);
+            var glonked = new IngredientEntity { Name = "glonked cloves", CurationStatusId = (long)CurationStatusEnum.NonCurated };
+            db.Ingredients.Add(glonked);
+            await db.SaveChangesAsync();
+            var fudge = Book("Nut Fudge", (c.Coconut, "1 cup glonked nut meats"));
+            var pears = Book("Spiced Pears", (glonked, "4 glonked cloves"), (c.Raisins, "1 cup raisins"));
+            db.Recipes.AddRange(fudge, pears);
+            await db.SaveChangesAsync();
+            await DefaultRestrictionCriteria.EnsureAsync(db);
+            await new DietGateStoreBuilder().RunAsync(db);
+            (await PairsAsync(db, pears.Id)).Should().Contain(p => p.Contains(nameof(DietFlagReason.UnknownWord)), "no curated food knows \"glonked\"");
+            var before = await FingerprintAsync(db);
+
+            var dry = await Recheck(db).RelinkNutMeatsAsync();
+            dry.SideEffects!.Checked.Should().BeTrue(dry.SideEffects.Problem);
+            dry.SideEffects.Words.Should().Contain("glonked");
+            dry.SideEffects.Pairs.Should().BeGreaterThan(0, "the trusted alias \"glonked nut meats\" would teach the vocabulary a word another recipe's line holds");
+            dry.SideEffects.ByType.Should().Equal(new Dictionary<string, int> { ["Milk Allergy"] = 1 });
+            dry.SideEffects.Sample.Should().OnlyContain(p => p.RecipeId == pears.Id && p.Before.Contains(nameof(DietFlagReason.UnknownWord)) && p.After == "shown" && !p.ThroughReferral);
+            dry.Problem.Should().NotBeNull();
+
+            var run = await Recheck(db).RelinkNutMeatsAsync(apply: true);
+            (run.Applied, run.Stamp, run.Problem).Should().Be((false, (DateTime?)null, dry.Problem));
+            (await FingerprintAsync(db)).Should().Be(before, "the operator stops on any pair, and the relink writes nothing while there is one");
+        }
+
+        [Fact]
+        public async Task With_no_active_build_to_check_against_the_relink_applies_nothing()
+        {
+            await using var db = DietContext();
+            var c = await StoreWorldAsync(db);
+            db.Recipes.Add(Book("Nut Cake", (c.Coconut, "1 cup chopped nut meats"), (c.Raisins, "1 cup raisins")));
+            await db.SaveChangesAsync();
+            await DefaultRestrictionCriteria.EnsureAsync(db);
+            var before = await FingerprintAsync(db);
+
+            var dry = await Recheck(db).RelinkNutMeatsAsync();
+            dry.Lines.Should().Be(1);
+            (dry.SideEffects!.Checked, dry.SideEffects.Pairs).Should().Be((false, 0));
+            dry.Problem.Should().Contain("could not run");
+
+            var run = await Recheck(db).RelinkNutMeatsAsync(apply: true);
+            (run.Applied, run.Stamp, run.LinesMoved).Should().Be((false, (DateTime?)null, 0));
+            run.Problem.Should().Contain(run.SideEffects!.Problem);
+            (await FingerprintAsync(db)).Should().Be(before, "right after a deploy that moves the store's version no build is active, and a relink that cannot be checked is not applied");
+        }
+
+        [Fact]
+        public async Task A_recipe_that_changes_through_a_referral_to_a_moved_recipe_is_a_pair_and_the_relink_applies_nothing()
+        {
+            await using var db = DietContext();
+            db.Set<ReferenceEntity>().Add(new ReferenceEntity { Id = MilkAllergy + 1, Name = "Coconut Allergy", RestrictionKind = RestrictionKinds.Allergy });
+            var c = await StoreWorldAsync(db);
+            const string book = "Molly Gavin's own cookbook (Gavin, Molly)";
+            RecipeEntity Named(string name, string method, params (IngredientEntity Food, string Raw)[] lines)
+            {
+                var recipe = Book(name, lines);
+                recipe.SourceAttribution = book;
+                recipe.RecipeSteps = new List<RecipeStepEntity> { new() { StepNumber = 1, Description = method } };
+                return recipe;
+            }
+            var sauce = Named("HARD SAUCE", "Beat it light and set it on ice.", (c.Coconut, "1 cup chopped nut meats"), (c.Raisins, "1 cup raisins"));
+            var raisins = Named("Stewed Raisins", "Stew the raisins until plump and serve with hard sauce.", (c.Raisins, "2 cups raisins"));
+            db.Recipes.AddRange(sauce, raisins);
+            await db.SaveChangesAsync();
+            await DefaultRestrictionCriteria.EnsureAsync(db);
+            await new DietGateStoreBuilder().RunAsync(db);
+            var before = await FingerprintAsync(db);
+
+            var dry = await Recheck(db).RelinkNutMeatsAsync();
+            dry.SideEffects!.Checked.Should().BeTrue(dry.SideEffects.Problem);
+            dry.SideEffects.ThroughReferral.Should().BeGreaterThan(0, "the stewed raisins name the hard sauce, whose nut meats leave the coconut");
+            dry.SideEffects.Pairs.Should().Be(dry.SideEffects.ThroughReferral, "a recipe that refers to a moved recipe is outside the moved recipes, so its pairs count toward the bar of none");
+            dry.SideEffects.Sample.Should().OnlyContain(p => p.RecipeId == raisins.Id && p.ThroughReferral);
+            dry.SideEffects.ByType.Should().ContainKey("Coconut Allergy");
+            dry.Problem.Should().NotBeNull();
+
+            var run = await Recheck(db).RelinkNutMeatsAsync(apply: true);
+            (run.Applied, run.Stamp).Should().Be((false, (DateTime?)null));
+            (await FingerprintAsync(db)).Should().Be(before);
+        }
+
+        [Fact]
+        public async Task The_side_effect_check_reads_a_rename_and_writes_nothing()
+        {
+            await using var db = DietContext();
+            await StoreWorldAsync(db);
+            var glonked = new IngredientEntity { Name = "glonked cloves", CurationStatusId = (long)CurationStatusEnum.NonCurated };
+            db.Ingredients.Add(glonked);
+            await db.SaveChangesAsync();
+            var pears = Book("Spiced Pears", (glonked, "4 glonked cloves"));
+            db.Recipes.Add(pears);
+            await db.SaveChangesAsync();
+            await DefaultRestrictionCriteria.EnsureAsync(db);
+            await new DietGateStoreBuilder().RunAsync(db);
+            var mace = await db.Ingredients.AsNoTracking().SingleAsync(i => i.Name == "Mace");
+            var before = await FingerprintAsync(db);
+            var flags = await PairsAsync(db, pears.Id);
+
+            var overlay = new DietCatalogOverlay();
+            overlay.Names[mace.Id] = "Mace, glonked";
+            var effects = await DietGateStoreBuilder.SideEffectsOfAsync(db, overlay);
+            effects.Checked.Should().BeTrue(effects.Problem);
+            effects.Words.Should().Contain("glonked", "a curated food's new name teaches the vocabulary its words");
+            effects.Sample.Should().ContainSingle().Which.Should().Match<DietSideEffectPair>(p => p.RecipeId == pears.Id && p.Type == "Milk Allergy" && p.After == "shown");
+            (await FingerprintAsync(db)).Should().Be(before);
+            (await PairsAsync(db, pears.Id)).Should().Equal(flags, "the check reads; it writes nothing to the store");
+
+            var none = await DietGateStoreBuilder.SideEffectsOfAsync(db, new DietCatalogOverlay());
+            (none.Checked, none.Pairs, none.RecipesRead).Should().Be((true, 0, 0));
+        }
     }
 }

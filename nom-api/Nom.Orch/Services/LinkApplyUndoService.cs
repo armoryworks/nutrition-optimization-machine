@@ -207,11 +207,18 @@ namespace Nom.Orch.Services
             var lineRecipes = lineRows.Select(r => LinkApplyJournal.ReadPlace(r.NewValue)?.RecipeId).OfType<long>().Distinct().ToList();
             var rebuilt = await RecipeReprocessService.RebuiltAtAsync(_db, lineRecipes);
             var trail = await RecipeOrderTrail.LoadAsync(_db, lineRecipes);
+            var purgedRecipes = (await _db.RecipeRemovals.AsNoTracking().Where(r => r.PurgedAtUtc != null && r.UndoneAtUtc == null && lineRecipes.Contains(r.RecipeId)).Select(r => r.RecipeId).ToListAsync()).ToHashSet();
+            var purgedSince = new HashSet<long>();
             foreach (var row in lineRows)
             {
                 if (LinkApplyJournal.ReadPlace(row.OldValue) is not { } was || LinkApplyJournal.ReadPlace(row.NewValue) is not { } now)
                 {
                     movedSince.Add(row.Id);
+                    continue;
+                }
+                if (purgedRecipes.Contains(now.RecipeId))
+                {
+                    purgedSince.Add(row.Id);
                     continue;
                 }
                 if (rebuilt.TryGetValue(now.RecipeId, out var rebuiltAt) && rebuiltAt > row.Timestamp)
@@ -232,6 +239,14 @@ namespace Nom.Orch.Services
                     continue;
                 }
                 movedSince.Add(row.Id);
+            }
+            if (lineRows.Count > 0 && purgedSince.Count == lineRows.Count)
+            {
+                sample.LinesSkipped = sample.LinesSkippedPurged = purgedSince.Count;
+                result.SkippedPurged += purgedSince.Count;
+                sample.Skipped = string.Create(CultureInfo.InvariantCulture,
+                    $"every one of its {lineRows.Count} lines was purged with its recipe, so nothing is left to put back");
+                return sample;
             }
             var guard = _guard ??= await LineMoveDietGuard.LoadAsync(_db);
             var heldByDiet = new HashSet<long>();
@@ -312,6 +327,13 @@ namespace Nom.Orch.Services
             var left = new List<long>();
             foreach (var row in lineRows)
             {
+                if (purgedSince.Contains(row.Id))
+                {
+                    sample.LinesSkipped++;
+                    sample.LinesSkippedPurged++;
+                    left.Add(row.Id);
+                    continue;
+                }
                 if (rebuiltSince.Contains(row.Id))
                 {
                     sample.LinesSkipped++;
@@ -346,6 +368,7 @@ namespace Nom.Orch.Services
             result.LinesRestored += sample.LinesRestored;
             result.LinesSkipped += sample.LinesSkipped;
             result.SkippedRebuilt += sample.LinesSkippedRebuilt;
+            result.SkippedPurged += sample.LinesSkippedPurged;
 
             var valuesChanged = result.NutrientsRemoved + result.MeasuresRestored;
             var handOn = new Dictionary<long, long>();

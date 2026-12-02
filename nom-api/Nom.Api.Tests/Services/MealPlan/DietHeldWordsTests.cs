@@ -297,8 +297,8 @@ namespace Nom.Api.Tests.Services.MealPlan
         [Fact]
         public void The_new_readings_are_a_new_version_of_the_store()
         {
-            DietGateStore.Version.Split(';').Should().Contain(new[] { DietHeldWords.Signature, "recipe-text/13", "diet-type-groups/2" });
-            DietHeldWords.Signature.Should().StartWith("held-words/1:");
+            DietGateStore.Version.Split(';').Should().Contain(new[] { DietHeldWords.Signature, DietRecipeText.Version, DietTypeGroups.Version });
+            DietHeldWords.Signature.Should().StartWith(DietHeldWords.Version + ":");
         }
     }
 }

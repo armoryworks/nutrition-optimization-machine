@@ -47,8 +47,14 @@ namespace Nom.Orch.Models.Recipe
         /// <summary>For a purge: the signature of the batch's plan (its recipes and every row its targets count); the apply of the batch must carry the one its dry run gave, and is refused when the plan changed since.</summary>
         public string? PlanSignature { get; set; }
 
-        /// <summary>For a purge: the retired recipes of the scope still to purge after this batch.</summary>
+        /// <summary>For a purge: the retired recipes of the scope still to purge after this batch. For a sweep: the wordings still to follow after this batch.</summary>
         public int Remaining { get; set; }
+
+        /// <summary>For a sweep: the wordings this batch follows (each a text no recipe that is not removed holds, found in a whole place).</summary>
+        public int Texts { get; set; }
+
+        /// <summary>For a sweep: the cursor of the next batch (pass it as after), or null when this batch is the last.</summary>
+        public string? Next { get; set; }
 
         /// <summary>
         /// For a purge: the scan of every place the batch's plan reads, by the one definition of a wording still in use the plan
