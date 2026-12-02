@@ -418,6 +418,9 @@ soy	bean curd	%bean curd%	label	-	-	in	FARE: bean curd is tofu
 peanut	arachis	%arachis%	label	-	-	in	FARE: arachis oil is peanut oil (Arachis hypogaea)
 peanut	goober	%goober%	label	-	-	in	FARE: goobers are peanuts
 peanut	monkey nut	%monkey nut%	label	-	-	covered	FARE: monkey nuts are peanuts
+peanut	pinder	%pinder%	label	-	-	in	MW: pinder, chiefly Southern US, is a peanut (staging checkpoint 16, B3: 135663 Molasses Candy, "a pint of parched pinders")
+peanut	ground pea	%ground pea%	label	-	-	in	MW: ground-pea is a peanut (staging checkpoint 16, B3; the lead's note of 2026-12-02, seventh)
+peanut	groundpea	%groundpea%	label	-	-	in	MW: ground-pea is a peanut, written as one word where a hyphen joins it (staging checkpoint 16, B3)
 peanut	beer nut	%beer nut%	label	-	-	covered	FARE: beer nuts are peanuts
 peanut	mandelona	%mandelona%	label	-	-	in	FARE: mandelonas are peanuts soaked in almond flavouring
 peanut	nut	% nut%	label	-	-	in	FARE: artificial nuts, nut pieces and nutmeats may be peanuts; a nut a line does not name may be a peanut (a word start: "doughnut" is not; "nutmeg" and the named tree nuts are named exceptions)

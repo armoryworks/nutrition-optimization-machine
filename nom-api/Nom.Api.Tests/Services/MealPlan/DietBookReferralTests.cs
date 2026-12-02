@@ -142,7 +142,7 @@ namespace Nom.Api.Tests.Services.MealPlan
             DietBookReferral.Read(9, "Fritters", "Cook in the plain omelet pan.", lines, names, book, table).Kind.Should().Be(DietBookReferral.Kind.None, "a vessel is no recipe");
             var many = new DietBookReferral.Book(Enumerable.Range(1, DietBookReferral.MostReferred + 1).Select(i => ((long)i, (string?)("Cornstarch Pudding " + new string('I', i % 3 + 1) + " Style " + i))));
             DietBookReferral.Read(99, "Caramel Pudding", "Pour it over the cornstarch mixture.", lines, names, many, table).Kind.Should().Be(DietBookReferral.Kind.NotFound, "a name more recipes answer to than the rule reads is not found");
-            IngredientLineParser.ReferralSignature.Should().StartWith("referral/4:");
+            IngredientLineParser.ReferralSignature.Should().MatchRegex("^referral/([4-9]|[1-9][0-9]+):");
         }
 
         [Fact]

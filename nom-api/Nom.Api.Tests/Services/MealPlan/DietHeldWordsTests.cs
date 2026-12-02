@@ -72,7 +72,7 @@ namespace Nom.Api.Tests.Services.MealPlan
         public void A_dish_holds_the_classes_its_lost_rows_say_it_ordinarily_holds()
         {
             var rows = DietHeldWords.All;
-            rows.Select(r => r.Kind).Distinct().Should().BeEquivalentTo(DietHeldWords.GroupKind, DietHeldWords.ProductKind, DietHeldWords.DishKind);
+            rows.Select(r => r.Kind).Distinct().Should().BeEquivalentTo(DietHeldWords.GroupKind, DietHeldWords.ProductKind, DietHeldWords.DishKind, DietHeldWords.ContentsKind, DietHeldWords.KinKind);
             rows.Single(r => r.Word == "cake").Classes.Should().BeEquivalentTo("egg", "gluten", "milk", "wheat");
             rows.Single(r => r.Word == "custard").Classes.Should().BeEquivalentTo("egg", "milk");
             rows.Single(r => r.Word == "sea food").Classes.Should().Equal("shellfish");

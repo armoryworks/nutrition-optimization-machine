@@ -48,11 +48,15 @@ namespace Nom.Orch.Services
         public const int MinQuotedWords = 2;
         public const int SweepBatchSize = 2000;
         public const int MaxSweepTexts = 20000;
-        public const string SweepWarning = "A sweep deletes for good the wordings no recipe that is not removed holds, wherever a value still holds them: it cannot be undone. Take a database backup first.";
+        public const string SweepWarning = "A sweep deletes for good the wordings of purged recipes that no recipe that is not removed holds, wherever a value still holds them: it has no undo. Take a database backup first.";
         public const string PurgeFoodChangeType = "RecipePurgeFood";
         public const string PurgeFoodNameChangeType = "RecipePurgeFoodName";
         public const string PurgeAliasChangeType = "RecipePurgeAlias";
         public const string PurgeProposalChangeType = "RecipePurgeProposal";
+        public const string OriginLine = "a purged recipe's line";
+        public const string OriginEarlier = "an earlier version of a purged recipe's line";
+        public const string OriginGiven = "a name a purge gave";
+        public const string OriginRemnant = "a remnant of a purged quote";
         public const string AliasEntityType = IngredientLinkService.AliasEntityType;
         public const string ProposalEntityType = LineRelinkService.PickWithdrawEntityType;
         public const string TombstoneMark = " (deleted #";
@@ -69,7 +73,7 @@ namespace Nom.Orch.Services
         {
             "recipe.Recipe", "recipe.RecipeStep", "recipe.RecipeIngredient", "recipe.ScrapedDocument", "recipe.RecipeReprocessJournal", "recipe.LineGuardHold",
             "recipe.ReprocessCandidate", "recipe.RecipeImageCandidate", "recipe.RecipeAsset", "recipe.RecipeAugmentation", "recipe.RecipeSubstitution",
-            "plan.DietRecipeFlag, plan.DietRecipeState", "audit.AuditLogEntry", "curation.LaneDecision", "shopping.ShoppingListItem", "recipe.DishGroup",
+            "plan.DietRecipeFlag, plan.DietRecipeState", "audit.AuditLogEntry", "curation.LaneDecision", "shopping.ShoppingListItem", "recipe.DishGroup", "recipe.RecipePurgeWording",
         };
         private static readonly string[] OwnChangeTypes = { RetireChangeType, RetireUndoChangeType, PurgeChangeType, FoodRetireChangeType, PurgeFoodChangeType, PurgeFoodNameChangeType, PurgeAliasChangeType, PurgeProposalChangeType };
 
@@ -590,6 +594,7 @@ namespace Nom.Orch.Services
                             stamp = started.Stamp;
                         }
 
+                        RecordWordings(plan.Records, runId, stamp, personId);
                         foreach (var removal in batch) await PurgeOneAsync(removal.Id, runId, stamp, personId, cancellationToken);
                         await PurgeWordingsAsync(plan.Wording, runId, stamp, personId, cancellationToken);
                         await DeleteDishGroupsAsync(plan.DishGroups, cancellationToken);
@@ -688,21 +693,38 @@ namespace Nom.Orch.Services
             try
             {
                 var candidates = new HashSet<string>(StringComparer.Ordinal);
+                var given = new HashSet<string>(StringComparer.Ordinal);
                 var seen = new HashSet<string>(StringComparer.Ordinal);
-                await foreach (var (_, text) in WordingPlaces.WholeTextsAsync(_db, cancellationToken))
+                await foreach (var (place, text) in WordingPlaces.WholeTextsAsync(_db, cancellationToken))
+                {
+                    if (place == WordingPlaces.FreezeAsName) given.Add(text);
                     if (seen.Add(text) && IsWording(text)) candidates.Add(text);
+                }
+
+                given.UnionWith(await PurgeGivenNamesAsync(cancellationToken));
                 var use = await WordingInUse.LoadAsync(_db, Array.Empty<long>(), candidates, cancellationToken);
-                var free = candidates.Select(t => (Text: t, Key: WordingFinder.Key(t)))
-                    .Where(t => t.Key != null && use.IsFree(t.Key))
-                    .GroupBy(t => t.Key!, StringComparer.Ordinal)
-                    .OrderBy(g => g.Key, StringComparer.Ordinal)
-                    .Where(g => after == null || string.CompareOrdinal(g.Key, after) > 0)
+                var freeTexts = candidates.Select(t => (Text: t, Key: WordingFinder.Key(t))).Where(t => t.Key != null && use.IsFree(t.Key)).ToList();
+                var recorded = await RecordedKindsAsync(freeTexts.Select(t => t.Key!).Distinct(StringComparer.Ordinal).ToList(), cancellationToken);
+                string? Origin(string text, string key) =>
+                    recorded.TryGetValue(KeyHash(key), out var kind) ? (kind == RecipePurgeWordingKind.Line ? OriginLine : OriginEarlier)
+                    : given.Contains(text) ? OriginGiven
+                    : text.Contains(PurgedValuePrefix, StringComparison.Ordinal) ? OriginRemnant
+                    : null;
+                var byKey = freeTexts.GroupBy(t => t.Key!, StringComparer.Ordinal)
+                    .Select(g => (g.Key, Texts: g.Select(t => t.Text).ToList(), Origin: g.Select(t => Origin(t.Text, g.Key)).Where(o => o != null).OrderBy(o => OriginRank(o!)).FirstOrDefault()))
+                    .ToList();
+                report.LeftUnrecorded = byKey.Count(k => k.Origin == null);
+                var free = byKey.Where(k => k.Origin != null)
+                    .OrderBy(k => k.Key, StringComparer.Ordinal)
+                    .Where(k => after == null || string.CompareOrdinal(k.Key, after) > 0)
                     .ToList();
                 var batch = free.Take(Math.Clamp(maxTexts ?? SweepBatchSize, 1, MaxSweepTexts)).ToList();
                 report.Texts = batch.Count;
                 report.Remaining = free.Count - batch.Count;
                 report.Next = report.Remaining > 0 ? batch[^1].Key : null;
-                var plan = await PurgePlanAsync(new List<long>(), new HashSet<long>(), cancellationToken, batch.SelectMany(g => g.Select(t => t.Text)).ToList());
+                foreach (var origin in batch.GroupBy(k => k.Origin!).OrderBy(g => OriginRank(g.Key)))
+                    report.ByOrigin[origin.Key] = origin.Count();
+                var plan = await PurgePlanAsync(new List<long>(), new HashSet<long>(), cancellationToken, batch.SelectMany(g => g.Texts).ToList());
                 report.Targets = plan.Targets.Where(t => t.Rows > 0 || !RecipeTargets.Contains(t.Table)).ToList();
                 report.Scan = plan.Wording.Scan;
                 report.ScanUnproven = plan.Wording.Scan.Sum(p => p.Unproven);
@@ -725,7 +747,7 @@ namespace Nom.Orch.Services
                         var run = new RecipeRemovalRunEntity
                         {
                             Kind = SweepKind, Stamp = now, PersonId = personId, StartedAtUtc = now, Planned = batch.Count, Done = batch.Count, FinishedAtUtc = now,
-                            Reason = Clip($"sweep of {batch.Count.ToString(CultureInfo.InvariantCulture)} wordings no recipe not removed holds, after {(after == null ? "the start" : "the cursor")}, plan {plan.Signature}", 1023),
+                            Reason = Clip($"sweep of {batch.Count.ToString(CultureInfo.InvariantCulture)} wordings of purged recipes no recipe not removed holds ({string.Join(", ", report.ByOrigin.Select(o => o.Key + " " + o.Value.ToString(CultureInfo.InvariantCulture)))}), after {(after == null ? "the start" : "the cursor")}, plan {plan.Signature}", 1023),
                         };
                         _db.RecipeRemovalRuns.Add(run);
                         await _db.SaveChangesAsync(cancellationToken);
@@ -751,6 +773,154 @@ namespace Nom.Orch.Services
             {
                 if (apply) Gate.Release();
             }
+        }
+
+        /// <summary>The property of a link re-check decision's signals that holds whole example lines, each replaced whole when a purged wording stands in it.</summary>
+        private const string ExamplesProperty = "examples";
+
+        private static int OriginRank(string origin) => origin switch { OriginLine => 0, OriginEarlier => 1, OriginGiven => 2, _ => 3 };
+
+        /// <summary>The hash a <see cref="RecipePurgeWordingEntity"/> records for a wording's key (<see cref="WordingFinder.Key"/>).</summary>
+        internal static string KeyHash(string key) => SourceRecord.Sha256(key);
+
+        /// <summary>The recorded kind of each of <paramref name="keys"/> a purge recorded, by its hash.</summary>
+        private async Task<Dictionary<string, string>> RecordedKindsAsync(List<string> keys, CancellationToken cancellationToken)
+        {
+            var found = new Dictionary<string, string>(StringComparer.Ordinal);
+            foreach (var chunk in keys.Select(KeyHash).Distinct(StringComparer.Ordinal).Chunk(1000))
+                foreach (var row in await _db.RecipePurgeWordings.AsNoTracking().Where(w => chunk.Contains(w.KeyHash)).Select(w => new { w.KeyHash, w.Kind }).ToListAsync(cancellationToken))
+                    found[row.KeyHash] = row.Kind;
+            return found;
+        }
+
+        /// <summary>
+        /// The names a purge gave foods that stay, as whole-place texts: the names of the foods a purge renamed by their food
+        /// words (its <see cref="PurgeFoodChangeType"/> and <see cref="PurgeFoodNameChangeType"/> journal rows); the names its
+        /// frozen readings carry are read with the whole places.
+        /// </summary>
+        private async Task<HashSet<string>> PurgeGivenNamesAsync(CancellationToken cancellationToken)
+        {
+            var names = new HashSet<string>(StringComparer.Ordinal);
+            await foreach (var f in PurgeRenamedFoodsOf(_db).AsAsyncEnumerable().WithCancellation(cancellationToken))
+                if (WordingPlaces.TextOf(f.Name, f.Id) is { } text) names.Add(text);
+            return names;
+        }
+
+        /// <summary>A food a purge renamed, with the name it carries now.</summary>
+        internal sealed record RenamedFood(long Id, string Name);
+
+        /// <summary>The foods, live or deleted, a purge renamed by their food words, with their names now.</summary>
+        internal static IQueryable<RenamedFood> PurgeRenamedFoodsOf(ApplicationDbContext db) =>
+            db.Ingredients.IgnoreQueryFilters().AsNoTracking()
+                .Where(i => db.AuditLogEntries.Any(a => a.EntityType == FoodEntityType && a.EntityId == i.Id
+                    && (a.ChangeType == PurgeFoodChangeType || a.ChangeType == PurgeFoodNameChangeType) && a.NewValue != null && a.NewValue.StartsWith("renamed")))
+                .Select(i => new RenamedFood(i.Id, i.Name));
+
+        /// <summary>The property names under which the line journals keep a line's text: a rebuild's rows, a split's rows and an unfold's line.</summary>
+        private static readonly HashSet<string> JournalLineProperties = new(StringComparer.Ordinal) { "RawLine", "rawLine", "r", "raw" };
+
+        /// <summary>
+        /// The wordings a purge of <paramref name="recipeIds"/> records (staging checkpoint 16, decision 2), each as the hash of its
+        /// key with its kind and the first recipe that holds it, less those already recorded: every line of the recipes, live or
+        /// deleted, as written and normalized (<see cref="RecipePurgeWordingKind.Line"/>), and every earlier version of a line the
+        /// recipes' journals hold, read before they are deleted (<see cref="RecipePurgeWordingKind.Earlier"/>): a rebuild's old and new
+        /// rows, a split's or an unfold's line journal and a line guard hold's line.
+        /// </summary>
+        private async Task<Dictionary<string, (string Kind, long RecipeId)>> PurgeRecordsAsync(List<long> recipeIds, CancellationToken cancellationToken)
+        {
+            var records = new Dictionary<string, (string Kind, long RecipeId)>(StringComparer.Ordinal);
+            void Add(string? text, string kind, long recipeId)
+            {
+                if (string.IsNullOrWhiteSpace(text) || text.StartsWith(PurgedValuePrefix, StringComparison.Ordinal)) return;
+                foreach (var form in new[] { text, IngredientNameNormalizer.Normalize(text) })
+                {
+                    if (WordingFinder.Key(form) is not { } key) continue;
+                    var hash = KeyHash(key);
+                    if (!records.TryGetValue(hash, out var had) || (had.Kind == RecipePurgeWordingKind.Earlier && kind == RecipePurgeWordingKind.Line)
+                        || (had.Kind == kind && recipeId < had.RecipeId))
+                        records[hash] = (kind, recipeId);
+                }
+            }
+
+            void AddJson(string? value, long recipeId, bool whole)
+            {
+                if (string.IsNullOrWhiteSpace(value)) return;
+                System.Text.Json.Nodes.JsonNode? node = null;
+                var trimmed = value.TrimStart();
+                if (trimmed.StartsWith('{') || trimmed.StartsWith('['))
+                {
+                    try
+                    {
+                        node = System.Text.Json.Nodes.JsonNode.Parse(value);
+                    }
+                    catch (JsonException)
+                    {
+                        node = null;
+                    }
+                }
+
+                if (node == null)
+                {
+                    if (whole) Add(value, RecipePurgeWordingKind.Earlier, recipeId);
+                    return;
+                }
+
+                var stack = new Stack<System.Text.Json.Nodes.JsonNode?>();
+                stack.Push(node);
+                while (stack.Count > 0)
+                {
+                    switch (stack.Pop())
+                    {
+                        case System.Text.Json.Nodes.JsonObject o:
+                            foreach (var property in o)
+                            {
+                                if (JournalLineProperties.Contains(property.Key) && property.Value is System.Text.Json.Nodes.JsonValue v && v.TryGetValue<string>(out var line))
+                                    Add(line, RecipePurgeWordingKind.Earlier, recipeId);
+                                else stack.Push(property.Value);
+                            }
+
+                            break;
+                        case System.Text.Json.Nodes.JsonArray a:
+                            foreach (var item in a) stack.Push(item);
+                            break;
+                    }
+                }
+            }
+
+            foreach (var chunk in recipeIds.Chunk(500))
+            {
+                foreach (var line in await _db.RecipeIngredients.IgnoreQueryFilters().AsNoTracking().Where(l => chunk.Contains(l.RecipeId)).Select(l => new { l.RecipeId, l.RawLine }).ToListAsync(cancellationToken))
+                    Add(line.RawLine, RecipePurgeWordingKind.Line, line.RecipeId);
+                foreach (var journal in await _db.RecipeReprocessJournals.IgnoreQueryFilters().AsNoTracking().Where(j => chunk.Contains(j.RecipeId)).Select(j => new { j.RecipeId, j.OldRows, j.NewRows }).ToListAsync(cancellationToken))
+                {
+                    AddJson(journal.OldRows, journal.RecipeId, false);
+                    AddJson(journal.NewRows, journal.RecipeId, false);
+                }
+
+                foreach (var hold in await _db.LineGuardHolds.IgnoreQueryFilters().AsNoTracking().Where(h => chunk.Contains(h.RecipeId)).Select(h => new { h.RecipeId, h.RawLine }).ToListAsync(cancellationToken))
+                    Add(hold.RawLine, RecipePurgeWordingKind.Earlier, hold.RecipeId);
+                foreach (var row in await LineJournalRowsOf(_db, chunk).Select(a => new { a.EntityId, a.PropertyName, a.OldValue, a.NewValue }).ToListAsync(cancellationToken))
+                {
+                    var whole = row.PropertyName == nameof(RecipeIngredientEntity.RawLine);
+                    AddJson(row.OldValue, row.EntityId, whole);
+                    AddJson(row.NewValue, row.EntityId, whole);
+                }
+            }
+
+            foreach (var chunk in records.Keys.ToList().Chunk(1000))
+                foreach (var hash in await _db.RecipePurgeWordings.AsNoTracking().Where(w => chunk.Contains(w.KeyHash)).Select(w => w.KeyHash).ToListAsync(cancellationToken))
+                    records.Remove(hash);
+            return records;
+        }
+
+        /// <summary>The line journal rows of <paramref name="recipeIds"/> (entity RecipeIngredient, keyed by the recipe), the removal's own rows excepted.</summary>
+        internal static IQueryable<AuditLogEntryEntity> LineJournalRowsOf(ApplicationDbContext db, IReadOnlyCollection<long> recipeIds) =>
+            db.AuditLogEntries.AsNoTracking().Where(a => a.EntityType == LineRelinkService.RelinkEntityType && recipeIds.Contains(a.EntityId) && !OwnChangeTypes.Contains(a.ChangeType));
+
+        private void RecordWordings(Dictionary<string, (string Kind, long RecipeId)> records, long runId, DateTime stamp, long personId)
+        {
+            foreach (var (hash, (kind, recipeId)) in records.OrderBy(r => r.Key, StringComparer.Ordinal))
+                _db.RecipePurgeWordings.Add(new RecipePurgeWordingEntity { KeyHash = hash, Kind = kind, RecipeId = recipeId, PurgeRunId = runId, CreatedDate = stamp, CreatedByPersonId = personId });
         }
 
         /// <summary>Every recipe of <paramref name="groups"/>, deleted ones included, with whether a purge took it.</summary>
@@ -830,6 +1000,12 @@ namespace Nom.Orch.Services
             await Count("shopping.ShoppingListItem", "Name: served by its catalog food or its own food words (rows stay with the household)", "renamed where it differs",
                 c => _db.ShoppingListItems.IgnoreQueryFilters().CountAsync(i => i.RecipeId != null && c.Contains(i.RecipeId.Value), cancellationToken));
 
+            var records = ids.Count == 0 ? new Dictionary<string, (string Kind, long RecipeId)>(StringComparer.Ordinal) : await PurgeRecordsAsync(ids, cancellationToken);
+            targets.Add(new RecipeRemovalTargetModel
+            {
+                Table = "recipe.RecipePurgeWording", Columns = "KeyHash (the SHA-256 of a wording's key, never its text), Kind, RecipeId of every line of the purged recipes, as written and normalized, and of every earlier version of a line their journals hold (rebuilds, splits, unfolds, line guard holds), so the sweep can tell a purged recipe's wording from any other",
+                Action = "written, one row per key not yet recorded", Rows = records.Count,
+            });
             var dishGroups = await DishGroupsGoingAsync(ids, cancellationToken);
             targets.Add(new RecipeRemovalTargetModel { Table = "recipe.DishGroup", Columns = "Name, Slug of the dish groups whose every recipe is purged with this batch or before it (whole rows; the recipes' DishGroupId cleared)", Action = "deleted", Rows = dishGroups.Count });
             var plan = await WordingPlanAsync(ids, going, swept, cancellationToken);
@@ -854,11 +1030,11 @@ namespace Nom.Orch.Services
                 "deleted", plan.Superseded.Count);
             Add("kept: applied links", "the link proposals the purge keeps with their wording, food (with its names), target, the aliases their journal added and their journal because they moved a line of a recipe not purged, so their undo still works",
                 "kept", plan.KeptLinks.Count);
-            return new PurgePlan(targets, plan, dishGroups, Sign(ids, targets, plan, dishGroups));
+            return new PurgePlan(targets, plan, dishGroups, records, Sign(ids, targets, plan, dishGroups, records.Keys));
         }
 
-        /// <summary>A batch's purge as its dry run and its apply both compute it: the targets with their rows, what is cleared beyond the recipes' own rows, and a signature of all of it.</summary>
-        private sealed record PurgePlan(List<RecipeRemovalTargetModel> Targets, WordingPlan Wording, HashSet<long> DishGroups, string Signature);
+        /// <summary>A batch's purge as its dry run and its apply both compute it: the targets with their rows, what is cleared beyond the recipes' own rows, the wordings it records, and a signature of all of it.</summary>
+        private sealed record PurgePlan(List<RecipeRemovalTargetModel> Targets, WordingPlan Wording, HashSet<long> DishGroups, Dictionary<string, (string Kind, long RecipeId)> Records, string Signature);
 
         /// <summary>
         /// The dish groups of a batch's recipes whose every recipe, deleted ones included, is in the batch or purged before it: a
@@ -882,7 +1058,7 @@ namespace Nom.Orch.Services
             return going;
         }
 
-        private static string Sign(IEnumerable<long> recipeIds, IEnumerable<RecipeRemovalTargetModel> targets, WordingPlan plan, IEnumerable<long> dishGroups)
+        private static string Sign(IEnumerable<long> recipeIds, IEnumerable<RecipeRemovalTargetModel> targets, WordingPlan plan, IEnumerable<long> dishGroups, IEnumerable<string> records)
         {
             static string Ids(IEnumerable<long> ids) => string.Join(',', ids.OrderBy(id => id).Select(id => id.ToString(CultureInfo.InvariantCulture)));
             var text = string.Join('\n',
@@ -891,7 +1067,8 @@ namespace Nom.Orch.Services
                 Ids(plan.Foods), string.Join(',', plan.Held.OrderBy(h => h.Key).Select(h => h.Key.ToString(CultureInfo.InvariantCulture) + ":" + h.Value)), string.Join(',', plan.Placeholders.OrderBy(h => h.Key).Select(h => h.Key.ToString(CultureInfo.InvariantCulture) + ":" + h.Value)), Ids(plan.OtherFoods.Keys), string.Join(',', plan.Aliases.Select(a => a.Food.ToString(CultureInfo.InvariantCulture) + ":" + a.Name).OrderBy(a => a, StringComparer.Ordinal)), Ids(plan.Wordings), Ids(plan.Rejections), Ids(plan.Proposals.Keys), Ids(plan.AuditRows), Ids(plan.Decisions),
                 Ids(plan.RedactedDecisions.Keys), Ids(plan.KeptLinks), Ids(dishGroups), Ids(plan.Superseded),
                 string.Join('|', plan.Freezes.Select(f => f.Food.ToString(CultureInfo.InvariantCulture) + ":" + f.Kind + ":" + f.AsName + ":" + f.Reading)),
-                string.Join('|', plan.Texts.OrderBy(t => t, StringComparer.Ordinal)));
+                string.Join('|', plan.Texts.OrderBy(t => t, StringComparer.Ordinal)),
+                string.Join(',', records.OrderBy(r => r, StringComparer.Ordinal)));
             return SourceRecord.Sha256(text)[..16];
         }
 
@@ -1498,9 +1675,14 @@ namespace Nom.Orch.Services
             foreach (var chunk in contexts.Chunk(1000))
                 aliasRows.AddRange((await RetiredAliasesOf(_db, chunk).Where(a => !foodList.Contains(a.IngredientId)).Select(a => new { a.IngredientId, a.AliasName }).ToListAsync(cancellationToken))
                     .Select(a => (a.IngredientId, a.AliasName)));
+            var catalogContexts = (await _db.IngredientAliases.IgnoreQueryFilters().AsNoTracking()
+                    .Where(a => a.SourceContext != null && a.SourceContext.StartsWith(LineRelinkService.RetiredContextPrefix) && WordingPlaces.CatalogRetiredContextsOf(_db).Contains(a.SourceContext))
+                    .Select(a => a.SourceContext!).Distinct().ToListAsync(cancellationToken))
+                .ToHashSet(StringComparer.Ordinal);
+            var catalogContextList = catalogContexts.ToList();
             foreach (var chunk in wordings.ToList().Chunk(1000))
                 aliasRows.AddRange((await AliasesWordedOf(_db, chunk)
-                        .Where(a => !foodList.Contains(a.IngredientId) && (a.SourceContext == null || (!contexts.Contains(a.SourceContext) && a.SourceContext != IngredientLinkService.UsdaDescriptionContext)))
+                        .Where(a => !foodList.Contains(a.IngredientId) && (a.SourceContext == null || (!contexts.Contains(a.SourceContext) && a.SourceContext != IngredientLinkService.UsdaDescriptionContext && !catalogContextList.Contains(a.SourceContext))))
                         .Select(a => new { a.IngredientId, a.AliasName }).ToListAsync(cancellationToken))
                     .Select(a => (a.IngredientId, a.AliasName)));
             var keptFoods = keptLinks.Values.ToHashSet();
@@ -1518,7 +1700,7 @@ namespace Nom.Orch.Services
             await foreach (var a in _db.IngredientAliases.IgnoreQueryFilters().AsNoTracking().Select(a => new { a.IngredientId, a.AliasName, a.SourceContext }).AsAsyncEnumerable().WithCancellation(cancellationToken))
             {
                 var keptAlias = KeptAlias(a.IngredientId, a.AliasName);
-                var description = a.SourceContext == IngredientLinkService.UsdaDescriptionContext && !foodList.Contains(a.IngredientId);
+                var description = (a.SourceContext == IngredientLinkService.UsdaDescriptionContext || (a.SourceContext != null && catalogContexts.Contains(a.SourceContext))) && !foodList.Contains(a.IngredientId);
                 var take = !keptAlias && !description && (planned.Contains((a.IngredientId, a.AliasName))
                     || finder.Find(a.AliasName).Any(m => Removable(m.Text)));
                 if (take && !planned.Contains((a.IngredientId, a.AliasName))) aliasRows.Add((a.IngredientId, a.AliasName));
@@ -1619,11 +1801,12 @@ namespace Nom.Orch.Services
             var batchSubjects = recipeIds.Select(id => "recipe:" + id.ToString(CultureInfo.InvariantCulture)).ToHashSet(StringComparer.Ordinal);
             var redacted = new Dictionary<long, DecisionTexts>();
             await foreach (var d in _db.LaneDecisions.IgnoreQueryFilters().AsNoTracking().OrderBy(d => d.Id)
-                               .Select(d => new { d.Id, d.Subject, d.SignalsJson, d.VerdictsJson, d.AuditJson }).AsAsyncEnumerable().WithCancellation(cancellationToken))
+                               .Select(d => new { d.Id, d.Lane, d.Subject, d.SignalsJson, d.VerdictsJson, d.AuditJson }).AsAsyncEnumerable().WithCancellation(cancellationToken))
             {
                 var cleared = decisions.Contains(d.Id) || batchSubjects.Contains(d.Subject);
                 var subject = cleared ? d.Subject : finder.Redact(d.Subject, Removable, Hashed, WordingRow);
-                var signals = cleared || d.SignalsJson == null ? d.SignalsJson : finder.RedactJson(d.SignalsJson, Removable, Hashed, WordingRow);
+                var examples = d.SignalsJson != null && d.Lane == LinkRecheckService.Lane ? finder.RedactWholeStrings(d.SignalsJson, ExamplesProperty, Removable, Hashed, WordingRow) : d.SignalsJson;
+                var signals = cleared || d.SignalsJson == null ? d.SignalsJson : finder.RedactJson(examples!, Removable, Hashed, WordingRow);
                 var verdicts = cleared || d.VerdictsJson == null ? d.VerdictsJson : finder.RedactJson(d.VerdictsJson, Removable, Hashed, WordingRow);
                 var auditJson = cleared || d.AuditJson == null ? d.AuditJson : finder.RedactJson(d.AuditJson, Removable, Hashed, WordingRow);
                 if (!cleared && (subject != d.Subject || signals != d.SignalsJson || verdicts != d.VerdictsJson || auditJson != d.AuditJson))
@@ -1783,7 +1966,7 @@ namespace Nom.Orch.Services
 
         private static string? Text(string? value) => string.IsNullOrWhiteSpace(value) ? null : value.Trim().ToLowerInvariant();
 
-        private static readonly System.Text.RegularExpressions.Regex Word = new(@"\p{L}+(?:['’]\p{L}+)*", System.Text.RegularExpressions.RegexOptions.CultureInvariant | System.Text.RegularExpressions.RegexOptions.Compiled);
+        private static readonly System.Text.RegularExpressions.Regex Word = new(@"\p{L}+(?:[-'’]\p{L}+)*", System.Text.RegularExpressions.RegexOptions.CultureInvariant | System.Text.RegularExpressions.RegexOptions.Compiled);
 
         /// <summary>
         /// Whether a text (lower case) is no more than its food words: the food words NOM's rule finds in it are the whole text
@@ -1827,9 +2010,9 @@ namespace Nom.Orch.Services
             "heaping", "heaped", "generous", "scant", "level", "rounded", "good", "healthy", "big", "small", "half", "quarter", "full",
         };
 
-        /// <summary>Which of a phrase's words (lower case, in order) are no food words: a word of grammar, a word of an amount, or a measure that also names a food standing as an amount.</summary>
+        /// <summary>Which of a phrase's words (lower case, in order; words joined by a hyphen are one) are no food words: a word of grammar, a word of an amount (one joined to its number by a hyphen too), or a measure that also names a food standing as an amount. A word of grammar inside a hyphened food ("half-and-half") is none (staging checkpoint 16, B8).</summary>
         private static bool[] NotFoodWords(List<string> words) =>
-            words.Select((word, i) => DietFoodWords.Grammar.Contains(word) || AmountWords.Contains(word)
+            words.Select((word, i) => DietFoodWords.Grammar.Contains(word) || AmountWords.Contains(word) || HyphenedAmount(word)
                 || (FoodNamingAmountWords.Contains(word) && i > 0 && i < words.Count - 1 && AmountModifiers.Contains(words[i - 1]))).ToArray();
 
         /// <summary>Whether a text (lower case) is a wording a purge follows wherever it stands: more than its food words and at least <see cref="MinQuotedWords"/> words.</summary>
@@ -1838,18 +2021,44 @@ namespace Nom.Orch.Services
 
         /// <summary>
         /// The name a purge gives a food by its food words (<see cref="ProseWithholding.PlainFoodWords"/>) with every word of grammar
-        /// and every measure word left out, so the name it gives is never a wording ("coconut or avocado oil" becomes "coconut
-        /// avocado oil", "healthy pinch sea salt" becomes "healthy sea salt": staging checkpoint 15, A7); <see cref="ProseWithholding.UnnamedFood"/>
-        /// when no food word is left.
+        /// and every measure word left out, a measure joined to its number by a hyphen ("four-ounce") included, and with the words
+        /// of size or care that stood right before a measure it left out, so the name it gives is never a wording and keeps no part
+        /// of an amount ("coconut or avocado oil" becomes "coconut avocado oil": staging checkpoint 15, A7; "healthy pinch sea salt"
+        /// becomes "sea salt" and "four-ounce bittersweet chocolate bars" "bittersweet chocolate bars": checkpoint 16, B8);
+        /// <see cref="ProseWithholding.UnnamedFood"/> when no food word is left.
         /// </summary>
         internal static string NameByFoodWords(string name)
         {
             var plain = ProseWithholding.PlainFoodWords(name);
             if (plain == null) return ProseWithholding.UnnamedFood;
             var all = plain.Split(' ', StringSplitOptions.RemoveEmptyEntries);
-            var not = NotFoodWords(all.Select(w => w.ToLowerInvariant()).ToList());
+            var lower = all.Select(w => w.ToLowerInvariant()).ToList();
+            var not = NotFoodWords(lower);
+            var amount = lower.Select((word, i) => (not[i] && !DietFoodWords.Grammar.Contains(word)) || HyphenedAmount(word)).ToArray();
+            for (var i = 0; i < all.Length; i++)
+            {
+                if (!amount[i]) continue;
+                not[i] = true;
+                for (var j = i - 1; j >= 0 && AmountModifiers.Contains(lower[j]); j--) not[j] = true;
+            }
+
             var words = all.Where((_, i) => !not[i]).ToList();
             return words.Count == 0 ? ProseWithholding.UnnamedFood : string.Join(' ', words);
+        }
+
+        /// <summary>The number words a measure is joined to by a hyphen ("four-ounce", "half-pint").</summary>
+        private static readonly HashSet<string> NumberWords = new(StringComparer.Ordinal)
+        {
+            "a", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve", "sixteen", "twenty", "half", "quarter",
+        };
+
+        /// <summary>Whether a word joined by hyphens is an amount: one of its parts is a word of an amount, or a measure that also names a food joined to a number ("four-ounce", "1-pound", "half-pint").</summary>
+        private static bool HyphenedAmount(string word)
+        {
+            var parts = word.Split('-', StringSplitOptions.RemoveEmptyEntries);
+            if (parts.Length < 2) return false;
+            var number = parts.Any(p => NumberWords.Contains(p) || p.All(c => char.IsDigit(c) || c == '.' || c == '/'));
+            return parts.Any(AmountWords.Contains) || (number && parts.Any(FoodNamingAmountWords.Contains));
         }
 
         /// <summary>Whether a value holds text a purge replaces: not empty, not already replaced, and no bare true, false or number (a journal's flag carries no wording, and the undo of the run that wrote it reads it: staging checkpoint 11, W12).</summary>

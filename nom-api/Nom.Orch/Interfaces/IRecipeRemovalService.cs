@@ -32,12 +32,14 @@ namespace Nom.Orch.Interfaces
         Task<RecipeRemovalReportModel> ClosePurgeAsync(bool apply, long personId, CancellationToken cancellationToken = default);
 
         /// <summary>
-        /// Follows the wordings no recipe that is not removed holds (<see cref="Services.Support.WordingInUse"/> with nothing taken)
-        /// out of every place that can hold one (<see cref="Services.Support.WordingPlaces"/>), as a purge follows its batch's
-        /// wordings, so a database a purge left wordings in is cleaned: <paramref name="maxTexts"/> wordings a call (default
-        /// 2,000) in key order after <paramref name="after"/>; irreversible, so the apply needs <paramref name="backupTaken"/>
-        /// and the <paramref name="planSignature"/> of the batch's own dry run. A dry run unless apply; call again with the
-        /// answer's next until it is null.
+        /// Follows the wordings of purged recipes that no recipe that is not removed holds (<see cref="Services.Support.WordingInUse"/>
+        /// with nothing taken) out of every place that can hold one (<see cref="Services.Support.WordingPlaces"/>), as a purge
+        /// follows its batch's wordings: only a wording whose origin is proven (its key recorded by a purge as a purged recipe's
+        /// line or an earlier version of one, a name a purge gave, a remnant of a quote a purge replaced; staging checkpoint 16,
+        /// decision 2), every other free wording counted as left: <paramref name="maxTexts"/> wordings a call (default 2,000) in
+        /// key order after <paramref name="after"/>; no undo, so the apply needs <paramref name="backupTaken"/> and the
+        /// <paramref name="planSignature"/> of the batch's own dry run. A dry run unless apply; call again with the answer's next
+        /// until it is null.
         /// </summary>
         Task<RecipeRemovalReportModel> SweepAsync(bool apply, bool backupTaken, long personId, int? maxTexts = null, string? after = null, string? planSignature = null, CancellationToken cancellationToken = default);
 

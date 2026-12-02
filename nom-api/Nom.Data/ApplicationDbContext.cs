@@ -132,6 +132,7 @@ namespace Nom.Data
         public DbSet<IngredientWordingEntity> IngredientWordings { get; set; } = default!;
         public DbSet<IngredientWordingRejectionEntity> IngredientWordingRejections { get; set; } = default!;
         public DbSet<IngredientDietFreezeEntity> IngredientDietFreezes { get; set; } = default!;
+        public DbSet<RecipePurgeWordingEntity> RecipePurgeWordings { get; set; } = default!;
         public DbSet<WordingLexiconEntity> WordingLexicon { get; set; } = default!;
         public DbSet<IngredientEntity> Ingredients { get; set; } = default!;
         public DbSet<RecipeEntity> Recipes { get; set; } = default!;

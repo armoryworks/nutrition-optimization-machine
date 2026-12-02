@@ -349,7 +349,10 @@ upstream nom_backend {
 
 Maintenance runs with no parallel workers: the database container's 64 MB `/dev/shm` is too small for a parallel index
 vacuum or index build of `plan."DietRecipeFlag"` ("could not resize shared memory segment ... No space left on device";
-see `docs/architecture/diet-gate.md`, "Vacuum of the store's tables").
+see `docs/architecture/diet-gate.md`, "Vacuum of the store's tables"). After a recipe purge or a sweep, run no
+maintenance until the diet store has drained its write log: `SELECT count(*) FROM plan."DietGateWrite"` must answer 0.
+A purge of the retired recipes leaves millions of rows there, which the store consumes 500,000 a cycle (`docs/architecture/source-rights.md`,
+"The write log after a purge").
 
 ```bash
 # Database optimization

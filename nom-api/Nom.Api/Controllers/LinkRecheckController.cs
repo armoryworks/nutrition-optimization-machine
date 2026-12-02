@@ -65,10 +65,10 @@ namespace Nom.Api.Controllers
         public async Task<ActionResult<LinkRecheckNameResult>> Names([FromQuery] bool apply = false) =>
             Ok(await _recheck.CheckNamesAsync(apply, HttpContext.RequestAborted));
 
-        /// <summary>Move the lines that say "nut meats" without naming a nut off a coconut food onto the food that names nuts without saying which, under one stamp the undo takes; a dry run unless apply=true. The answer lists the (type, recipe) pairs outside the moved recipes whose diet reading the run would change (sideEffects); with any, or when the check could not run, it applies nothing.</summary>
+        /// <summary>Move the lines that say "nut meats" without naming a nut off a coconut food onto the food that names nuts without saying which, under one stamp the undo takes; a dry run unless apply=true. The answer lists the (type, recipe) pairs outside the moved recipes whose diet reading the run would change (sideEffects); with any, or when the check could not run, it applies nothing, except that pairs through a referral to a moved recipe of the restriction types named in acceptTypes (repeat it, e.g. acceptTypes=Coconut Allergy) are accepted and listed apart from the refused ones; an apply with acceptTypes needs the planSignature of its dry run with the same acceptTypes.</summary>
         [HttpPost("nut-meats")]
-        public async Task<ActionResult<LinkRecheckResult>> NutMeats([FromQuery] bool apply = false, [FromQuery] int sampleSize = 50) =>
-            Ok(await _recheck.RelinkNutMeatsAsync(apply, Math.Clamp(sampleSize, 0, 5000), HttpContext.RequestAborted));
+        public async Task<ActionResult<LinkRecheckResult>> NutMeats([FromQuery] bool apply = false, [FromQuery] int sampleSize = 50, [FromQuery] string[]? acceptTypes = null, [FromQuery] string? planSignature = null) =>
+            Ok(await _recheck.RelinkNutMeatsAsync(apply, Math.Clamp(sampleSize, 0, 5000), acceptTypes, planSignature, HttpContext.RequestAborted));
 
         /// <summary>Audit a sample of one set's recorded moves, or of one class tier's candidates (candidate:&lt;class&gt;), with the roster's auditor, confirmed by reader B, and evaluate the tier on the lane frame.</summary>
         [HttpPost("audit/{set}")]

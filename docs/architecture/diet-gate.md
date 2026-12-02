@@ -2489,8 +2489,12 @@ database container's 64 MB `/dev/shm` with "could not resize shared memory segme
 it with `VACUUM (ANALYZE, PARALLEL 0) plan."DietRecipeFlag"` (5 s there), or `SET max_parallel_maintenance_workers = 0`
 first in the session; vacuum the other tables one at a time. The write log `plan."DietGateWrite"` is drained by every
 changes cycle, but a writer that touches many foods (a purge's renames, a sweep, a relink) leaves its dead rows behind:
-after the purge of 8,990 recipes it held 507 MB with 0 live rows. That is dead space, not a backlog; check
-`SELECT count(*) FROM plan."DietGateWrite"` is 0 after the next changes cycle, then `VACUUM (ANALYZE) plan."DietGateWrite"`.
+after the purge of 8,990 recipes it held 507 MB with 0 live rows on checkpoint 15's copy. Checkpoint 16 (B9) found the
+same purge leaves a backlog too: 7.2 million live rows (about 2 GB), which the store consumes `WriteBatch` (500,000) rows a
+cycle; the first cycles consumed nothing for about 15 minutes ("0 decided", rows held by a food write released unread),
+then the log drained in about 12 minutes, with no diet row moved. Wait until `SELECT count(*) FROM plan."DietGateWrite"`
+answers 0, and only then vacuum it, with `VACUUM (ANALYZE, PARALLEL 0) plan."DietGateWrite"` like `plan."DietRecipeFlag"`;
+size figures taken before that count the backlog.
 
 ### Over-holds of the group, dish and meal rules; ground nuts, trail mix, one list of products (since `cleanup2/over-holds-42`)
 
@@ -2573,3 +2577,75 @@ judged rows undone (staging only); 106532 and 141405 are shown to Milk Allergy u
 shown to Celiac Disease and Wheat Allergy; 39960 and 42181 stay held for every single nut they do not name; and no (set,
 recipe) pair of the judged-holds file is shown. The single-nut pools rise by about the released counts above times the share
 of Approved recipes, and Peanut Allergy's by its cereals.
+
+## Release proof (staging checkpoint 16, B1 to B6; lead notes of 2026-12-02, sixth and seventh)
+
+v0.3.143 released 417 recipes from an allergy or Celiac hold; of 200 read, 4 were misses and 10 doubtful. The lead's rule
+since then: a build releases a hold only where a rule proves the recipe free, and the next checkpoint reads every recipe that
+leaves an allergy or Celiac hold. Every rule of this section only holds; each is reference data or a rule of text, never a
+type name in code, and the reading stays three-valued (an unknown is held for a severe type).
+
+- **B1, a corn-meal book's bare meal is corn.** `recipe-text/14` reads the bare meal of a corn-meal book
+  (`DietRecipeText.CornMealBook`) as corn meal and so released the gluten types, rightly, and the corn types with them
+  (29333, 29400, 93366, 93378, 93379, 93434, 93436, 93608, 94462, 128445). The meal line now holds every severe set whose line
+  rules read a meal of corn ("corn meal", "Indian meal", "maize meal": `Words.CornMealKeys`) as containing it, with the
+  reason `Line` and the meal line's food (`Reading.CornMeal`, `SetState.CornMealCriterion`); the gluten types stay released.
+- **B2, a quoted dish name is a referral.** A whole title of another recipe of the book that the method sets in quotation
+  marks is that recipe even where a line carries its words (113393, "Fill with 'German spinach'", the book's German Spinach of
+  butter and whipped cream, whose line "German spinach" sits on Spinach; `DietBookReferral`, `referral/5`).
+- **B2, a state word never releases a recipe that names a dish it does not make.** Where a recipe's method refers to another
+  recipe of its book (found or not), uses a dish it neither makes nor names a recipe for, or names a dish its lines do not
+  list, or whose title names a food no line names or a dish the recipe is for that its method uses (`Reading.NamesUnmade`:
+  128447 "Corn-Meal Cake with Apples and Suet", whose lines lost the meal, shown to Corn Allergy by v0.3.143; 45458 "Filling for
+  Chrimsel", "Fill hollow center of chrimsel with mixture", shown to the gluten types and Egg Allergy; both found reading the
+  corpus releases of this branch), or whose method uses a prepared dish of `diet-dishes.tsv` (crumbs, toast, a crust, a white
+  sauce) that no line names and whose resolved contents the lines do not all give (`Reading.UsesPrepared`: 59143 and 131818
+  Potato Croquettes, "Shape, egg and crumb, and fry", shown to Corn, Soy and Sesame Allergy; found reading every corpus
+  release in the branch review; "Make a white sauce of the butter, flour and milk" is made by the recipe), its lines read each state word (`DietFoodWords.StateWords`: riced, pounded ...) as a word no curated food knows, as
+  before `diet-food-words/6` (`DietGateStoreBuilder.Stated`, `diet-food-words/7`). A line that itself names a dish, a
+  baked good or a custard of `diet-held-words.tsv` ("cake") or a dish of `diet-method-dishes.tsv` no curated food knows,
+  reads its state word so in every recipe, book or web: a line is a part of the recipe, so the dish it names is one the recipe
+  uses (the branch review's RP-1: 133490 "a heaping spoonful of good yeast cake pounded", a period yeast cake set with meal,
+  was released for Corn Allergy). Elsewhere a state word is understood as before.
+- **B3, pinders and ground-peas.** `diet-vocabulary.tsv` gains the peanut label rows "pinder", "ground pea" and "groundpea"
+  (goober was there), so Peanut Allergy and Nut Allergy read them in lines and methods (135663, "parched pinders"). The period
+  "ground-nuts", with the hyphen, are a contents row of `diet-held-words.tsv` for the tree nut and peanut types, held whatever
+  nut the line names besides (116707's hold for the single tree nuts is kept, B6; "almonds or ground-nuts", 109429, is held for
+  Pine Nut Allergy by rule as well as by its judged row); "ground nuts (walnuts)" in two words stays read by its group row.
+- **B5, decision 4: contents rows.** A new kind of `diet-held-words.tsv`, `contents`: a food whose contents its name does
+  not tell, held as unknown in a line, a food's name or a book recipe's title (the reason `Title`, `HeldTitleWordsOf`: 68326
+  Excellent Mead) whatever members the text names besides. Rows: brandy, cognac, rum, wine, mead, grape juice, prepared
+  mustard, made mustard and Dijon for the sulfite types; Worcestershire, Worcester sauce, yeast and brewer's yeast for the
+  gluten types (Celiac Disease and Wheat Allergy); sweet meat and sweetmeat for the tree nut, peanut and sulfite types. A
+  contents row's made column lists clearing words, read only beside the word (before it, with at most "of" and one word
+  between, or right after it): "yeast" is not read where dry, active, instant, compressed, cake, granulated, rapid, quick,
+  nutritional, envelope, package, packet or sachet says which yeast it is ("1 package active dry yeast", "1/2 cake of
+  yeast", "1 yeast cake"), so modern dry yeast is not held while the period books' "a gill of yeast" is (100027), and so are
+  "a teacupful of fresh yeast" (fresh yeast is the period books' home or brewer's yeast), "1/2 cup liquid yeast or 1/2 yeast
+  cake" and "1/2 cup yeast and 1 cup granulated sugar" (review RP-2). A row word that ends in y is read in its plural and as a
+  participle too: "brandies", "brandied peaches" (review RP-4). Contents rows are no period products: `NutMeatLines` reads only the
+  product rows.
+- **B5, decision 4: nuts named as examples.** A recipe is unknown, with the reason `UnknownWord`, for every member of a
+  group type when a line or a book recipe's method sentence names a member after "for instance", "for example", "such as" or
+  "e.g." (96336 Nut Relish, "For instance, 2 parts Brazil nuts ...", was shown to Cashew, Macadamia, Pistachio and Walnut
+  Allergy), or names a member in a sentence whose "or other", "or any other" or "or some other" leaves the group open
+  ("almonds or any other nuts"). A sentence does not end at the full stop of "e.g.", a single letter or a measure ("oz.",
+  "lb.", "tsp."), so "Use any nut you like, e.g. pecans." names its pecans as an example (review RP-3). An "or other" that
+  leaves another kind open ("fry in butter, cottolene or other fat" beside
+  "fine oysters") says nothing of the group (`DietRecipeText.Examples`, `ExampleGroupsOf`). The members it names keep their
+  own `Line` holds.
+- **The sixth note: crustaceans of no member type.** A new kind `kin`: a food of a group type's class that no member type
+  is. Rows crayfish, crawfish, crawdad, ecrevisse, langoustine, langouste, scampi and krill, class shellfish, member foods
+  shrimp, crab and lobster: unknown for every member type whose criteria read one of those foods (the crustacean members),
+  never for the molluscs, whatever members the line names (126998's crayfish tails, which the label terms read as a lobster,
+  are held for Shrimp and Crab Allergy again). A member set carries the row's key `kin:<word>` in its held classes
+  (`GroupSets`).
+- **Not taken.** Sea urchin and the "Nut Cakes" titles (the wave 42 builders' open items) would release over-holds no rule
+  proves free; they stay held. The retention items of B6 (134128's possibly low reading, 120227's allowed bound, 68160) belong
+  to the retention reader and are not changed here.
+
+Versions: `held-words/3`, `recipe-text/15`, `diet-food-words/7`, `referral/5`; the diet vocabulary gains three label rows,
+which `DefaultRestrictionCriteria.EnsureAsync` adds to Peanut and Nut Allergy where their criteria are untouched defaults
+(`scores/link-recheck-classes.json` re-recorded for the moved decision signature; its proven classes are unchanged). The
+store builds whole beside the active one. No schema change. Tests: `DietReleaseProofTests`; golden rows `dg-rp-01` to
+`-14`.

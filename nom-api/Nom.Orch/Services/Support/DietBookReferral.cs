@@ -34,7 +34,10 @@ namespace Nom.Orch.Services.Support
     /// with ("For apple puddings", "ready for such goods as Cream Walnuts", "delicious for fried oysters", "intended to eat
     /// with roast pork"; "use recipe for Soft Custard", what a sentence goes on to say after its "For the filling," and a
     /// paste or proportion "used for the apple dumplings" still refer); and a food the method offers among others ("beef
-    /// steaks, mutton-chops, or any kind of meat": the title the choice follows, not every title of its sentence).
+    /// steaks, mutton-chops, or any kind of meat": the title the choice follows, not every title of its sentence). A whole
+    /// title the method sets in quotation marks is the book's recipe of that name even where the lines carry its words
+    /// (staging checkpoint 16, B2: 113393 TOMATOES STUFFED WITH SPINACH, "Fill with 'German spinach'", the book's German
+    /// Spinach of butter and whipped cream, whose line "German spinach" sits on Spinach).
     /// Each name is resolved to the recipes of the book it can stand for: by its whole title, or for a preparation the
     /// recipes whose title holds that food (for a dish before it is cooked, <see cref="Unfinished"/>, those that also name
     /// the preparation first, else any; for any other preparation those whose title says the food and the preparation
@@ -179,6 +182,8 @@ namespace Nom.Orch.Services.Support
 
         private static readonly Regex Said = new(@"\p{L}+(?:['’]\p{L}+)*", RegexOptions.CultureInvariant | RegexOptions.Compiled);
 
+        private static readonly Regex Quoted = new(@"(?<![\p{L}])['‘""“](?<q>[^'‘’""“”\n]{2,80}?)['’""”](?![\p{L}])", RegexOptions.CultureInvariant | RegexOptions.Compiled);
+
         private static readonly Regex Participle = new(@"^\p{L}{3,}ed$", RegexOptions.CultureInvariant | RegexOptions.Compiled);
 
         private static readonly HashSet<string> EggParts = new(StringComparer.Ordinal) { "yolk", "white" };
@@ -211,7 +216,7 @@ namespace Nom.Orch.Services.Support
 
         /// <summary>The text the rule reads, for its signature: the patterns and the word lists.</summary>
         public static string RuleText => string.Join("\n", ThePreparation.ToString(), PreparationOf.ToString(), Directions.ToString(), Parenthesis.ToString(), Clause.ToString(), Participle.ToString(),
-            Choice.ToString(), ChoiceStart.ToString(), MakesPreparation.ToString(), Serving.ToString(), ServedIn.ToString(), MadeAfter.ToString(), Likeness.ToString(), DefiniteLead.ToString(), Purpose.ToString(), Uses.ToString(), Roman.ToString(), Said.ToString(),
+            Choice.ToString(), ChoiceStart.ToString(), MakesPreparation.ToString(), Serving.ToString(), ServedIn.ToString(), MadeAfter.ToString(), Likeness.ToString(), DefiniteLead.ToString(), Purpose.ToString(), Uses.ToString(), Roman.ToString(), Said.ToString(), Quoted.ToString(),
             string.Join(',', Preparations), string.Join(',', Unfinished), string.Join(',', Vessels), string.Join(',', NotNamed), string.Join(',', Classes), string.Join(',', EggParts.OrderBy(p => p, StringComparer.Ordinal)),
             string.Join(',', Stages), string.Join(',', Definite), string.Join(',', Flours), string.Join(',', Imperatives), string.Join(',', Sweets), string.Join(',', States), string.Join(',', Makes), string.Join(',', Follows), string.Join(',', Likenesses), string.Join(',', MostReferred, FewestTitleWords, MostTitleWords));
 
@@ -367,6 +372,7 @@ namespace Nom.Orch.Services.Support
             foreach (var whole in sentences)
             {
                 var sentence = Used(whole);
+                var quoted = Quoted.Matches(whole).Select(q => string.Join(' ', SaidWords(q.Groups["q"].Value).Select(w => w.Word))).ToHashSet(StringComparer.Ordinal);
                 var clauses = Clause.Split(sentence);
                 for (var c = 0; c < clauses.Length; c++)
                 {
@@ -390,7 +396,7 @@ namespace Nom.Orch.Services.Support
                         if (next != null && MakeSet.Value.Contains(next) || i > 0 && MakeSet.Value.Contains(words[i - 1].Word) && words[i].Gap.Any(g => g is "a" or "an" or "some") && after.Take(1).Any(g => g is "of" or "with")) continue;
                         if (words[i].Gap.Contains("like") && !made || words[i].Gap.Contains("than") || i > 0 && LikenessSet.Value.Contains(words[i - 1].Word) && words[i].Gap.Contains("of")) continue;
                         if (words[i].Gap.Length > 0 && words[i].Gap[^1] == "to" && words.Take(i).Any(w => StageSet.Value.Contains(w.Word))) continue;
-                        if (LinesOwn(sibling.Words, carried, table, words[i].Gap.Length > 0 && DefiniteSet.Contains(words[i].Gap[^1]), w => madeHere.Contains(w) || !Serving.IsMatch(clause))) continue;
+                        if (!quoted.Contains(sibling.Key) && LinesOwn(sibling.Words, carried, table, words[i].Gap.Length > 0 && DefiniteSet.Contains(words[i].Gap[^1]), w => madeHere.Contains(w) || !Serving.IsMatch(clause))) continue;
                         matches.Add((i, n, sibling));
                     }
                     foreach (var match in matches)

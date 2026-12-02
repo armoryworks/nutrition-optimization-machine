@@ -50,8 +50,14 @@ namespace Nom.Orch.Models.Recipe
         /// <summary>For a purge: the retired recipes of the scope still to purge after this batch. For a sweep: the wordings still to follow after this batch.</summary>
         public int Remaining { get; set; }
 
-        /// <summary>For a sweep: the wordings this batch follows (each a text no recipe that is not removed holds, found in a whole place).</summary>
+        /// <summary>For a sweep: the wordings this batch follows (each a text no recipe that is not removed holds, found in a whole place, whose origin in a purged recipe is proven).</summary>
         public int Texts { get; set; }
+
+        /// <summary>For a sweep: this batch's wordings by how their origin is proven: a purged recipe's line or an earlier version of one (recorded by the purge), a name a purge gave, or a remnant of a quote a purge replaced.</summary>
+        public Dictionary<string, int> ByOrigin { get; set; } = new();
+
+        /// <summary>For a sweep: the free wordings it leaves because no purge recorded them (earlier versions of live recipes' lines, fragments no recipe held, wordings of recipes purged before purges recorded their lines).</summary>
+        public int LeftUnrecorded { get; set; }
 
         /// <summary>For a sweep: the cursor of the next batch (pass it as after), or null when this batch is the last.</summary>
         public string? Next { get; set; }

@@ -47,9 +47,12 @@ namespace Nom.Orch.Interfaces
         /// onto the one curated food that names nuts without saying which (<see cref="NutMeatLines"/>), retires the wording's
         /// model and context-less aliases on the coconut and gives the wording a trusted alias on the new food, so an import or a
         /// rebuild finds it there; journaled under one stamp like a set's run and undone by that stamp. Unless
-        /// <paramref name="apply"/> it writes nothing and counts what the apply would write.
+        /// <paramref name="apply"/> it writes nothing and counts what the apply would write. It applies nothing while any
+        /// (type, recipe) pair outside the moved recipes would change, except pairs of a type named in
+        /// <paramref name="acceptTypes"/> (the operator's acceptance, listed apart); an apply that accepts a type needs the
+        /// <paramref name="planSignature"/> its dry run gave.
         /// </summary>
-        Task<LinkRecheckResult> RelinkNutMeatsAsync(bool apply = false, int sampleSize = 50, CancellationToken cancellationToken = default);
+        Task<LinkRecheckResult> RelinkNutMeatsAsync(bool apply = false, int sampleSize = 50, IReadOnlyCollection<string>? acceptTypes = null, string? planSignature = null, CancellationToken cancellationToken = default);
 
         /// <summary>
         /// One lane batch of a set on the lane frame: decides the wordings not decided under the set's

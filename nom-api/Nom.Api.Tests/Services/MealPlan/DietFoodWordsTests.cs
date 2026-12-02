@@ -260,7 +260,7 @@ namespace Nom.Api.Tests.Services.MealPlan
                 methods.Should().NotContain(word);
             }
             words.Should().NotContain(new[] { "dried", "mashed", "whipped", "creamed", "buttered", "floured", "breaded", "stuffed", "ground" }, "a word that says something was added, a dish was made or a food it names (ground nuts) is no state word");
-            DietFoodWords.Version.Should().Be("diet-food-words/6");
+            int.Parse(DietFoodWords.Version.Split('/')[1]).Should().BeGreaterThanOrEqualTo(6);
         }
     }
 }

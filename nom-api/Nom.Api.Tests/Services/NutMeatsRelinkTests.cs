@@ -488,6 +488,113 @@ namespace Nom.Api.Tests.Services
         }
 
         [Fact]
+        public async Task An_operator_accepts_the_pairs_of_a_listed_type_and_the_apply_runs_only_on_the_plan_its_dry_run_signed()
+        {
+            await using var db = DietContext();
+            db.Set<ReferenceEntity>().Add(new ReferenceEntity { Id = MilkAllergy + 1, Name = "Coconut Allergy", RestrictionKind = RestrictionKinds.Allergy });
+            var c = await StoreWorldAsync(db);
+            const string book = "Molly Gavin's own cookbook (Gavin, Molly)";
+            RecipeEntity Named(string name, string method, params (IngredientEntity Food, string Raw)[] lines)
+            {
+                var recipe = Book(name, lines);
+                recipe.SourceAttribution = book;
+                recipe.RecipeSteps = new List<RecipeStepEntity> { new() { StepNumber = 1, Description = method } };
+                return recipe;
+            }
+            var sauce = Named("HARD SAUCE", "Beat it light and set it on ice.", (c.Coconut, "1 cup chopped nut meats"), (c.Raisins, "1 cup raisins"));
+            var raisins = Named("Stewed Raisins", "Stew the raisins until plump and serve with hard sauce.", (c.Raisins, "2 cups raisins"));
+            db.Recipes.AddRange(sauce, raisins);
+            await db.SaveChangesAsync();
+            await DefaultRestrictionCriteria.EnsureAsync(db);
+            await new DietGateStoreBuilder().RunAsync(db);
+            var before = await FingerprintAsync(db);
+
+            var unknown = await Recheck(db).RelinkNutMeatsAsync(apply: true, acceptTypes: new[] { "Cocoanut Allergy" });
+            (unknown.Applied, unknown.Stamp).Should().Be((false, (DateTime?)null));
+            unknown.Problem.Should().Contain("Cocoanut Allergy", "a name that is no restriction type accepts nothing");
+
+            var other = await Recheck(db).RelinkNutMeatsAsync(acceptTypes: new[] { "Milk Allergy" });
+            (other.AcceptedPairs, other.RefusedPairs).Should().Be((0, other.SideEffects!.Pairs));
+            other.Refused.Should().OnlyContain(p => p.Type == "Coconut Allergy");
+            other.Problem.Should().Contain("not accepted");
+
+            var dry = await Recheck(db).RelinkNutMeatsAsync(acceptTypes: new[] { "Coconut Allergy" });
+            dry.SideEffects!.Pairs.Should().BeGreaterThan(0);
+            (dry.AcceptedPairs, dry.RefusedPairs, dry.Problem).Should().Be((dry.SideEffects.Pairs, 0, (string?)null), "staging checkpoint 16, B4: the lead accepted Coconut Allergy on the recipes that refer to a moved recipe");
+            dry.Accepted.Should().OnlyContain(p => p.RecipeId == raisins.Id && p.Type == "Coconut Allergy" && p.ThroughReferral);
+            dry.AcceptedTypes.Should().Equal("Coconut Allergy");
+            dry.PlanSignature.Should().NotBeNullOrEmpty().And.NotBe(other.PlanSignature, "the accepted types are signed into the plan");
+
+            var unsigned = await Recheck(db).RelinkNutMeatsAsync(apply: true, acceptTypes: new[] { "Coconut Allergy" });
+            (unsigned.Applied, unsigned.Stamp).Should().Be((false, (DateTime?)null));
+            unsigned.Problem.Should().Contain("planSignature");
+            var wrong = await Recheck(db).RelinkNutMeatsAsync(apply: true, acceptTypes: new[] { "Coconut Allergy" }, planSignature: other.PlanSignature);
+            (wrong.Applied, wrong.Stamp).Should().Be((false, (DateTime?)null));
+            (await FingerprintAsync(db)).Should().Be(before, "nothing is applied without the plan the dry run signed");
+
+            var run = await Recheck(db).RelinkNutMeatsAsync(apply: true, acceptTypes: new[] { "Coconut Allergy" }, planSignature: dry.PlanSignature);
+            run.Problem.Should().BeNull();
+            (run.Applied, run.LinesMoved, run.AcceptedPairs, run.PlanSignature).Should().Be((true, 1, dry.AcceptedPairs, dry.PlanSignature));
+            var header = await db.AuditLogEntries.AsNoTracking().SingleAsync(a => a.EntityType == LinkRecheckService.EntityType && a.ChangeType == LinkRecheckService.RunChangeType && a.PropertyName == LinkRecheckService.NutMeatsRun);
+            var summary = LaneJournal.Read<Nom.Orch.Models.Curation.LinkRecheckRunSummary>(header.NewValue)!;
+            (summary.AcceptedTypes, summary.AcceptedPairs, summary.PlanSignature).Should().BeEquivalentTo((new List<string> { "Coconut Allergy" }, dry.AcceptedPairs, dry.PlanSignature), "the journal keeps what was accepted");
+        }
+
+        [Fact]
+        public async Task An_accepted_type_never_lets_a_pair_of_another_type_through()
+        {
+            await using var db = DietContext();
+            db.Set<ReferenceEntity>().Add(new ReferenceEntity { Id = MilkAllergy + 1, Name = "Coconut Allergy", RestrictionKind = RestrictionKinds.Allergy });
+            var c = await StoreWorldAsync(db);
+            var glonked = new IngredientEntity { Name = "glonked cloves", CurationStatusId = (long)CurationStatusEnum.NonCurated };
+            db.Ingredients.Add(glonked);
+            await db.SaveChangesAsync();
+            var pears = Book("Spiced Pears", (glonked, "4 glonked cloves"), (c.Raisins, "1 cup raisins"));
+            db.Recipes.AddRange(Book("Nut Fudge", (c.Coconut, "1 cup glonked nut meats")), pears);
+            await db.SaveChangesAsync();
+            await DefaultRestrictionCriteria.EnsureAsync(db);
+            await new DietGateStoreBuilder().RunAsync(db);
+            var before = await FingerprintAsync(db);
+
+            var dry = await Recheck(db).RelinkNutMeatsAsync(acceptTypes: new[] { "Coconut Allergy" });
+            dry.RefusedPairs.Should().BeGreaterThan(0);
+            dry.Refused.Should().Contain(p => p.RecipeId == pears.Id && p.Type == "Milk Allergy");
+            dry.Accepted.Should().NotContain(p => p.Type != "Coconut Allergy");
+            dry.Problem.Should().Contain("not accepted");
+
+            var run = await Recheck(db).RelinkNutMeatsAsync(apply: true, acceptTypes: new[] { "Coconut Allergy" }, planSignature: dry.PlanSignature);
+            (run.Applied, run.Stamp).Should().Be((false, (DateTime?)null));
+            (await FingerprintAsync(db)).Should().Be(before, "any type the operator did not list still refuses the run");
+        }
+
+        [Fact]
+        public async Task An_accepted_type_never_lets_a_direct_pair_on_a_recipe_outside_the_moved_lines_through()
+        {
+            await using var db = DietContext();
+            db.Set<ReferenceEntity>().Add(new ReferenceEntity { Id = MilkAllergy + 1, Name = "Coconut Allergy", RestrictionKind = RestrictionKinds.Allergy });
+            var c = await StoreWorldAsync(db);
+            var glonked = new IngredientEntity { Name = "glonked cloves", CurationStatusId = (long)CurationStatusEnum.NonCurated };
+            db.Ingredients.Add(glonked);
+            await db.SaveChangesAsync();
+            var pears = Book("Spiced Pears", (glonked, "4 glonked cloves"), (c.Raisins, "1 cup raisins"));
+            db.Recipes.AddRange(Book("Nut Fudge", (c.Coconut, "1 cup glonked nut meats")), pears);
+            await db.SaveChangesAsync();
+            await DefaultRestrictionCriteria.EnsureAsync(db);
+            await new DietGateStoreBuilder().RunAsync(db);
+            var before = await FingerprintAsync(db);
+
+            var dry = await Recheck(db).RelinkNutMeatsAsync(acceptTypes: new[] { "Coconut Allergy" });
+            dry.SideEffects!.All.Should().Contain(p => p.RecipeId == pears.Id && p.Type == "Coconut Allergy" && !p.ThroughReferral, "the alias teaches every set the word the pears' line holds");
+            dry.Refused.Should().Contain(p => p.RecipeId == pears.Id && p.Type == "Coconut Allergy", "the lead accepted Coconut Allergy only on the recipes that refer to a moved recipe");
+            (dry.AcceptedPairs, dry.Accepted.Count).Should().Be((0, 0), "no pair here comes through a referral to a moved recipe");
+            dry.Problem.Should().Contain("not accepted");
+
+            var run = await Recheck(db).RelinkNutMeatsAsync(apply: true, acceptTypes: new[] { "Coconut Allergy" }, planSignature: dry.PlanSignature);
+            (run.Applied, run.Stamp).Should().Be((false, (DateTime?)null));
+            (await FingerprintAsync(db)).Should().Be(before);
+        }
+
+        [Fact]
         public async Task The_side_effect_check_reads_a_rename_and_writes_nothing()
         {
             await using var db = DietContext();

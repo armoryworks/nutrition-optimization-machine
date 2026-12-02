@@ -1,11 +1,11 @@
 {
   "version": "link-recheck/9",
-  "decisionSignature": "995b4e6eb4e775d4",
+  "decisionSignature": "af3ee47d0991c490",
   "caseSet": "2b8b9c15d874aa03",
   "rows": 1071,
   "bar": 0.95,
   "minimum": 40,
-  "scoredAtUtc": "2026-12-01T18:16:48.016234Z",
+  "scoredAtUtc": "2026-12-02T17:12:44.0862483Z",
   "classes": [
     {
       "class": "alcohol",

@@ -56,6 +56,10 @@ namespace Nom.Orch.Services.Support
 
         /// <summary>The first pairs, by type and recipe, those through a referral last.</summary>
         public List<DietSideEffectPair> Sample { get; set; } = new();
+
+        /// <summary>Every pair, by type and recipe, those through a referral last: what a step signs and splits by the types an operator accepts.</summary>
+        [System.Text.Json.Serialization.JsonIgnore]
+        public List<DietSideEffectPair> All { get; set; } = new();
     }
 
     public sealed partial class DietGateStoreBuilder
@@ -203,9 +207,10 @@ namespace Nom.Orch.Services.Support
             result.ThroughReferral = pairs.Count - outside.Count;
             result.ByType = pairs.GroupBy(p => p.Type, StringComparer.Ordinal).OrderBy(g => g.Key, StringComparer.Ordinal).ToDictionary(g => g.Key, g => g.Select(p => p.RecipeId).Distinct().Count(), StringComparer.Ordinal);
             result.ApprovedRecipes = pairs.Where(p => p.Approved).Select(p => p.RecipeId).Distinct().Count();
-            result.Sample = outside.OrderBy(p => p.Type, StringComparer.Ordinal).ThenBy(p => p.RecipeId).ThenBy(p => p.MinimumSeverity)
-                .Concat(pairs.Where(p => p.ThroughReferral).OrderBy(p => p.Type, StringComparer.Ordinal).ThenBy(p => p.RecipeId))
-                .Take(DietSideEffects.SampleSize).ToList();
+            result.All = outside.OrderBy(p => p.Type, StringComparer.Ordinal).ThenBy(p => p.RecipeId).ThenBy(p => p.MinimumSeverity)
+                .Concat(pairs.Where(p => p.ThroughReferral).OrderBy(p => p.Type, StringComparer.Ordinal).ThenBy(p => p.RecipeId).ThenBy(p => p.MinimumSeverity))
+                .ToList();
+            result.Sample = result.All.Take(DietSideEffects.SampleSize).ToList();
             return result;
         }
 

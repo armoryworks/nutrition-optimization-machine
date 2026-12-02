@@ -694,11 +694,8 @@ quote. Both now read one definition, `WordingInUse` (`Nom.Orch/Services/Support/
   replaces. It takes `maxTexts` wordings a call (default 2,000) in key order after the cursor `after`; the answer gives
   `texts`, `remaining` and `next` (null on the last batch). It cannot be undone: the apply needs `backupTaken=true` and
   the `planSignature` of the batch's own dry run with the same `after`. Food words stay ("dairy-free milk", "vegan
-  pesto": the scan counts them `keptFoodWords`), as does a reason that quotes a catalog food's name. On a database purged
-  with this build the sweep finds what no purge was ever asked to take: wordings of lines a rebuild or a split rewrote
-  and of public-domain books, left in deleted foods, deleted proposals and aliases. On the checkpoint 15 copy (read
-  only, 2026-12-02) 3,902 distinct texts are free wordings; a little under half of their rows stand in a purged recipe's line, the rest are of
-  this other kind.
+  pesto": the scan counts them `keptFoodWords`), as does a reason that quotes a catalog food's name. Its reach was
+  restricted at checkpoint 16 to the wordings of purged recipes: see the next paragraph.
 - **An applied link's undo after a purge** (A8): see `food-catalog-ingestion.md`; a purged line counts as purged
   (`skippedPurged`), never as moved, and the rest of the link is taken back by default.
 - **Vacuum after a purge or a sweep** (A9). Vacuum the touched tables one at a time, and `plan."DietRecipeFlag"` with
@@ -707,9 +704,68 @@ quote. Both now read one definition, `WordingInUse` (`Nom.Orch/Services/Support/
   shared memory segment ... No space left on device". The other tables take `VACUUM (ANALYZE)`. The purge's food
   renames go through the diet store's write log: on the checkpoint 15 copy `plan."DietGateWrite"` grew from under 40 MB
   to 507 MB with 0 live rows after the 8,990 recipes; it is dead space the next vacuum of that table returns to its free
-  map, not a backlog (check `SELECT count(*) FROM plan."DietGateWrite"` is 0 after the next changes cycle). The full list
+  map (check `SELECT count(*) FROM plan."DietGateWrite"` is 0 after the next changes cycle). Checkpoint 16 found it is a
+  backlog too: see "The write log after a purge" below. The full list
   for after a purge: the 15 tables of checkpoint 14 plus `recipe."DishGroup"`, `recipe."IngredientDietFreeze"`,
-  `plan."DietFoodFact"`, `plan."DietRecipeFlag"` (with `PARALLEL 0`) and `plan."DietGateWrite"`.
+  `recipe."RecipePurgeWording"`, `plan."DietFoodFact"`, `plan."DietRecipeFlag"` (with `PARALLEL 0`) and
+  `plan."DietGateWrite"`.
+
+**The sweep's reach: only the wordings of purged recipes (staging checkpoint 16, B7, B8, B9; lead decision 2 of 2026-12-02).**
+
+Checkpoint 16 broke the sweep's plan down by origin on a copy of production purged by v0.3.143: of 2,050 free wordings,
+234 were earlier versions of the purged recipes' lines and 4 were left by the purge itself; 1,751 never belonged to a
+purged recipe (1,106 earlier versions of live recipes' lines, 637 fragments no line, document or journal held, 8 found
+only in a live recipe's source document); 61 were USDA descriptions (B7). Deleting the 1,751 goes beyond what the owner
+approved (the recipes of forbidden and permission-needed sources), so the lead restricted the sweep.
+
+- **The purge records its recipes' wordings** (`recipe."RecipePurgeWording"`, target of the same name). Before it deletes a
+  batch, the purge records the key (`WordingFinder.Key`: the words, lower case, one space between) of every line of the
+  batch's recipes, as written and normalized (kind `line`), and of every earlier version of a line their journals hold,
+  read before the journals go (kind `earlier`): a rebuild's old and new rows (`recipe."RecipeReprocessJournal"`), a split's
+  or an unfold's line journal (`audit."AuditLogEntry"`, entity `RecipeIngredient`) and a line guard hold's line. A row keeps
+  the SHA-256 of the key, the kind, the first recipe and the purge run; never the text. One row per key (unique index on
+  `KeyHash`). The rows count in the batch's targets and its `planSignature`, so the dry run equals the apply.
+- **The sweep takes a free wording only when it can prove its origin**: its key is recorded by a purge (`a purged
+  recipe's line`, `an earlier version of a purged recipe's line`), it is a name a purge gave a food (a frozen name's
+  `AsName`, or the name of a food with a `RecipePurgeFood` or `RecipePurgeFoodName` "renamed" journal row: `a name a purge
+  gave`), or it holds a purge's own placeholder (`a remnant of a purged quote`). The answer gives `byOrigin` for the batch
+  and `leftUnrecorded`: the free wordings it leaves because nothing proves they came from a purged recipe. Earlier
+  versions of live recipes' lines, fragments no recipe held, text found only in live recipes' source documents and
+  catalog names are never swept. Everything else is as before: the same plan, targets, scan and journal under a run of
+  kind `sweep`, a batch a call, the apply only with `backupTaken=true` and its own dry run's `planSignature`.
+- **On a database a previous build already purged** (staging copies purged by v0.3.142 or v0.3.143; production has not
+  been purged) no wording was recorded and the journals that held earlier versions are deleted: a purge hashed every
+  journal value of its recipes whole, and a split's or an unfold's value is JSON, so its hash proves no single line. There
+  the sweep can still prove and take only what the purge itself left: the names it gave by food words (with
+  "four-ounce bittersweet chocolate bars", B8) and the quotes around its placeholders (the re-check example of B8). The
+  earlier versions of the purged recipes' lines (234 on checkpoint 16's copy) it cannot tell from the 1,751 of other
+  origin, so it leaves all of them, counted in `leftUnrecorded`. Only the pre-purge backup tells them apart; rather than
+  carry that source wording around in a file, those rows stay (they are dead rows: deleted foods with no line, deleted or
+  applied proposals' keys, aliases no line uses; the diet gate's readings of them stand).
+- **Catalog text is never a wording (B7).** The catalog merges of 2026-11-13 and 11-17 kept a merged-away USDA food's
+  description as an alias of the food kept, with source context `retired:<old id>`, and named the deleted food
+  `<description> (deleted #<id>)`. A deleted catalog food's name (a USDA food or a curated one) is now a catalog name in
+  the one definition (`WordingInUse.CatalogNamesOf`, deleted foods included), and an alias whose context is `retired:` and
+  the id of a catalog food is catalog text like the USDA description: no whole place yields it
+  (`WordingPlaces.AliasNamesOf`, `CatalogRetiredContextsOf`), and neither a purge nor a sweep deletes it (the scan counts
+  it `keptCatalogName`). A `retired:` alias of a food named from a line stays a wording's place, as before.
+- **What a purge leaves of an amount (B8).** A name a purge gives by food words leaves out a measure joined to its number
+  by a hyphen ("four-ounce", "1-pound") and the words of size or care that stood right before a measure it leaves out
+  ("healthy pinch sea salt" becomes "sea salt", no longer "healthy sea salt"); words joined by a hyphen are one word when
+  the purge reads grammar, so "half-and-half" is food words. A link re-check decision's example lines are whole lines: an
+  example a purged wording stands in is replaced whole by the placeholder, so no amount or price of the purged line stays
+  around it (`19 oz. frozen (purged ...)* ($2.98)` on checkpoint 16's copy).
+- **No undo.** Neither the purge nor the sweep has an undo. Both journal every food, alias and proposal they rewrite, but
+  the journal keeps hashes, not the text, and nothing puts the text back: the only way back is the database backup taken
+  before the apply. That is why each apply needs `backupTaken=true` and its own dry run's `planSignature`.
+
+**The write log after a purge (staging checkpoint 16, B9).** The purge's food renames and alias deletions are written to
+the diet store's write log by the store's triggers. After the purge of the 8,990 retired recipes on checkpoint 16's copy,
+`plan."DietGateWrite"` held 7.2 million rows (about 2 GB). The store consumes the log `DietGateStoreBuilder.WriteBatch`
+(500,000) rows a cycle; the first cycles ran about 15 minutes without consuming ("0 decided", rows held by a food write
+released unread), then the log drained in about 12 minutes; no diet row moved. Before the vacuum and before any size
+figure, the operator waits until `SELECT count(*) FROM plan."DietGateWrite"` answers 0, then vacuums one table at a time,
+`plan."DietRecipeFlag"` and `plan."DietGateWrite"` with `VACUUM (ANALYZE, PARALLEL 0)`.
 
 Cost: the plan reads every line, catalog name, food, alias, proposal, lane decision and food, alias or proposal journal
 row once per call (on the checkpoint 13 copy 837,375 lines, 288,842 foods, 240,724 proposals, 121,651 journal rows and

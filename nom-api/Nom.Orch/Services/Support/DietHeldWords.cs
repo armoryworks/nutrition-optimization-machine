@@ -22,16 +22,35 @@ namespace Nom.Orch.Services.Support
     /// of which type's patterns name the dish. A recipe whose lines give the dish's flour (or the egg and milk of a custard) makes the
     /// dish itself and is read by its own lines. A type holds a word when its criteria read one of the word's classes
     /// (<see cref="BrandedConsensus.Reads"/>); a member type whose criteria read no class holds what its nearest group type
-    /// reads (Walnut Allergy what Tree Nut Allergy reads). The file and the reading are part of <see cref="DietGateStore.Version"/>.
+    /// reads (Walnut Allergy what Tree Nut Allergy reads). A contents row is a food whose contents its name does not tell
+    /// (staging checkpoint 16, B3 and B5, and the lead's decision 4 of 2026-12-02, seventh: brandy, rum, wine, mead, grape
+    /// juice and prepared mustard for the sulfite types, Worcestershire sauce and home or brewer's yeast for the gluten types,
+    /// unnamed sweetmeats, the period "ground-nuts"), held in a line, a food's name and a book recipe's title whatever members
+    /// they name besides, unless one of its clearing words stands beside the word ("active dry yeast"). A kin row is a food of a group
+    /// type's class that no member type is (the sixth note: crayfish, langoustine), held for the member types whose criteria
+    /// read one of its member foods (a shrimp, a crab or a lobster: the crustacean members), never the molluscs.
+    /// The file and the reading are part of <see cref="DietGateStore.Version"/>.
     /// </summary>
     public static class DietHeldWords
     {
-        public const string Version = "held-words/2";
+        public const string Version = "held-words/3";
         public const string Resource = "Nom.Orch.Contents.diet-held-words.tsv";
 
         public const string GroupKind = "group";
         public const string ProductKind = "product";
         public const string DishKind = "dish";
+
+        /// <summary>A food whose contents for its classes its name does not tell (brandy and rum for the sulfite types, Worcestershire sauce and home yeast for the gluten types, unnamed sweetmeats): held in every text that names it, whatever members the text names besides, unless one of the row's clearing words stands beside the word ("active dry yeast", "a cake of yeast"); a word that ends in y is named in its plural and as a participle too ("brandies", "brandied peaches").</summary>
+        public const string ContentsKind = "contents";
+
+        /// <summary>A food of a group type's class that is no member type of it (crayfish, langoustine): held for every member type whose criteria read one of the row's member foods (the crustacean members: a shrimp, a crab or a lobster), whatever members the text names besides.</summary>
+        public const string KinKind = "kin";
+
+        /// <summary>The prefix of the key a kin row holds by (<see cref="KinKey"/>), kept apart from the classes of the vocabulary.</summary>
+        public const string KinPrefix = "kin:";
+
+        /// <summary>The key a set holds a kin row's word by: the set's held classes carry it when the set is one of the row's members.</summary>
+        public static string KinKey(string word) => KinPrefix + word;
 
         /// <summary>A value of <see cref="Row.Made"/>: a line names a flour or a meal in the measure a dish is made of (<see cref="DietRecipeText.NamesFlour"/>).</summary>
         public const string MadeOfFlour = "flour";
@@ -42,7 +61,7 @@ namespace Nom.Orch.Services.Support
         /// <summary>A value of <see cref="Row.Made"/>: a line names a milk or a cream (<see cref="DietRecipeText.NamesMilk"/>).</summary>
         public const string MadeOfMilk = "milk";
 
-        /// <summary>One row of the file: the word, its kind, the vocabulary classes it holds, what the lines must all name for the recipe to make a dish (empty for a group word or a product), and its source.</summary>
+        /// <summary>One row of the file: the word, its kind, the vocabulary classes it holds, its made column (for a dish what the lines must all name for the recipe to make it, for a kin row its member foods, for a contents row its clearing words; empty for a group word or a product), and its source.</summary>
         public sealed record Row(string Word, string Kind, IReadOnlyList<string> Classes, IReadOnlyList<string> Made, string Source);
 
         /// <summary>A group word or a product a text names, and whether it stands in an open list ("or other sea food").</summary>
@@ -64,7 +83,7 @@ namespace Nom.Orch.Services.Support
 
         private static readonly Lazy<string> SignatureOf = new(() => Version + ":" + DietTextSignature.Of(typeof(DietHeldWords).Assembly, Resource));
 
-        /// <summary>Reads the file: the header names the columns; every row has a kind, at least one class of the vocabulary, a source, and, for a dish alone, what makes it (a list of flour, egg and milk); a word stands once.</summary>
+        /// <summary>Reads the file: the header names the columns; every row has a kind, at least one class of the vocabulary, a source, and a made column of its kind (for a dish what makes it, a list of flour, egg and milk; for a kin row its member foods, at least one; for a contents row its clearing words, if any; none for a group word or a product); a word stands once.</summary>
         public static IReadOnlyList<Row> Parse(string text)
         {
             var rows = new List<Row>();
@@ -88,9 +107,16 @@ namespace Nom.Orch.Services.Support
                 var made = cells[3].Trim() is "" or "-" ? new List<string>() : cells[3].Split('|').Select(c => c.Trim()).ToList();
                 var source = cells[4].Trim();
                 if (word.Length == 0) throw new InvalidDataException("diet-held-words.tsv: a row has no word");
-                if (kind is not (GroupKind or ProductKind or DishKind)) throw new InvalidDataException($"diet-held-words.tsv: {kind} is no kind ({word})");
+                if (kind is not (GroupKind or ProductKind or DishKind or ContentsKind or KinKind)) throw new InvalidDataException($"diet-held-words.tsv: {kind} is no kind ({word})");
                 if (held.Count == 0 || held.Any(c => !classes.Contains(c))) throw new InvalidDataException($"diet-held-words.tsv: {cells[2]} is no list of classes of the vocabulary ({word})");
-                if ((kind == DishKind) != (made.Count > 0) || made.Any(m => m is not (MadeOfFlour or MadeOfEgg or MadeOfMilk)) || made.Distinct().Count() != made.Count) throw new InvalidDataException($"diet-held-words.tsv: {word} ({kind}) cannot be made of {cells[3]}");
+                var madeFits = kind switch
+                {
+                    DishKind => made.Count > 0 && made.All(m => m is MadeOfFlour or MadeOfEgg or MadeOfMilk),
+                    KinKind => made.Count > 0 && made.All(m => m.Length > 0),
+                    ContentsKind => made.All(m => m.Length > 0),
+                    _ => made.Count == 0,
+                };
+                if (!madeFits || made.Distinct().Count() != made.Count) throw new InvalidDataException($"diet-held-words.tsv: {word} ({kind}) cannot be made of {cells[3]}");
                 if (source.Length == 0 || source == "-") throw new InvalidDataException($"diet-held-words.tsv: {word} cites no source");
                 if (!seen.Add(word)) throw new InvalidDataException($"diet-held-words.tsv: {word} stands twice");
                 rows.Add(new Row(word, kind, held, made, source));
@@ -98,17 +124,42 @@ namespace Nom.Orch.Services.Support
             return rows;
         }
 
-        private static Regex Pattern(string word) =>
-            new(@"(?<![\p{L}])" + string.Join(@"[\s-]+", word.Split(' ', StringSplitOptions.RemoveEmptyEntries).Select(Regex.Escape)) + @"(?:e?s)?(?![\p{L}])", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled);
+        private static Regex Pattern(string word)
+        {
+            var parts = word.Split(' ', StringSplitOptions.RemoveEmptyEntries).Select(Regex.Escape).ToArray();
+            var last = parts[^1];
+            var ending = @"(?:e?s)?";
+            if (last.Length > 2 && last[^1] == 'y' && !"aeiou".Contains(last[^2]))
+            {
+                parts[^1] = last[..^1];
+                ending = @"(?:ys?|ies|ied)";
+            }
+            return new(@"(?<![\p{L}])" + string.Join(@"[\s-]+", parts) + ending + @"(?![\p{L}])", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled);
+        }
 
         private static readonly Lazy<(Row Row, Regex Pattern)[]> Named = new(() => All.Where(r => r.Kind != DishKind).Select(r => (r, Pattern(r.Word))).ToArray());
+
+        private static readonly Lazy<Dictionary<string, (Regex Before, Regex After)>> Clearing = new(() => All.Where(r => r.Kind == ContentsKind && r.Made.Count > 0)
+            .ToDictionary(r => r.Word, r =>
+            {
+                var words = @"(?:" + string.Join("|", r.Made.Select(Regex.Escape)) + @")(?:e?s)?";
+                return (new Regex(@"(?<![\p{L}])" + words + @"(?:[\s-]+of)?(?:[\s-]+[\p{L}'’]+)?[\s-]+$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled),
+                    new Regex(@"^[\s,-]*" + words + @"(?![\p{L}])", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled));
+            }, StringComparer.Ordinal));
+
+        private static bool NamedIn(Regex pattern, string folded, (Regex Before, Regex After)? clear) =>
+            clear is not { } c ? pattern.IsMatch(folded)
+                : pattern.Matches(folded).Any(m => !c.Before.IsMatch(folded[..m.Index]) && !c.After.IsMatch(folded[(m.Index + m.Length)..]));
+
+        /// <summary>Whether a row is read in a text whatever members it names besides: a contents row, a kin row and a product.</summary>
+        public static bool HeldWhateverNamed(Row row) => row.Kind is ProductKind or ContentsKind or KinKind;
 
         private static readonly Lazy<Dictionary<string, Row>> Dishes = new(() => All.Where(r => r.Kind == DishKind).ToDictionary(r => DietFoodWords.Normal(r.Word), StringComparer.Ordinal));
 
         /// <summary>The classes a dish word of the file holds; empty for a word that is no dish of it.</summary>
         public static IReadOnlyList<string> DishClasses(string word) => Dishes.Value.TryGetValue(word, out var row) ? row.Classes : Array.Empty<string>();
 
-        /// <summary>The group words and products of the file a text names, each once, with whether it stands in an open list (<see cref="DietRecipeText.OpenTails"/>, <see cref="DietRecipeText.OpenList"/>).</summary>
+        /// <summary>The group words, products, contents and kin rows of the file a text names, each once, with whether it stands in an open list (<see cref="DietRecipeText.OpenTails"/>, <see cref="DietRecipeText.OpenList"/>); a contents row is named where the text names its word without one of its clearing words beside it ("a gill of yeast", "1/2 cup liquid yeast or 1/2 yeast cake"; never "1 cake of compressed yeast").</summary>
         public static IReadOnlyList<Hit> InText(string? text)
         {
             if (string.IsNullOrWhiteSpace(text)) return Array.Empty<Hit>();
@@ -117,7 +168,7 @@ namespace Nom.Orch.Services.Support
             IReadOnlyList<string>? tails = null;
             foreach (var (row, pattern) in Named.Value)
             {
-                if (!pattern.IsMatch(folded)) continue;
+                if (!NamedIn(pattern, folded, Clearing.Value.TryGetValue(row.Word, out var clear) ? clear : null)) continue;
                 tails ??= DietRecipeText.OpenTails(folded);
                 (hits ??= new List<Hit>()).Add(new Hit(row, DietRecipeText.OpenList(folded) || tails.Any(pattern.IsMatch)));
             }

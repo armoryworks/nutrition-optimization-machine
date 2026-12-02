@@ -766,3 +766,21 @@ names and moves laid over the catalog (`DietGateStoreBuilder.SideEffectsAsync`).
 the apply writes nothing and `problem` says why; the operator stops. The same answer comes with every re-check set's dry run
 that is no lane run and with the catalog-name check's dry run.
 
+**An operator's acceptance by type (staging checkpoint 16, B4; lead decision 3 of 2026-12-02).** On production's data the
+run moves one pair outside its lines: Coconut Allergy on 95572 Nut Bread Sandwiches, a book recipe that refers to the nut
+bread whose nut meats leave the coconut. The lead accepted exactly that (Coconut Allergy, on the moved recipes and the
+recipes that refer to them); every other type stays a stop. The operator gives the acceptance as an explicit list of
+restriction types, `acceptTypes` (repeat it for more than one: `acceptTypes=Coconut Allergy`). The answer then lists
+the side-effect pairs apart: `acceptedPairs` and `accepted` (pairs of a listed type on a recipe that changes only
+through a found referral to a moved recipe) and `refusedPairs` and `refused` (every other pair, a pair of a listed type
+on a recipe that changes directly among them), with `acceptedTypes`. Any refused pair still stops the run: `problem` names it and nothing is applied.
+A name that is no restriction type with criteria accepts nothing and refuses the call. The list is signed into the plan:
+the answer's `planSignature` covers the target, every wording group with its lines, the accepted types and every
+side-effect pair, and an apply with `acceptTypes` needs the `planSignature` of its own dry run (same `acceptTypes`); a
+plan that changed since, or an apply without the signature, writes nothing. The run's journal header keeps
+`acceptedTypes`, `acceptedPairs` and `planSignature`. Without `acceptTypes` the run behaves as before: any pair stops it.
+
+Operator steps: `POST link-recheck/nut-meats?apply=false&sampleSize=200&acceptTypes=Coconut Allergy`; expect `refusedPairs`
+0 and `accepted` only Coconut Allergy pairs (on checkpoint 16's copy, 1: 95572, through a referral); read the accepted
+recipes for coconut; then the same call with `apply=true&planSignature=<the dry run's>`. On any refused pair, stop.
+

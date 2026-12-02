@@ -25,7 +25,7 @@ namespace Nom.Orch.Services.Support
     /// </summary>
     public static class DietRecipeText
     {
-        public const string Version = "recipe-text/14";
+        public const string Version = "recipe-text/15";
 
         /// <summary>The terms the method is not read for: words a method uses as a verb, a shape, a meat's juices or a word for what a line already names more often than as the food ("roll it in a cloth", "make into little flat cakes", "the pig's own gravy", "a smooth batter of rice", "a dough of peanut butter", "mix the nuts" of walnut meats).</summary>
         public static readonly IReadOnlyList<string> MethodSkips = new[] { "roll", "cake", "gravy", "batter", "dough", "paste", "nut", "sandwich" };
@@ -356,6 +356,34 @@ namespace Nom.Orch.Services.Support
         private static readonly Regex OtherTail = new(@"(?:(?:,|(?<![\p{L}])or|(?<![\p{L}])and|&)\s*(?:any\s+|some\s+)?|(?<![\p{L}])any\s+)other\s+(?:kinds?\s+of\s+|sorts?\s+of\s+)?(?<tail>[^,;:.()]+)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled);
 
         private static readonly Regex OpenListWord = new(@"(?<![\p{L}])(?:etc|et\s+cetera|and\s+the\s+like|or\s+the\s+like|and\s+so\s+(?:on|forth))(?![\p{L}])", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled);
+
+        private static readonly Regex ExampleWord = new(@"(?<![\p{L}])(?:for\s+instance|for\s+example|such\s+as|e\.\s*g\.)(?![\p{L}])", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled);
+
+        private static readonly Regex OrOther = new(@"(?<![\p{L}])or\s+(?:any\s+|some\s+)?other\s+(?:kinds?\s+of\s+|sorts?\s+of\s+)?(?<tail>[^,;:.()]+)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled);
+
+        private static readonly Regex ExampleSentence = new(@"(?<=[.;])(?<!(?<![\p{L}])(?:\p{L}|oz|lbs?|tsp|tbsp|tbs|pts?|qts?|doz|gal|pkg|viz|approx|cf|no)\.)\s+|\n", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled);
+
+        /// <summary>One place a text names foods as examples: what follows "for instance", "for example", "such as" or "e.g." to the end of its sentence (<see cref="Other"/> false), or, for "or other", "or any other" or "or some other", its sentence with the kind the list leaves open (<see cref="Other"/> true, <see cref="Tail"/> the kind: "nuts" of "almonds or any other nuts").</summary>
+        public sealed record Example(string Text, bool Other, string Tail);
+
+        /// <summary>
+        /// The places a text (split into sentences at a full stop, a semicolon or a line break, never at the full stop of an
+        /// abbreviation: "e.g.", a single letter, "oz.", "lb.", "tsp.") names foods only as examples
+        /// (staging checkpoint 16, B5 and the lead's decision 4 of 2026-12-02, seventh: 96336 Nut Relish, "Different nut
+        /// butters and meals may be combined ... For instance, 2 parts Brazil nuts, 1 part each pine nuts and almonds";
+        /// "almonds or any other nuts"): a member of a group named after "for instance" and the like, or named in a sentence
+        /// whose "or other" leaves the group open, stands for the group's other members too. An "or other" that leaves open
+        /// another kind ("fry in butter, cottolene or other fat") says nothing of the members its sentence names.
+        /// </summary>
+        public static IEnumerable<Example> Examples(string? text)
+        {
+            if (string.IsNullOrWhiteSpace(text)) yield break;
+            foreach (var sentence in ExampleSentence.Split(text))
+            {
+                foreach (Match m in ExampleWord.Matches(sentence)) yield return new Example(sentence[(m.Index + m.Length)..], false, string.Empty);
+                foreach (Match m in OrOther.Matches(sentence)) yield return new Example(sentence, true, m.Groups["tail"].Value.Trim());
+            }
+        }
 
         /// <summary>What a text names after "or other", "and other" or "any other" up to the end of its clause ("lobster, crab, shrimp, other sea food" gives "sea food"; "walnuts, pecans or other nuts" gives "nuts"): the kinds a list leaves open beside the members it names, read alone so a group word there names the members the list does not (lead decision of 2026-12-02 (2)). Empty for none.</summary>
         public static IReadOnlyList<string> OpenTails(string? text) =>

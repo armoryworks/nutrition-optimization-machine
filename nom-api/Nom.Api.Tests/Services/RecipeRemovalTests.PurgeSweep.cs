@@ -21,9 +21,8 @@ namespace Nom.Api.Tests.Services
     /// <summary>
     /// Staging checkpoint 15's findings on the purge, A7 and A8: the plan, the scan and the sweep read one list of places that
     /// can hold a wording (<see cref="WordingPlaces"/>), so a wording a purge left because a line of a later source still held
-    /// it goes with that later purge, and a sweep cleans a database an earlier build purged (deleted foods named by a wording,
-    /// proposals on them and deleted ones, lane decisions, aliases with a word of grammar or a measure, and the names a purge
-    /// gave) by the one definition of a wording in use, a batch a call, its dry run equal to its apply; the names a purge gives
+    /// it goes with that later purge, and a sweep follows the wordings of purged recipes into the same places a batch a call, its
+    /// dry run equal to its apply (its reach: <c>RecipeRemovalTests.SweepReach.cs</c>); the names a purge gives
     /// hold no word of grammar or measure; and an applied link's undo counts the lines a purge took as purged and takes back the
     /// rest by default.
     /// </summary>
@@ -105,7 +104,7 @@ namespace Nom.Api.Tests.Services
         public void A_name_a_purge_gives_by_food_words_holds_no_word_of_grammar_or_measure()
         {
             RecipeRemovalService.NameByFoodWords("coconut or avocado oil").Should().Be("coconut avocado oil");
-            RecipeRemovalService.NameByFoodWords("healthy pinch sea salt").Should().Be("healthy sea salt");
+            RecipeRemovalService.NameByFoodWords("healthy pinch sea salt").Should().Be("sea salt", "staging checkpoint 16, B8: the word of size before a measure goes with it");
             RecipeRemovalService.NameByFoodWords("Zedeight pecan crunch, for the bars").Should().Be("Zedeight pecan crunch");
             RecipeRemovalService.NameByFoodWords("salted peanut butter").Should().Be("salted peanut butter", "food words stay as they are");
             RecipeRemovalService.NameByFoodWords("whole wheat pastry flour").Should().Be("whole wheat pastry flour", "a size or count word the parser reads as a unit also names foods");
@@ -129,7 +128,7 @@ namespace Nom.Api.Tests.Services
         [Fact]
         public void A_measure_that_also_names_a_food_is_an_amount_after_a_word_of_size_or_care()
         {
-            RecipeRemovalService.NameByFoodWords("generous squeeze honey").Should().Be("generous honey");
+            RecipeRemovalService.NameByFoodWords("generous squeeze honey").Should().Be("honey");
             RecipeRemovalService.NameByFoodWords("good sprinkles").Should().Be("good sprinkles", "a measure that ends the phrase is its food");
         }
 
@@ -249,63 +248,6 @@ namespace Nom.Api.Tests.Services
             await db.SaveChangesAsync();
             db.ChangeTracker.Clear();
             return new SweepWorld(dead.Id, deadPick.Id, deletedPick.Id, water.Id, tier.Id, recheck.Id, oil.Id, pesto.Id, keep.Id, 0, curry.Id);
-        }
-
-        [Fact]
-        public async Task A_sweep_cleans_what_an_earlier_purge_left_by_the_one_definition_a_batch_a_call_and_reads_the_diet_gate_as_before()
-        {
-            await using var db = NewContext();
-            var w = await SeedAsync(db);
-            var s = await SeedSweepAsync(db, w);
-            var builder = new DietGateStoreBuilder(() => "a7-before");
-            await builder.RunAsync(db);
-            db.ChangeTracker.Clear();
-            var recipes = new HashSet<long> { s.Curry };
-            var before = await PairsAsync(db, "a7-before", recipes);
-            before.Should().Contain(p => p.Contains($"type {OrAvocadoRef} ") && p.Contains(nameof(DietFlagReason.Food)), "the name the earlier purge gave reads the alternative it kept");
-
-            (await Removal(db).SweepAsync(apply: true, backupTaken: false, Admin)).Refused.Should().Contain("backup");
-            (await Removal(db).SweepAsync(apply: true, backupTaken: true, Admin)).Refused.Should().Contain("planSignature");
-            var first = await Removal(db).SweepAsync(apply: false, backupTaken: false, Admin);
-            first.Texts.Should().BeGreaterThan(0);
-            first.ScanUnproven.Should().Be(0);
-            first.Warning.Should().Be(RecipeRemovalService.SweepWarning);
-            var total = await SweepAllAsync(Removal(db), maxTexts: 2);
-            db.ChangeTracker.Clear();
-            total.Texts.Should().Be(first.Texts, "the batches of two together follow every text the whole sweep follows");
-
-            (await db.Ingredients.IgnoreQueryFilters().SingleAsync(i => i.Id == s.Dead)).Name.Should().StartWith(RecipeRemovalService.PurgedValuePrefix, "staging checkpoint 15, A7: 357 deleted foods kept a purged wording as their name");
-            (await db.FoodCatalogProposals.SingleAsync(p => p.Id == s.DeadPick)).CurrentValue.Should().StartWith(RecipeRemovalService.PurgedValuePrefix);
-            (await db.FoodCatalogProposals.IgnoreQueryFilters().SingleAsync(p => p.Id == s.DeletedPick)).CurrentValue.Should().StartWith(RecipeRemovalService.PurgedValuePrefix, "a deleted proposal is a place too");
-            (await db.IngredientAliases.Where(a => a.IngredientId == s.Water).Select(a => a.AliasName).ToListAsync())
-                .Should().BeEquivalentTo(new[] { "sweepmark keep this, chopped", "sweepmark spring water" }, "an alias with a word of grammar is a wording no line holds; one a live line holds and food words stay");
-            var tier = await db.LaneDecisions.SingleAsync(d => d.Id == s.TierDecision);
-            tier.SignalsJson.Should().BeNull("a wording lane's decision about a wording no line holds is cleared");
-            tier.Subject.Should().StartWith("wording:" + RecipeRemovalService.PurgedValuePrefix);
-            var recheck = await db.LaneDecisions.SingleAsync(d => d.Id == s.RecheckDecision);
-            var signals = LaneJournal.Read<LinkRecheckService.LinkRecheckSignals>(recheck.SignalsJson)!;
-            signals.Examples[0].Should().StartWith(RecipeRemovalService.PurgedValuePrefix);
-            signals.Examples[1].Should().Be("1 cup SWEEPMARK keep this, chopped", "a live line holds it");
-            (recheck.Subject, signals.Wording).Should().Be(($"{w.CatalogFood}:sweepmark vegan pesto", "sweepmark vegan pesto"), "food words may stay");
-            (await db.Ingredients.IgnoreQueryFilters().SingleAsync(i => i.Id == s.Pesto)).Name.Should().Be("SWEEPMARK vegan pesto");
-            (await db.Ingredients.IgnoreQueryFilters().SingleAsync(i => i.Id == s.Keep)).Name.Should().Be("SWEEPMARK keep this, chopped", "a live line holds its name");
-
-            var oil = await db.Ingredients.SingleAsync(i => i.Id == s.Oil);
-            oil.Name.Should().StartWith("SWEEPMARK coconut").And.NotContain(" or ", "the name the earlier purge gave held a word of grammar");
-            var freezes = await db.IngredientDietFreezes.Where(f => f.IngredientId == s.Oil).ToListAsync();
-            freezes.Should().ContainSingle().Which.AsName.Should().Be(oil.Name, "the row of the name it replaces goes; the new row carries its reading");
-            (await db.AuditLogEntries.CountAsync(a => a.EntityId == s.Oil && a.ChangeType == RecipeRemovalService.PurgeFoodNameChangeType)).Should().Be(1);
-            (await db.RecipeRemovalRuns.Where(r => r.Kind == RecipeRemovalService.SweepKind).CountAsync(r => r.FinishedAtUtc != null)).Should().BeGreaterThan(1, "one run a batch");
-
-            await builder.RunAsync(db);
-            db.ChangeTracker.Clear();
-            (await PairsAsync(db, "a7-before", recipes)).Should().Equal(before, "a sweep changes no (type, recipe) pair, read by the build that was running");
-            await new DietGateStoreBuilder(() => "a7-after").RunAsync(db);
-            db.ChangeTracker.Clear();
-            (await PairsAsync(db, "a7-after", recipes)).Should().Equal(before, "and a build from nothing reads them the same");
-
-            var again = await Removal(db).SweepAsync(apply: false, backupTaken: false, Admin);
-            (again.Texts, again.Next).Should().Be((0, (string?)null), "nothing is left to sweep");
         }
 
         [Fact]

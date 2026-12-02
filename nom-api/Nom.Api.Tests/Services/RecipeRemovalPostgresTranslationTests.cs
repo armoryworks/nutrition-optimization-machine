@@ -133,5 +133,26 @@ namespace Nom.Api.Tests.Services
             frozenNow.Should().Contain("\"AsName\"").And.Contain("\"Ingredient\"").And.NotContain("\"IsDeleted\" = FALSE", "a deleted food's name rows are read too");
             purged.Should().Contain("\"PurgedAtUtc\"");
         }
+
+        [Fact]
+        public void The_reads_of_the_sweeps_reach_and_of_catalog_text_translate()
+        {
+            using var db = Postgres();
+            var hashes = new List<string> { "ab" };
+            var recorded = db.RecipePurgeWordings.AsNoTracking().Where(w => hashes.Contains(w.KeyHash)).Select(w => new { w.KeyHash, w.Kind }).ToQueryString();
+            var renamed = RecipeRemovalService.PurgeRenamedFoodsOf(db).ToQueryString();
+            var journals = RecipeRemovalService.LineJournalRowsOf(db, new List<long> { 1 }).Select(a => new { a.EntityId, a.PropertyName, a.OldValue, a.NewValue }).ToQueryString();
+            var contexts = Nom.Orch.Services.Support.WordingPlaces.CatalogRetiredContextsOf(db).ToQueryString();
+            var aliases = Nom.Orch.Services.Support.WordingPlaces.AliasNamesOf(db).ToQueryString();
+            var catalog = Nom.Orch.Services.Support.WordingInUse.CatalogNamesOf(db).ToQueryString();
+            foreach (var sql in new[] { recorded, renamed, journals, contexts, aliases, catalog }) _output.WriteLine(sql);
+
+            recorded.Should().Contain("\"RecipePurgeWording\"").And.Contain("\"KeyHash\"");
+            renamed.Should().Contain("EXISTS").And.Contain("\"AuditLogEntry\"").And.NotContain("\"IsDeleted\" = FALSE");
+            journals.Should().Contain("\"EntityType\"").And.Contain("\"ChangeType\"");
+            contexts.Should().Contain("'retired:'").And.Contain("\"FdcId\"").And.NotContain("\"IsDeleted\" = FALSE", "a merged-away catalog food is deleted");
+            aliases.Should().Contain("\"SourceContext\"").And.Contain("'retired:'");
+            catalog.Should().NotContain("\"IsDeleted\" = FALSE", "staging checkpoint 16, B7: a deleted catalog food's name is a catalog name");
+        }
     }
 }

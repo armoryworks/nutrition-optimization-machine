@@ -30,7 +30,7 @@ namespace Nom.Orch.Services.Support
     /// </summary>
     public static class DietFoodWords
     {
-        public const string Version = "diet-food-words/6";
+        public const string Version = "diet-food-words/7";
         public const string LineWordsResource = "Nom.Orch.Contents.diet-line-words.tsv";
         public const string MethodFoodsResource = "Nom.Orch.Contents.diet-method-foods.tsv";
         public const string MethodDishesResource = "Nom.Orch.Contents.diet-method-dishes.tsv";
@@ -63,7 +63,9 @@ namespace Nom.Orch.Services.Support
         /// recipes are read. A word of the list names no food alone, no severe criterion reads it as a term, it is no treatment
         /// word of a kind ("dried" is one), no held, dish or composite word, and no curated food's name or USDA description
         /// holds it, so no food's facts depend on it; a word that says something was added ("buttered", "floured", "creamed",
-        /// "breaded") or a dish was made ("mashed", "whipped", "scalloped") is never one. Part of <see cref="Version"/>.
+        /// "breaded") or a dish was made ("mashed", "whipped", "scalloped") is never one. A recipe that names a dish it does not
+        /// make reads its state words as words no curated food knows, so a state word never releases it (staging checkpoint 16,
+        /// B2; <see cref="DietGateStoreBuilder.Stated"/>). Part of <see cref="Version"/>.
         /// </summary>
         public static readonly IReadOnlySet<string> StateWords = new HashSet<string>(StringComparer.Ordinal)
         {

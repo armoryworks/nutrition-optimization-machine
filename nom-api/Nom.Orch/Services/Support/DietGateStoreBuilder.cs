@@ -113,6 +113,24 @@ namespace Nom.Orch.Services.Support
             /// <summary>The food of a book recipe's line that names a bare meal, of no grain, unless its book's meal is corn meal (<see cref="DietRecipeText.BareMeal"/>, <see cref="DietRecipeText.CornMealBook"/>), whatever food the line is linked to and whatever kind a lane gave the line (staging checkpoint 15, A1: 48632's "twice their weight in meal"); null for none.</summary>
             public long? BareMeal { get; init; }
 
+            /// <summary>The food of a line of a corn-meal book's recipe that names a bare meal (<see cref="DietRecipeText.CornMealBook"/>): the meal is corn meal, so it holds the sets whose line rules read corn meal as containing it (staging checkpoint 16, B1: 29400 Indian Meal Fritters, shown to Corn Allergy); null for none.</summary>
+            public long? CornMeal { get; init; }
+
+            /// <summary>The vocabulary classes and kin keys a book recipe's title holds by a contents or kin row of <see cref="DietHeldWords"/> (<see cref="HeldTitleWordsOf"/>).</summary>
+            public string[] TitleHeld { get; init; } = Array.Empty<string>();
+
+            /// <summary>The group sets a line or a method sentence of the recipe names a member of only as an example (<see cref="ExampleGroupsOf"/>): unknown for every member of the group.</summary>
+            public string[] ExampleGroups { get; init; } = Array.Empty<string>();
+
+            /// <summary>Whether a book recipe's title names a food no line names (a rule key of the title that no line gives: 128447 "Corn-Meal Cake with Apples and Suet", whose lines lost the meal) or what the recipe is for, a dish its method then uses ("Filling for Chrimsel", "Fill hollow center of chrimsel with mixture": 45458): the recipe names what it does not make (<see cref="Stated"/>).</summary>
+            public bool NamesUnmade { get; init; }
+
+            /// <summary>Whether a book recipe's method uses a prepared dish of <see cref="DietDishes"/> (crumbs, toast, a crust, a white sauce) that no line names and whose parts the lines do not all give ("Shape, egg and crumb, and fry": 59143, 131818): the recipe uses what it does not make (<see cref="Stated"/>).</summary>
+            public bool UsesPrepared { get; init; }
+
+            /// <summary>The line words with each state word a line holds (<see cref="DietFoodWords.StateWords"/>) read as a word no curated food knows, as before the state words were understood; null when no line holds one. A recipe that names a dish it does not make reads its lines so (<see cref="Stated"/>).</summary>
+            public LineWords[]? StatedWords { get; init; }
+
             public bool Referral { get; init; }
 
             /// <summary>What the method refers to in its book by name (<see cref="DietBookReferral"/>): none, found or not found.</summary>
@@ -228,6 +246,9 @@ namespace Nom.Orch.Services.Support
 
             /// <summary>The books whose lines name a meal of a grain and only corn meal (<see cref="DietRecipeText.CornMealBook"/>): their bare meal is corn meal.</summary>
             public HashSet<string> CornMealBooks { get; init; } = new(StringComparer.Ordinal);
+
+            /// <summary>The rule keys a meal of corn is read by ("corn meal", "Indian meal", "maize meal": <see cref="DietRecipeText.CornMealWords"/>), by which a corn-meal book's bare meal holds the corn types (staging checkpoint 16, B1).</summary>
+            public HashSet<string> CornMealKeys { get; init; } = new(StringComparer.Ordinal);
         }
 
         /// <summary>The wordings an unproven lane linked to one food, as the verified relink reads a line's wording: the keys themselves and the exact keys each one stands for.</summary>
@@ -293,25 +314,25 @@ namespace Nom.Orch.Services.Support
             /// <summary>The reading with the recipes its found referral names, each read alone.</summary>
             public Reading With(Reading reading, DietBookReferral.Outcome outcome, Readers readers, Words words, IReadOnlyDictionary<long, DietFoodCatalog.Food> foods, IReadOnlyDictionary<long, long[]> judged)
             {
-                if (outcome.Kind == DietBookReferral.Kind.None) return reading;
+                if (outcome.Kind == DietBookReferral.Kind.None) return Stated(reading);
                 var ids = outcome.Referred.Where(Texts.ContainsKey).ToArray();
                 var referred = ids.Select(id =>
                 {
                     var text = Texts[id];
-                    return Read(readers, id, text.Lines, 0, text.Book, words, foods) with
+                    return Stated(Read(readers, id, text.Lines, 0, text.Book, words, foods) with
                     {
                         Judged = judged.GetValueOrDefault(id) ?? Array.Empty<long>(),
                         BookReferral = Of(id, text.Book, text.Lines, words, foods).Kind,
-                    };
+                    });
                 }).ToArray();
                 var named = DietFoodWords.AllWords(outcome.Named).ToHashSet(StringComparer.Ordinal);
-                return reading with
+                return Stated(reading with
                 {
                     BookReferral = ids.Length == outcome.Referred.Count ? outcome.Kind : DietBookReferral.Kind.NotFound,
                     Referred = referred,
                     ReferredIds = ids,
                     UsedDishes = reading.UsedDishes.Where(d => !named.Contains(d)).ToArray(),
-                };
+                });
             }
 
             /// <summary>Loads the lines and text of the recipes the given outcomes name that <paramref name="known"/> does not hold.</summary>
@@ -468,6 +489,9 @@ namespace Nom.Orch.Services.Support
 
             /// <summary>Whether a bare meal of no grain holds the set (<see cref="Words.MealKeys"/>): a severe set whose line rules read a meal of some cereal grain.</summary>
             public bool HoldsBareMeal { get; set; }
+
+            /// <summary>The criterion by which a corn-meal book's bare meal holds the set as corn meal (<see cref="Words.CornMealKeys"/>): a severe set whose line rules read corn meal; null for any other set.</summary>
+            public long? CornMealCriterion { get; set; }
 
             public bool Building => Row.State == DietGateStore.Building;
 
@@ -1017,9 +1041,12 @@ namespace Nom.Orch.Services.Support
             foreach (var set in sets)
             {
                 set.HeldClasses = set.DishClasses.ToHashSet(StringComparer.Ordinal);
-                if (set.HeldClasses.Count > 0) continue;
-                foreach (var (group, _) in set.Groups.Where(g => !set.Groups.Any(h => h.Group != g.Group && g.Members.Contains(h.Group))))
-                    set.HeldClasses.UnionWith(group.DishClasses);
+                if (set.HeldClasses.Count == 0)
+                    foreach (var (group, _) in set.Groups.Where(g => !set.Groups.Any(h => h.Group != g.Group && g.Members.Contains(h.Group))))
+                        set.HeldClasses.UnionWith(group.DishClasses);
+                foreach (var kin in DietHeldWords.All.Where(r => r.Kind == DietHeldWords.KinKind && r.Classes.Any(set.HeldClasses.Contains)))
+                    if (set.Spec.Criteria.Any(c => c.Severity >= 4 && kin.Made.Any(food => DietCriteriaMatcher.LineNames(c, "1 cup " + food))))
+                        set.HeldClasses.Add(DietHeldWords.KinKey(kin.Word));
             }
         }
 
@@ -1037,6 +1064,7 @@ namespace Nom.Orch.Services.Support
             var (table, hash) = await VocabularyAsync(db, readers, specs, sets, cancellationToken, overlay);
             var clarifiers = await ClarifiersAsync(db, cancellationToken);
             var mealKeys = MealKeysOf(table, readers);
+            var cornKeys = CornMealKeysOf(readers);
             var cornBooks = await CornMealBooksAsync(db, cancellationToken);
             foreach (var set in sets)
             {
@@ -1047,6 +1075,8 @@ namespace Nom.Orch.Services.Support
                 foreach (var book in set.ClarifiedBooks.OrderBy(b => b, StringComparer.Ordinal)) hash.Add(book);
                 set.HoldsBareMeal = set.Spec.Severe && mealKeys.Any(set.LineKeys.ContainsKey);
                 hash.Add("meal").Add(set.HoldsBareMeal ? 1L : 0L);
+                set.CornMealCriterion = !set.Spec.Severe ? null : cornKeys.OrderBy(k => k, StringComparer.Ordinal).Where(set.LineKeys.ContainsKey).Select(k => (long?)set.LineKeys[k]).FirstOrDefault();
+                hash.Add("cornmeal").Add(set.CornMealCriterion ?? 0L);
             }
             foreach (var book in cornBooks.OrderBy(b => b, StringComparer.Ordinal)) hash.Add("corn").Add(book);
             foreach (var group in readers.Groups)
@@ -1058,7 +1088,7 @@ namespace Nom.Orch.Services.Support
             var unproven = await UnprovenAsync(db, cancellationToken);
             hash.Add("unproven");
             foreach (var (food, wording) in unproven) hash.Add(food).Add(wording);
-            return Grouped(table, hash, sets, await CategoryRowsAsync(db, cancellationToken)) with { Clarifiers = clarifiers, UnprovenRows = unproven, Unproven = UnprovenOf(unproven), Base = basePrint, MealKeys = mealKeys, CornMealBooks = cornBooks };
+            return Grouped(table, hash, sets, await CategoryRowsAsync(db, cancellationToken)) with { Clarifiers = clarifiers, UnprovenRows = unproven, Unproven = UnprovenOf(unproven), Base = basePrint, MealKeys = mealKeys, CornMealBooks = cornBooks, CornMealKeys = cornKeys };
         }
 
         /// <summary>The USDA category of the cereal grains (Cereal Grains and Pasta), whose head words name the grains a bare meal may be ground of.</summary>
@@ -1072,6 +1102,10 @@ namespace Nom.Orch.Services.Support
         internal static HashSet<string> MealKeysOf(DietFoodWords.Table table, Readers readers) =>
             !table.Heads.TryGetValue(CerealCategory, out var heads) ? new HashSet<string>(StringComparer.Ordinal)
             : readers.Lines.Read(heads.Select(h => table.WordAt(h)).OrderBy(w => w, StringComparer.Ordinal).Select(w => new DietLineRules.Line(0, 0, 0, "1 cup " + w + " meal")).ToList(), false).Rules.ToHashSet(StringComparer.Ordinal);
+
+        /// <summary>The rule keys a meal of corn is read by, of each word of <see cref="DietRecipeText.CornMealWords"/> ("1 cup corn meal", "1 cup indian meal", "1 cup maize meal").</summary>
+        internal static HashSet<string> CornMealKeysOf(Readers readers) =>
+            readers.Lines.Read(DietRecipeText.CornMealWords.OrderBy(w => w, StringComparer.Ordinal).Select(w => new DietLineRules.Line(0, 0, 0, "1 cup " + w + " meal")).ToList(), false).Rules.ToHashSet(StringComparer.Ordinal);
 
         /// <summary>The books whose lines name a meal of a grain and only corn meal (<see cref="DietRecipeText.CornMealBook"/>), read from every line of a book recipe that names a meal.</summary>
         internal static async Task<HashSet<string>> CornMealBooksAsync(ApplicationDbContext db, CancellationToken cancellationToken)
@@ -1730,6 +1764,66 @@ namespace Nom.Orch.Services.Support
 
         private static readonly HashSet<string> NoFoodKinds = new(StringComparer.Ordinal) { RecipeIngredientLineKind.Equipment, RecipeIngredientLineKind.Note, RecipeIngredientLineKind.Instruction };
 
+        /// <summary>
+        /// The reading of a recipe that names a dish it does not make (staging checkpoint 16, B2: 113393 was held for Milk Allergy
+        /// before only by the unknown word "riced" of its riced-yolks line, while it fills its tomatoes with the book's German
+        /// Spinach of butter and cream): a state word never releases such a recipe, so its lines read each state word as a word
+        /// no curated food knows. A recipe names such a dish when its method refers to another recipe of its book, found or not
+        /// (<see cref="DietBookReferral"/>), uses a dish it neither makes nor names a recipe for
+        /// (<see cref="DietHeldWords.UsedDishes"/>), names a dish its lines do not list (<see cref="Reading.LostDish"/>), or its
+        /// title names a food no line names or a dish the recipe is for (<see cref="Reading.NamesUnmade"/>), or its method uses a
+        /// prepared dish no line gives (<see cref="Reading.UsesPrepared"/>: 59143 and 131818, "egg and crumb", found reading the
+        /// corpus releases in the branch review). A line that itself
+        /// names a dish, a baked good or a custard of <see cref="DietHeldWords"/> or a dish the book recipes are named for that
+        /// no curated food knows (<see cref="DietFoodWords.IsMethodDish"/>), reads its state words so in every recipe, book or
+        /// web: a line is a part of the recipe, so the dish it names is one the recipe uses and does not make (review RP-1:
+        /// 133490 "a heaping spoonful of good yeast cake pounded", a period yeast cake set with meal).
+        /// </summary>
+        internal static Reading Stated(Reading reading) =>
+            reading.StatedWords == null || !(reading.BookReferral != DietBookReferral.Kind.None || reading.UsedDishes.Length > 0 || reading.LostDish != null || reading.NamesUnmade || reading.UsesPrepared) ? reading
+                : reading with { Words = reading.StatedWords, StatedWords = null };
+
+        private static bool NamesUnmade(IReadOnlyCollection<string> title, IReadOnlyCollection<string> lines, string? name, string? method)
+        {
+            if (title.Any(k => !lines.Contains(k))) return true;
+            var purpose = DietBookReferral.TitlePurpose(DietFoodWords.Respell(name));
+            return purpose.Count > 0 && DietFoodWords.AllWords(method).Any(purpose.Contains);
+        }
+
+        private static readonly Lazy<(Regex Name, string[] Parts)[]> PreparedDishes = new(() => DietDishes.Composites
+            .Select(d => (new Regex(@"(?<![\p{L}])(?:" + string.Join("|", d.Names.Prepend(d.Term).Select(n => Regex.Escape(DietPatternRule.Fold(n)))) + @")(?![\p{L}])", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled),
+                d.Contains.Select(m => DietFoodWords.Normal(m.Split(' ', StringSplitOptions.RemoveEmptyEntries)[^1])).ToArray()))
+            .ToArray());
+
+        private static bool UsesPrepared(string? method, IReadOnlyList<string?> rawLines, IReadOnlySet<string> carried)
+        {
+            if (string.IsNullOrWhiteSpace(method)) return false;
+            var text = DietPatternRule.Fold(method);
+            var lines = rawLines.Where(l => !string.IsNullOrWhiteSpace(l)).Select(l => DietPatternRule.Fold(l!)).ToList();
+            return PreparedDishes.Value.Any(d => d.Name.IsMatch(text) && !lines.Any(d.Name.IsMatch) && !d.Parts.All(carried.Contains));
+        }
+
+        private static (LineWords[] Words, LineWords[]? Stated) StatedWordsOf(IReadOnlyList<LineRow> lines, LineWords[] read, Words words)
+        {
+            LineWords[]? held = null, stated = null;
+            for (var i = 0; i < lines.Count; i++)
+            {
+                if ((lines[i].LineKind != null && NoFoodKinds.Contains(lines[i].LineKind!)) || DietRecipeText.IsPlaceholder(lines[i].RawLine)) continue;
+                var all = DietFoodWords.AllWords(DietFoodWords.Respell(lines[i].RawLine));
+                if (!all.Any(DietFoodWords.IsStateWord)) continue;
+                var marked = read[i] with { Words = read[i].Words.Append(-1).ToArray() };
+                stated ??= (LineWords[])read.Clone();
+                stated[i] = marked;
+                if (!all.Any(w => NamesDish(w, words))) continue;
+                held ??= (LineWords[])read.Clone();
+                held[i] = marked;
+            }
+            return (held ?? read, stated);
+        }
+
+        private static bool NamesDish(string word, Words words) =>
+            DietHeldWords.DishClasses(word).Count > 0 || (DietFoodWords.IsMethodDish(word) && words.Table.IndexOf(word) < 0);
+
         private static LineWords[] WordsOf(IReadOnlyList<LineRow> lines, Words words, IReadOnlyDictionary<long, DietFoodCatalog.Food> foods)
         {
             var result = new LineWords[lines.Count];
@@ -1883,7 +1977,7 @@ namespace Nom.Orch.Services.Support
                             own ??= readers.Lines.Read(new[] { new DietLineRules.Line(line.RecipeId, line.IngredientId, line.SortOrder, text) }, false).Rules.ToArray();
                             if (hit.Row.Classes.All(c => readers.Groups.Any(g => g.Nearest && g.Classes.Contains(c) && own.Any(g.MemberKeys.Contains)))) continue;
                         }
-                        foreach (var c in hit.Row.Classes)
+                        foreach (var c in KeysOf(hit.Row))
                             if (result == null || !result.Contains((c, line.IngredientId))) (result ??= new List<(string, long)>()).Add((c, line.IngredientId));
                     }
                 }
@@ -1891,21 +1985,53 @@ namespace Nom.Orch.Services.Support
             return result?.ToArray() ?? Array.Empty<(string, long)>();
         }
 
+        /// <summary>
+        /// The group sets a text of the recipe (a line, or a book recipe's method sentence) names a member of only as an example
+        /// (<see cref="DietRecipeText.Examples"/>: "For instance, 2 parts Brazil nuts, 1 part each pine nuts and almonds";
+        /// "almonds or any other nuts"): the members it names stand for the others, so the recipe is unknown for every member of
+        /// the group (staging checkpoint 16, B5: 96336 Nut Relish was shown to Cashew, Macadamia, Pistachio and Walnut Allergy).
+        /// </summary>
+        internal static string[] ExampleGroupsOf(Readers readers, long id, IEnumerable<string?> texts)
+        {
+            if (readers.Groups.Count == 0) return Array.Empty<string>();
+            var examples = texts.SelectMany(DietRecipeText.Examples).ToList();
+            if (examples.Count == 0) return Array.Empty<string>();
+            HashSet<string> Rules(string text) => readers.Lines.Read(new[] { new DietLineRules.Line(id, 0, 0, text) }, false).Rules.ToHashSet(StringComparer.Ordinal);
+            var result = new List<string>();
+            foreach (var example in examples)
+            {
+                var named = Rules(example.Text);
+                var open = example.Other ? Rules(example.Tail) : null;
+                foreach (var g in readers.Groups)
+                    if (named.Overlaps(g.MemberKeys) && (open == null || open.Overlaps(g.Keys) || open.Overlaps(g.MemberKeys)) && !result.Contains(g.Group)) result.Add(g.Group);
+            }
+            return result.ToArray();
+        }
+
+        private static IEnumerable<string> KeysOf(DietHeldWords.Row row) =>
+            row.Kind == DietHeldWords.KinKind ? new[] { DietHeldWords.KinKey(row.Word) } : row.Classes;
+
+        /// <summary>The vocabulary classes (and kin keys) a book recipe's title holds by a contents or kin row of <see cref="DietHeldWords"/> it names, the title as the gate reads it (<see cref="DietRecipeText.Title"/>: 68326 Excellent Mead, a recipe that makes the drink its lines do not name).</summary>
+        internal static string[] HeldTitleWordsOf(string? title) =>
+            DietHeldWords.InText(DietRecipeText.Title(DietFoodWords.Respell(title))).Where(h => h.Row.Kind is DietHeldWords.ContentsKind or DietHeldWords.KinKind)
+                .SelectMany(h => KeysOf(h.Row)).Distinct(StringComparer.Ordinal).ToArray();
+
         internal static Reading Read(Readers readers, long id, IReadOnlyList<LineRow> lines, long print, BookText? book, Words words, IReadOnlyDictionary<long, DietFoodCatalog.Food> foods)
         {
             var read = lines.Select(x => new DietLineRules.Line(x.RecipeId, x.IngredientId, x.SortOrder, DietFoodWords.Respell(x.RawLine))).ToList();
             var (matched, drinks) = readers.Lines.Read(read, true);
             var foodIds = lines.Select(x => x.IngredientId).Distinct().ToArray();
-            var lineWords = WordsOf(lines, words, foods);
+            var (lineWords, statedWords) = StatedWordsOf(lines, WordsOf(lines, words, foods), words);
             var groupLines = GroupLinesOf(readers, read, matched);
             var memberFoods = MemberFoodsOf(readers, read, matched);
             var heldWords = HeldWordsOf(readers, lines, foods);
             if (book == null)
-                return new Reading(print, matched, drinks, foodIds, lines.Count(x => !DietRecipeText.IsPlaceholder(x.RawLine) && (x.LineKind == null || !NoFoodKinds.Contains(x.LineKind))), Array.Empty<string>(), Array.Empty<string>()) { Words = lineWords, Table = words.Table, Referral = IngredientLineParser.HasReferral(lines.Select(x => x.RawLine)), GroupLines = groupLines, MemberFoods = memberFoods, HeldWords = heldWords };
+                return new Reading(print, matched, drinks, foodIds, lines.Count(x => !DietRecipeText.IsPlaceholder(x.RawLine) && (x.LineKind == null || !NoFoodKinds.Contains(x.LineKind))), Array.Empty<string>(), Array.Empty<string>()) { Words = lineWords, Table = words.Table, Referral = IngredientLineParser.HasReferral(lines.Select(x => x.RawLine)), GroupLines = groupLines, MemberFoods = memberFoods, HeldWords = heldWords, ExampleGroups = ExampleGroupsOf(readers, id, FoodLines(lines)) };
             var method = DietFoodWords.Respell(book.Method);
             var raws = lines.Select(x => DietFoodWords.Respell(x.RawLine)).ToList();
             var elsewhere = DietRecipeText.RefersElsewhere(raws, method);
-            var titleRules = readers.Lines.Read(new[] { new DietLineRules.Line(id, 0, 0, DietRecipeText.Title(DietFoodWords.Respell(book.Name))) }, false).Rules
+            var titleNamed = readers.Lines.Read(new[] { new DietLineRules.Line(id, 0, 0, DietRecipeText.Title(DietFoodWords.Respell(book.Name))) }, false).Rules;
+            var titleRules = titleNamed
                 .Where(k => DietRecipeText.ReadsTitle(method, readers.RuleOf.GetValueOrDefault(k), elsewhere, book.Name, raws)).ToArray();
             var sentences = DietRecipeText.Sentences(method, book.Name, raws).Select(t => new DietLineRules.Line(id, 0, 0, t)).ToList();
             var methodRules = sentences.Count == 0 ? Array.Empty<string>() : readers.Method.Read(sentences, false).Rules
@@ -1923,8 +2049,8 @@ namespace Nom.Orch.Services.Support
             var dish = DietDishWords.Holds(DietDishWords.Evidence(book.Name, book.Method, ingredientLines.Select(x => x.RawLine)),
                 DietDishWords.Carried(ingredientLines.Select(x => x.RawLine), lines.Select(x => foods.GetValueOrDefault(x.IngredientId)?.ReadName)));
             var lostNuts = DietRecipeText.LostNuts(DietFoodWords.Respell(book.Name), raws, method).Select(t => new DietLineRules.Line(id, 0, 0, t)).ToList();
-            var bareMeal = book.Book != null && words.CornMealBooks.Contains(book.Book) ? null
-                : lines.Where(x => DietRecipeText.BareMeal(DietFoodWords.Respell(x.RawLine))).Select(x => (long?)x.IngredientId).FirstOrDefault();
+            var cornBook = book.Book != null && words.CornMealBooks.Contains(book.Book);
+            var mealLine = lines.Where(x => DietRecipeText.BareMeal(DietFoodWords.Respell(x.RawLine))).Select(x => (long?)x.IngredientId).FirstOrDefault();
             return new Reading(print, matched, drinks, foodIds, DietRecipeText.BuildsOnAnother(method, raws) ? 0 : lines.Count(x => !DietRecipeText.IsPlaceholder(x.RawLine) && (x.LineKind == null || !NoFoodKinds.Contains(x.LineKind))), titleRules, methodRules)
             {
                 Words = lineWords,
@@ -1940,14 +2066,23 @@ namespace Nom.Orch.Services.Support
                 MemberFoods = memberFoods,
                 GroupTitles = GroupLinesOf(readers, lostNuts, readers.Lines.Read(lostNuts, false).Rules).Select(g => g.Group).Distinct(StringComparer.Ordinal).ToArray(),
                 PasteRules = readers.Lines.Read(DietRecipeText.LostPaste(method, raws).Select(t => new DietLineRules.Line(id, 0, 0, t)).ToList(), false).Rules.ToArray(),
-                BareMeal = bareMeal,
+                BareMeal = cornBook ? null : mealLine,
+                CornMeal = cornBook ? mealLine : null,
+                TitleHeld = HeldTitleWordsOf(book.Name),
                 Referral = IngredientLineParser.HasReferral(lines.Select(x => x.RawLine)),
                 DishHolds = dish,
                 LostDish = lostDish,
                 HeldWords = heldWords,
                 UsedDishes = DietHeldWords.UsedDishes(book.Name, method, raws, carried).ToArray(),
+                StatedWords = statedWords,
+                NamesUnmade = NamesUnmade(titleNamed, matched, book.Name, method),
+                UsesPrepared = UsesPrepared(method, raws, carried),
+                ExampleGroups = ExampleGroupsOf(readers, id, FoodLines(lines).Append(method)),
             };
         }
+
+        private static IEnumerable<string?> FoodLines(IReadOnlyList<LineRow> lines) =>
+            lines.Where(x => (x.LineKind == null || !NoFoodKinds.Contains(x.LineKind)) && !DietRecipeText.IsPlaceholder(x.RawLine)).Select(x => DietFoodWords.Respell(x.RawLine));
 
         private static async Task<Dictionary<long, string>> MethodsAsync(ApplicationDbContext db, IReadOnlyCollection<long> recipeIds, CancellationToken cancellationToken) =>
             recipeIds.Count == 0 ? new Dictionary<long, string>() : (await db.RecipeSteps.IgnoreQueryFilters().AsNoTracking()
@@ -2158,6 +2293,7 @@ namespace Nom.Orch.Services.Support
                 if (set.Facts.TryGetValue(food, out var fact) && fact.Verdict == DietVerdict.Contains) return new Flag(DietVerdict.Contains, DietFlagReason.Food, food, fact.CriterionId);
             foreach (var key in reading.Rules)
                 if (set.LineKeys.TryGetValue(key, out var criterion)) return new Flag(DietVerdict.Contains, DietFlagReason.Line, null, criterion);
+            if (reading.CornMeal is { } cornMeal && set.CornMealCriterion is { } cornCriterion) return new Flag(DietVerdict.Contains, DietFlagReason.Line, cornMeal, cornCriterion);
             foreach (var food in reading.Foods)
             {
                 if (!set.Facts.TryGetValue(food, out var fact) || fact.Verdict != DietVerdict.AliasOnly) continue;
@@ -2202,6 +2338,9 @@ namespace Nom.Orch.Services.Support
                 if (set.GroupKeys.Contains(group)) return new Flag(DietVerdict.Unknown, DietFlagReason.UnknownWord, food, null);
             foreach (var (held, food) in reading.HeldWords)
                 if (set.HeldClasses.Contains(held)) return new Flag(DietVerdict.Unknown, DietFlagReason.UnknownWord, food, null);
+            foreach (var held in reading.TitleHeld)
+                if (set.HeldClasses.Contains(held)) return new Flag(DietVerdict.Unknown, DietFlagReason.Title, null, null);
+            if (reading.ExampleGroups.Any(set.GroupKeys.Contains)) return new Flag(DietVerdict.Unknown, DietFlagReason.UnknownWord, null, null);
             if (reading.BareMeal is { } meal && set.HoldsBareMeal) return new Flag(DietVerdict.Unknown, DietFlagReason.UnknownWord, meal, null);
             if (reading.ConsommeLine is { } consomme && reading.Book != null && set.ClarifiedBooks.Contains(reading.Book)) return new Flag(DietVerdict.Unknown, DietFlagReason.UnknownWord, consomme, null);
             foreach (var key in reading.TitleRules)
@@ -2275,7 +2414,7 @@ namespace Nom.Orch.Services.Support
                 if (line.Read) return new Flag(DietVerdict.Unknown, DietFlagReason.AllergyWords, line.IngredientId, null);
             foreach (var line in reading.Words)
                 if (line.Unproven && !LinkWordsClear(line, set)) return new Flag(DietVerdict.Unknown, DietFlagReason.AllergyLinkWords, line.IngredientId, null);
-            if (reading.Referral || reading.BookReferral != DietBookReferral.Kind.None || reading.Judged.Length > 0 || tier.Lost || reading.DishHolds.Count > 0 || reading.HeldWords.Length > 0 || reading.UsedDishes.Length > 0 || reading.DoughLost || reading.FlourLost || reading.LostDish != null
+            if (reading.Referral || reading.BookReferral != DietBookReferral.Kind.None || reading.Judged.Length > 0 || tier.Lost || reading.DishHolds.Count > 0 || reading.HeldWords.Length > 0 || reading.TitleHeld.Length > 0 || reading.UsedDishes.Length > 0 || reading.DoughLost || reading.FlourLost || reading.LostDish != null
                 || reading.MethodFood != null || reading.NutRules.Length > 0 || reading.PasteRules.Length > 0 || tier.TitleWords.Any(w => NamesUncarried(set, w, false)) || tier.MethodWords.Any(w => NamesUncarried(set, w, true)))
                 return new Flag(DietVerdict.Unknown, DietFlagReason.AllergyIncomplete, null, null);
             if (set.TierIndexes.Length > 0)

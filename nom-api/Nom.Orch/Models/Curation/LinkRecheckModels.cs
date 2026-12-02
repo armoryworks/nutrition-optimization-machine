@@ -129,6 +129,20 @@ namespace Nom.Orch.Models.Curation
 
         /// <summary>The (type, recipe) pairs outside the run's own recipes whose diet reading its writes would change, read by the store's rules before anything is written (staging checkpoint 15, A4); on a dry run that is no lane run, and on the nut-meats relink's dry run and apply. The operator stops on any; the nut-meats relink applies nothing when there is one.</summary>
         public Nom.Orch.Services.Support.DietSideEffects? SideEffects { get; set; }
+
+        /// <summary>The nut-meats relink: the restriction types whose side-effect pairs through a referral to a moved recipe the operator accepted (staging checkpoint 16, B4); every pair of another type, and every pair not through such a referral, still refuses the run.</summary>
+        public List<string> AcceptedTypes { get; set; } = new();
+
+        /// <summary>The nut-meats relink: the side-effect pairs of an accepted type through a referral to a moved recipe, all of them, and the first of them by type and recipe.</summary>
+        public int AcceptedPairs { get; set; }
+        public List<Nom.Orch.Services.Support.DietSideEffectPair> Accepted { get; set; } = new();
+
+        /// <summary>The nut-meats relink: the side-effect pairs of any other type or not through such a referral, all of them, and the first of them by type and recipe; with any, nothing is applied.</summary>
+        public int RefusedPairs { get; set; }
+        public List<Nom.Orch.Services.Support.DietSideEffectPair> Refused { get; set; } = new();
+
+        /// <summary>The nut-meats relink: the signature of its plan (the lines and aliases it moves, the accepted types and every side-effect pair); an apply that accepts a type must carry the one its dry run gave, and is refused when the plan changed since.</summary>
+        public string? PlanSignature { get; set; }
     }
 
     /// <summary>What a run's journal header keeps: the set, the stamp, who ran it, its counts and whether it ran to its end (a run cut off keeps the header written before its first write); the status adds whether a run not complete is still going in this process.</summary>
@@ -154,6 +168,9 @@ namespace Nom.Orch.Models.Curation
         public int AliasesChanged { get; set; }
         public int Withdrawn { get; set; }
         public int Renamed { get; set; }
+        public List<string>? AcceptedTypes { get; set; }
+        public int AcceptedPairs { get; set; }
+        public string? PlanSignature { get; set; }
     }
 
     /// <summary>

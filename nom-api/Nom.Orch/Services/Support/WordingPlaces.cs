@@ -135,11 +135,21 @@ namespace Nom.Orch.Services.Support
                 .Where(i => (i.FdcId == null || i.FdcId == "") && i.CurationStatusId != (long)CurationStatusEnum.Curated)
                 .Select(i => new FoodNames(i.Id, i.Name, i.NameNormalized, i.PluralName, i.PluralNameNormalized));
 
-        /// <summary>Every alias name, live or deleted, but the USDA description's.</summary>
+        /// <summary>Every alias name, live or deleted, but catalog text: the USDA description's, and the one a catalog merge kept of a catalog food it merged away (<see cref="CatalogRetiredContextsOf"/>).</summary>
         internal static IQueryable<string> AliasNamesOf(ApplicationDbContext db) =>
             db.IngredientAliases.IgnoreQueryFilters().AsNoTracking()
-                .Where(a => a.SourceContext == null || a.SourceContext != IngredientLinkService.UsdaDescriptionContext)
+                .Where(a => a.SourceContext == null || (a.SourceContext != IngredientLinkService.UsdaDescriptionContext && !CatalogRetiredContextsOf(db).Contains(a.SourceContext)))
                 .Select(a => a.AliasName);
+
+        /// <summary>
+        /// The source contexts ("retired:" and the food's id) under which a merge keeps the name of a catalog food it merged away
+        /// (a USDA food or a curated one, live or deleted) as an alias of the food it kept: catalog text, never a line's wording
+        /// (staging checkpoint 16, B7: 61 USDA descriptions kept so on 2026-11-13 and 11-17).
+        /// </summary>
+        internal static IQueryable<string> CatalogRetiredContextsOf(ApplicationDbContext db) =>
+            db.Ingredients.IgnoreQueryFilters()
+                .Where(i => (i.FdcId != null && i.FdcId != "") || i.CurationStatusId == (long)CurationStatusEnum.Curated)
+                .Select(i => LineRelinkService.RetiredContextPrefix + i.Id.ToString());
 
         /// <summary>The wording every link proposal is keyed by (its current value), deleted proposals included; the other fields hold catalog values, never a line's wording.</summary>
         internal static IQueryable<string?> LinkWordingsOf(ApplicationDbContext db) =>

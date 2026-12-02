@@ -1526,9 +1526,22 @@ namespace Nom.Orch.Services
             return result;
         }
 
-        public async Task<LinkRecheckResult> RelinkNutMeatsAsync(bool apply = false, int sampleSize = 50, CancellationToken cancellationToken = default)
+        public async Task<LinkRecheckResult> RelinkNutMeatsAsync(bool apply = false, int sampleSize = 50, IReadOnlyCollection<string>? acceptTypes = null, string? planSignature = null, CancellationToken cancellationToken = default)
         {
             var result = new LinkRecheckResult { Set = NutMeatsRun, Applied = apply, Signature = NutMeatLines.Version };
+            var accepted = (acceptTypes ?? Array.Empty<string>()).Select(t => t.Trim()).Where(t => t.Length > 0).Distinct(StringComparer.Ordinal).OrderBy(t => t, StringComparer.Ordinal).ToList();
+            result.AcceptedTypes = accepted;
+            if (accepted.Count > 0)
+            {
+                var known = await RestrictionTypeNamesAsync(cancellationToken);
+                var unknown = accepted.Where(t => !known.Contains(t)).ToList();
+                if (unknown.Count > 0)
+                {
+                    result.Problem = "no restriction type with criteria is named " + string.Join(", ", unknown.Select(t => "\"" + t + "\"")) + ": nothing is accepted and nothing is applied";
+                    result.Applied = false;
+                    return result;
+                }
+            }
             var groupFoods = (await _db.Ingredients.AsNoTracking()
                     .Where(i => !i.IsDeleted && i.CurationStatusId == (long)CurationStatusEnum.Curated && i.FdcId != null && i.Name.ToLower().Contains(NutMeatLines.GroupFoodName)
                         && i.IngredientNutrients.Any(n => !n.IsDeleted))
@@ -1596,9 +1609,27 @@ namespace Nom.Orch.Services
                 result.Applied = false;
                 return result;
             }
-            if (result.SideEffects.Pairs > 0)
+            var acceptedSet = accepted.ToHashSet(StringComparer.Ordinal);
+            var acceptedPairs = result.SideEffects.All.Where(p => p.ThroughReferral && acceptedSet.Contains(p.Type)).ToList();
+            var refusedPairs = result.SideEffects.All.Where(p => !p.ThroughReferral || !acceptedSet.Contains(p.Type)).ToList();
+            result.AcceptedPairs = acceptedPairs.Count;
+            result.Accepted = acceptedPairs.Take(DietSideEffects.SampleSize).ToList();
+            result.RefusedPairs = refusedPairs.Count;
+            result.Refused = refusedPairs.Take(DietSideEffects.SampleSize).ToList();
+            result.PlanSignature = NutMeatsPlanSignature(decisions, target.Food.Id, accepted, result.SideEffects.All);
+            if (refusedPairs.Count > 0)
             {
-                result.Problem = $"the move would change the diet reading of {result.SideEffects.Pairs} (type, recipe) pairs of recipes whose lines it does not move (sideEffects): nothing is applied";
+                result.Problem = accepted.Count == 0
+                    ? $"the move would change the diet reading of {result.SideEffects.Pairs} (type, recipe) pairs of recipes whose lines it does not move (sideEffects): nothing is applied"
+                    : $"the move would change the diet reading of {refusedPairs.Count} (type, recipe) pairs of recipes whose lines it does not move of a type not accepted or not through a referral to a moved recipe (refused; accepted: {acceptedPairs.Count} of {string.Join(", ", accepted)}): nothing is applied";
+                result.Applied = false;
+                return result;
+            }
+            if (apply && accepted.Count > 0 && !string.Equals(planSignature, result.PlanSignature, StringComparison.Ordinal))
+            {
+                result.Problem = string.IsNullOrWhiteSpace(planSignature)
+                    ? "an apply that accepts a type runs only on the plan its dry run showed: take the dry run with the same acceptTypes and apply with its planSignature; nothing is applied"
+                    : $"the plan changed since its dry run (planSignature {planSignature}, now {result.PlanSignature}): take the dry run again; nothing is applied";
                 result.Applied = false;
                 return result;
             }
@@ -1606,6 +1637,12 @@ namespace Nom.Orch.Services
             {
                 using var running = MarkRunning(stamp);
                 result.Stamp = stamp;
+                if (accepted.Count > 0)
+                {
+                    summary.AcceptedTypes = accepted;
+                    summary.AcceptedPairs = acceptedPairs.Count;
+                    summary.PlanSignature = result.PlanSignature;
+                }
                 var header = await StartAsync(NutMeatsRun, stamp, summary, _currentUser.PersonIdOrSystem, cancellationToken);
                 await WriteAsync(decisions, stamp, result, true, catalog, cancellationToken);
                 summary.LinesMoved = result.LinesMoved;
@@ -1615,6 +1652,32 @@ namespace Nom.Orch.Services
             _logger.LogInformation("Nut meats relink ({Mode}): {Groups} wordings, {Lines} lines {Verb} to #{Target}, {Kept} lines kept",
                 apply ? "applied" : "dry run", result.Groups, result.LinesMoved, apply ? "moved" : "would move", target.Food.Id, result.KeptLines.Values.Sum());
             return result;
+        }
+
+        /// <summary>The names of the restriction types that have criteria: the only names an operator can accept side-effect pairs of.</summary>
+        private async Task<HashSet<string>> RestrictionTypeNamesAsync(CancellationToken cancellationToken)
+        {
+            var types = await _db.Set<Nom.Data.Plan.RestrictionCriterionEntity>().AsNoTracking().Select(c => c.RestrictionTypeId).Distinct().ToListAsync(cancellationToken);
+            return (await _db.Set<Nom.Data.Reference.ReferenceEntity>().AsNoTracking().Where(r => types.Contains(r.Id)).Select(r => r.Name).ToListAsync(cancellationToken))
+                .ToHashSet(StringComparer.Ordinal);
+        }
+
+        /// <summary>
+        /// The nut-meats relink's plan as its dry run and its apply both compute it (staging checkpoint 16, B4): the target, every
+        /// wording group with its food and its lines, the types the operator accepts and every side-effect pair, so an apply that
+        /// accepts a type acts only on the plan its dry run showed.
+        /// </summary>
+        private static string NutMeatsPlanSignature(List<Decided> decisions, long target, List<string> accepted, List<DietSideEffectPair> pairs)
+        {
+            var text = string.Join('\n',
+                NutMeatLines.Version, target.ToString(CultureInfo.InvariantCulture),
+                string.Join('|', decisions.Select(d => d.Group.FoodId.ToString(CultureInfo.InvariantCulture) + ":" + d.Group.Wording + ":"
+                    + string.Join(',', d.Group.Lines.Select(l => l.RecipeId.ToString(CultureInfo.InvariantCulture) + "/" + l.FoodId.ToString(CultureInfo.InvariantCulture) + "/" + l.SortOrder.ToString(CultureInfo.InvariantCulture)).OrderBy(l => l, StringComparer.Ordinal)))
+                    .OrderBy(g => g, StringComparer.Ordinal)),
+                string.Join(',', accepted),
+                string.Join('|', pairs.Select(p => p.TypeId.ToString(CultureInfo.InvariantCulture) + ":" + p.MinimumSeverity.ToString(CultureInfo.InvariantCulture) + ":" + p.RecipeId.ToString(CultureInfo.InvariantCulture) + ":" + p.Before + ">" + p.After)
+                    .OrderBy(p => p, StringComparer.Ordinal)));
+            return SourceRecord.Sha256(text)[..16];
         }
 
         /// <summary>

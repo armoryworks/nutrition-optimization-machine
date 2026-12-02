@@ -2,7 +2,8 @@ word	kind	classes	made	source
 seafood	group	shellfish	-	lead decision 2026-12-02 (1): seafood names fish and shellfish together (FARE), so a line or a food that says only that is unknown for Shellfish Allergy and each of its members, a seafood seasoning or sauce too (safe side)
 sea food	group	shellfish	-	lead decision 2026-12-02 (1): seafood written in two words (119642 Roll-Ups, 49596 Cheese-Sea-food Souffle)
 shell fish	group	shellfish	-	lead decision 2026-12-02 (1): shellfish written in two words (81745 Pimento Salad, "cold boiled fish or shell fish")
-ground nut	group	treenut	-	lead note 2026-12-02 (fourth, 1): "ground nuts" in two words names nuts ground or groundnuts without saying which, so it is unknown for Tree Nut Allergy and each single tree nut (113476, 120897, 141585, 81712); Peanut Allergy reads it by its own pattern
+ground nut	group	treenut	-	lead note 2026-12-02 (fourth, 1): "ground nuts" in two words names nuts ground or groundnuts without saying which, so it is unknown for Tree Nut Allergy and each single tree nut (113476, 120897, 141585, 81712); Peanut Allergy reads it by its own pattern; the period books' "ground-nuts" are peanuts and stay unknown for the tree nuts (seventh note, B3 and B6: 116707)
+ground-nut	contents	treenut|peanut	-	lead note 2026-12-02 (seventh, B3): the period books' "ground-nuts", with the hyphen, are peanuts and stay unknown for the tree nuts whatever nut the line names besides ("almonds or ground-nuts", 109429 PIGNOLATTIS; 116707 Leslie's Molasses Candy); "ground nuts (walnuts)" in two words is read by its group row
 trail mix	group	treenut|peanut	-	lead note 2026-12-02 (fourth, 1): a trail mix holds nuts and peanuts it does not name (62309), so it is unknown for the nut types and each single nut whatever nuts the line names besides ("trail mix with almonds")
 protose	product	treenut|peanut|wheat|gluten	-	lead decision 2026-12-02 (3): a period nut meat of the Battle Creek foods, made of nuts, peanuts and wheat gluten; the corpus links it to coconut meat (judged holds of 2026-12-02)
 nuttose	product	treenut|peanut|wheat|gluten	-	lead decision 2026-12-02 (3): a period nut meat of the Battle Creek foods
@@ -13,6 +14,30 @@ emprote	product	treenut|peanut|wheat|gluten	-	lead decision 2026-12-02 (3): a pe
 nutter	product	treenut|peanut|wheat|gluten	-	lead decision 2026-12-02 (3): a period nut butter sold by that name
 nuttoria	product	treenut|peanut|wheat|gluten	-	lead note 2026-12-02 (fourth): one list for the period products; a period nut food named beside protose in NutMeatLines, held as protose is
 fibrose	product	treenut|peanut|wheat|gluten	-	lead note 2026-12-02 (fourth): one list for the period products; a period nut-meat food ("Protose, Fibrose ..., or other nut-meat"), held as protose is
+crayfish	kin	shellfish	shrimp|crab|lobster	lead note 2026-12-02 (sixth, 5): a crustacean that is no member type itself is unknown for every crustacean member type (126998 Asparagus 'ai Gamberi', garnished with crayfish tails, which the label terms read as a lobster); the members are those whose criteria read a shrimp, a crab or a lobster
+crawfish	kin	shellfish	shrimp|crab|lobster	lead note 2026-12-02 (sixth, 5): crawfish is crayfish (FARE)
+crawdad	kin	shellfish	shrimp|crab|lobster	lead note 2026-12-02 (sixth, 5): crawdad is crayfish (FARE)
+ecrevisse	kin	shellfish	shrimp|crab|lobster	lead note 2026-12-02 (sixth, 5): écrevisse, French for crayfish (FARE)
+langoustine	kin	shellfish	shrimp|crab|lobster	lead note 2026-12-02 (sixth, 5): a langoustine (Norway lobster, Nephrops) is no lobster of the Lobster Allergy type's patterns, nor a shrimp or a crab
+langouste	kin	shellfish	shrimp|crab|lobster	lead note 2026-12-02 (sixth, 5): a langouste is a spiny lobster (FARE), named apart from lobster
+scampi	kin	shellfish	shrimp|crab|lobster	lead note 2026-12-02 (sixth, 5): scampi are langoustines (Nephrops norvegicus) in British and Italian use
+krill	kin	shellfish	shrimp|crab|lobster	lead note 2026-12-02 (sixth, 5): krill are crustaceans (FARE) of no member type
+brandy	contents	sulfite	-	lead decision 2026-12-02 (seventh, 4): brandy may hold sulphur dioxide from its wine or its cask, so it is unknown for the sulfite types (73863, 111488, 113925; 93099, 106134, 112008 held by judged rows); brandies and brandied fruit too (review RP-4)
+cognac	contents	sulfite	-	lead decision 2026-12-02 (seventh, 4): cognac is a brandy (63912 Steak Diane)
+rum	contents	sulfite	-	lead decision 2026-12-02 (seventh, 4): rum (73863 Milk Punch, "rum or brandy")
+wine	contents	sulfite	-	lead decision 2026-12-02 (seventh, 4): wine, unknown for the sulfite types wherever a pattern's exception would clear it
+mead	contents	sulfite	-	lead decision 2026-12-02 (seventh, 4): a fermented mead kept a week or two (68326 Excellent Mead)
+grape juice	contents	sulfite	-	lead decision 2026-12-02 (seventh, 4): bottled grape juice is commonly sulphited (140576 Mint Sherbet); a line or title cannot tell bottled from pressed at home
+prepared mustard	contents	sulfite	-	lead decision 2026-12-02 (seventh, 4): prepared mustard is made with wine or vinegar
+made mustard	contents	sulfite	-	lead decision 2026-12-02 (seventh, 4): made mustard is the period name of prepared mustard
+dijon	contents	sulfite	-	lead decision 2026-12-02 (seventh, 4): Dijon mustard is a prepared mustard of white wine (64074 Summer Nicoise Salad; 63912 Steak Diane)
+worcestershire	contents	wheat|gluten	-	lead decision 2026-12-02 (seventh, 4): Worcestershire sauce holds malt vinegar of barley in many brands and wheat in some (22321 Olive Microwaved Chicken; 63912 Steak Diane)
+worcester sauce	contents	wheat|gluten	-	lead decision 2026-12-02 (seventh, 4): Worcester sauce is Worcestershire sauce
+yeast	contents	wheat|gluten	dry|active|instant|compressed|cake|granulated|granular|rapid|quick|nutritional|envelope|package|packet|sachet	lead decision 2026-12-02 (seventh, 4): the period books' yeast measured by the gill, cup or spoonful is home yeast, made with flour or brewed from barley (100027 Buckwheat Griddle Cakes, "a gill of yeast"); dry, compressed and cake yeast, said so beside the word, is no home yeast; fresh yeast is the period books' home or brewer's yeast and is held (review RP-2)
+brewer's yeast	contents	wheat|gluten	-	lead decision 2026-12-02 (seventh, 4): brewer's yeast is the barm of beer
+brewers yeast	contents	wheat|gluten	-	lead decision 2026-12-02 (seventh, 4): brewer's yeast written without its apostrophe
+sweet meat	contents	treenut|peanut|sulfite	-	lead note 2026-12-02 (seventh, B5): sweet-meats that the line does not name are preserved fruits or nut comfits (57722 FRUIT-CREAM, "Fruit (scalded) or Sweet-meats")
+sweetmeat	contents	treenut|peanut|sulfite	-	lead note 2026-12-02 (seventh, B5): sweetmeats in one word
 biscuit	dish	gluten|milk|wheat	flour	lead decision 2026-12-02 (5); diet-dish-words.tsv lost rows, web (77 titles)
 bread	dish	egg|gluten|milk|wheat	flour	lead decision 2026-12-02 (5); diet-dish-words.tsv lost rows, web (421 titles)
 bun	dish	egg|gluten|milk|wheat	flour	lead decision 2026-12-02 (5); diet-dish-words.tsv lost rows, all (189 titles)

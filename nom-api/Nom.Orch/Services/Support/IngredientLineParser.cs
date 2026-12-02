@@ -199,7 +199,7 @@ namespace Nom.Orch.Services.Support
         /// </summary>
         public static string ReferralSignature => ReferralSignatureOf.Value;
 
-        private const string ReferralVersion = "referral/4";
+        private const string ReferralVersion = "referral/5";
 
         private static readonly Lazy<string> ReferralSignatureOf = new(() =>
             ReferralVersion + ":" + DietTextSignature.Of(System.Text.Encoding.UTF8.GetBytes(CrossReference + "\n" + NumberedRecipe + "\n" + PreparationNumber + "\n" + DietBookReferral.RuleText))[..8]);

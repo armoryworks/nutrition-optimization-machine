@@ -18,7 +18,7 @@ namespace Nom.Orch.Services.Support
     /// Y8). A text is in use when it stands, as a run of whole words, in a line of a recipe that is neither in the batch
     /// being purged nor waiting for a later batch of the same purge (a live line, or a deleted line of a recipe not purged,
     /// which an undo may still read), in that line's normalized wording (<see cref="IngredientNameNormalizer.Normalize"/>, from
-    /// which food names, keys and aliases are formed), or in the name of a catalog food (a USDA food or a curated one); a line
+    /// which food names, keys and aliases are formed), or in the name of a catalog food (a USDA food or a curated one, live or deleted); a line
     /// the same purge deletes later keeps nothing in use. Texts are compared lower case, word by word, each mark that is no letter or digit counting as a word of its own
     /// ("mix-ins*" stands in "1 cup mix-ins* (such as berries)"; "red wine vinegar, to taste" does not stand in "red wine
     /// vinegar"). The names of foods named from lines are never a use, since a purged line named them.
@@ -95,9 +95,9 @@ namespace Nom.Orch.Services.Support
             join r in db.Recipes.IgnoreQueryFilters() on l.RecipeId equals r.Id
             select new WordingLine(l.RecipeId, l.RawLine, !l.IsDeleted && !r.IsDeleted);
 
-        /// <summary>The names of the live catalog foods: a USDA food or a curated one.</summary>
+        /// <summary>The names of the catalog foods, live or deleted: a USDA food or a curated one (a catalog food a merge deleted keeps its USDA description in its name: staging checkpoint 16, B7).</summary>
         public static IQueryable<string> CatalogNamesOf(ApplicationDbContext db) =>
-            db.Ingredients.AsNoTracking()
+            db.Ingredients.IgnoreQueryFilters().AsNoTracking()
                 .Where(i => (i.FdcId != null && i.FdcId != "") || i.CurationStatusId == (long)CurationStatusEnum.Curated)
                 .Select(i => i.Name);
     }
@@ -310,6 +310,37 @@ namespace Nom.Orch.Services.Support
             }
 
             if (Redacted(node) is { } whole) return whole.ToJsonString(RelaxedJson);
+            return changed ? node.ToJsonString(RelaxedJson) : value;
+        }
+
+        /// <summary>
+        /// A JSON object with every string of its array <paramref name="property"/> in which <see cref="Redact"/> would replace a
+        /// text replaced whole by <paramref name="replace"/>: an array of whole lines (a re-check's example lines) keeps no
+        /// fragment of a line around the place a text stood (staging checkpoint 16, B8); the value itself when none changes or
+        /// it is no such object.
+        /// </summary>
+        public string RedactWholeStrings(string value, string property, Func<int, bool> redact, Func<string, string> replace, Func<int, bool>? keep = null)
+        {
+            JsonNode? node;
+            try
+            {
+                node = JsonNode.Parse(value);
+            }
+            catch (JsonException)
+            {
+                return value;
+            }
+
+            if (node is not JsonObject o || o[property] is not JsonArray a) return value;
+            var changed = false;
+            for (var k = 0; k < a.Count; k++)
+            {
+                if (a[k] is not JsonValue v || !v.TryGetValue<string>(out var s)) continue;
+                if (ReferenceEquals(Redact(s, redact, replace, keep), s)) continue;
+                a[k] = JsonValue.Create(replace(s));
+                changed = true;
+            }
+
             return changed ? node.ToJsonString(RelaxedJson) : value;
         }
 
