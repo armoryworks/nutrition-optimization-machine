@@ -1,3 +1,4 @@
+import { signal } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { provideHttpClient } from '@angular/common/http';
 import { provideHttpClientTesting } from '@angular/common/http/testing';
@@ -6,6 +7,9 @@ import { provideRouter } from '@angular/router';
 import { of } from 'rxjs';
 import { Profile, ProfileFormData } from './profile.component';
 import { ReferenceService } from '../core/services/reference.service';
+import { AuthService } from '../core/services/auth.service';
+import { PersonService } from '../core/services/person.service';
+import { LearningModeService } from '../core/services/learning-mode.service';
 import { ReferenceDiscriminator } from '../core/models/reference-discriminator.model';
 import { ReferenceItem } from '../core/models/reference-item.model';
 
@@ -245,5 +249,81 @@ describe('Profile (wizard) invalid submit feedback', () => {
     const name = fixture.nativeElement.querySelector('[data-testid="profile-name-input"]') as HTMLInputElement;
     expect(document.activeElement).toBe(name);
     expect(fieldErrorsFor(fixture, 'name')).toEqual(['Name is required']);
+  });
+});
+
+describe('Profile learning mode', () => {
+  const LEARNING_MODE_ID = 40;
+
+  function create(mode: 'standalone' | 'wizard') {
+    const saveProfile = vi.fn(() => of({}));
+    const set = vi.fn();
+    TestBed.configureTestingModule({
+      imports: [Profile],
+      providers: [
+        provideHttpClient(),
+        provideHttpClientTesting(),
+        provideNoopAnimations(),
+        provideRouter([]),
+        { provide: AuthService, useValue: { personId: signal(5), ensurePersonId: () => of(5) } },
+        {
+          provide: PersonService,
+          useValue: {
+            getOnboardingState: () => of({
+              personDetails: { id: 5, name: 'Liz' },
+              attributes: [{ attributeTypeRefId: LEARNING_MODE_ID, value: 'on' }],
+            }),
+            getCurrentPerson: () => of({ attributes: [] }),
+            saveProfile,
+          },
+        },
+        { provide: LearningModeService, useValue: { enabled: signal(false), set } },
+        {
+          provide: ReferenceService,
+          useValue: {
+            getReferencesBulk: () => of({
+              [ReferenceDiscriminator.PersonActivityLevelType]: [],
+              [ReferenceDiscriminator.PersonHealthGoalType]: [],
+              [ReferenceDiscriminator.PersonAttributeType]: [
+                attributeType(UNIT_SYSTEM_ID, 'Unit System'),
+                attributeType(LEARNING_MODE_ID, 'Learning Mode'),
+              ],
+            }),
+          },
+        },
+      ],
+    });
+    const fixture = TestBed.createComponent(Profile);
+    fixture.componentRef.setInput('mode', mode);
+    fixture.detectChanges();
+    return { fixture, saveProfile, set };
+  }
+
+  it('sits beside the unit system on the profile, shows the saved value and saves a change', () => {
+    const { fixture, saveProfile, set } = create('standalone');
+    const el = fixture.nativeElement as HTMLElement;
+
+    const toggle = el.querySelector('[data-testid="profile-learning-mode-toggle"]');
+    expect(toggle).not.toBeNull();
+    expect(toggle!.closest('.nom-form__fields')!.querySelector('[data-testid="profile-unit-system-toggle"]')).not.toBeNull();
+    expect(fixture.componentInstance.learningMode()).toBe(true);
+
+    fixture.componentInstance.learningMode.set(false);
+    fixture.componentInstance.submit();
+
+    const request = (saveProfile.mock.calls[0] as unknown[])[1] as { attributes: { attributeTypeRefId: number; value: string }[] };
+    expect(request.attributes).toContainEqual({ attributeTypeRefId: LEARNING_MODE_ID, value: 'off' });
+    expect(set).toHaveBeenCalledWith(false);
+  });
+
+  it('is neither shown nor saved in the onboarding wizard', () => {
+    const { fixture } = create('wizard');
+    let emitted: ProfileFormData | undefined;
+    fixture.componentInstance.stepComplete.subscribe(d => (emitted = d));
+    fixture.componentInstance.profileForm.patchValue({ name: 'Liz' });
+    fixture.componentInstance.submit();
+
+    expect((fixture.nativeElement as HTMLElement).querySelector('[data-testid="profile-learning-mode-toggle"]')).toBeNull();
+    expect(emitted!.attributes.some(a => a.attributeTypeRefId === LEARNING_MODE_ID)).toBe(false);
   });
 });

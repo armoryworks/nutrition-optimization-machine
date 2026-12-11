@@ -1,0 +1,13 @@
+<div class="nom-learning-note" role="group" [attr.id]="noteId()" [attr.aria-label]="note().title" [attr.data-testid]="testId()">
+  <p class="nom-learning-note__title" [attr.data-testid]="testId() + '-title'">{{ note().title }}</p>
+  <p class="nom-learning-note__text" [attr.data-testid]="testId() + '-definition'">{{ note().definition }}</p>
+  <p class="nom-learning-note__text" [attr.data-testid]="testId() + '-purpose'">
+    @if (note().inContext) {
+      <span class="nom-learning-note__context" [attr.data-testid]="testId() + '-in-context'">In this recipe:</span>
+    }
+    {{ note().purpose }}
+  </p>
+  @if (note().source; as source) {
+    <p class="nom-learning-note__source" [attr.data-testid]="testId() + '-source'">Source: {{ source }}</p>
+  }
+</div>

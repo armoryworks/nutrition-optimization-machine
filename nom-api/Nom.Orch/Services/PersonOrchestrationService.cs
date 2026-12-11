@@ -27,6 +27,12 @@ namespace Nom.Orch.Services
         /// <summary>Reference id of the "Unit System" person attribute (metric | imperial); kept when a profile save omits it.</summary>
         public const long UnitSystemAttributeType = 11078;
 
+        /// <summary>Reference id of the "Learning Mode" person attribute (on | off, off when absent); kept when a profile save omits it.</summary>
+        public const long LearningModeAttributeType = 11079;
+
+        /// <summary>The person attributes a profile save keeps when its request omits them: preferences set on their own screen.</summary>
+        private static readonly long[] KeptPreferences = { UnitSystemAttributeType, LearningModeAttributeType };
+
         private readonly ApplicationDbContext _dbContext;
         private readonly IHttpContextAccessor _httpContextAccessor;
         private readonly IPrivacyOrchestrationService _privacyOrchestrationService;
@@ -771,9 +777,9 @@ namespace Nom.Orch.Services
                 currentPersonId = person.Id;
 
                 // Remove all existing attributes for this person
-                var keepUnitSystem = request.Attributes?.Any(a => a.AttributeTypeRefId == UnitSystemAttributeType) != true;
+                var kept = KeptPreferences.Where(type => request.Attributes?.Any(a => a.AttributeTypeRefId == type) != true).ToList();
                 var oldAttributes = await _dbContext.PersonAttributes
-                    .Where(pa => pa.PersonId == person.Id && !(keepUnitSystem && pa.AttributeTypeId == UnitSystemAttributeType))
+                    .Where(pa => pa.PersonId == person.Id && !kept.Contains(pa.AttributeTypeId))
                     .ToListAsync();
                 _dbContext.PersonAttributes.RemoveRange(oldAttributes);
             }

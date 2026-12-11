@@ -165,3 +165,32 @@ ck23r-referral-gelatina	referral	Gelatina di Ribes N. 739	-	-	-	*	*	ok	-	rule:co
 ck23r-italian-count	referral	Uova N. 2	2	Piece	-	*	*	ok	-	rule:construction	constructed (U8): an Italian count of a food stays a count
 ck24s-84709	and-a-half	a pound and three quarters of lump sugar	1.75	Pound	-	*	*	ok	-	rule:and-a-half	checkpoint 10 V9, recipe 84709: a measure and its three quarters are one amount; was 1 Pound
 ck24s-two-thirds	and-a-half	a pint and two thirds of milk	3.333	Cup	-	*	*	ok	-	rule:and-a-half	constructed (V9): a measure and its two thirds are one amount
+pom-peck	old-measure	a peck of flour	8.81	Liter	-	*	*	ok	-	rule:old-measures	repairability.md B (peck, 359 lines read as no amount): a dry peck is 8.809768 L (NIST Handbook 44, Appendix C)
+pom-quarter-peck	old-measure	One-quarter peck of apples	2.202	Liter	-	*	*	ok	-	rule:old-measures	a spelt fraction of a peck; was no amount
+pom-bushel	old-measure	½ bushel tomatoes	17.62	Liter	-	*	*	ok	-	rule:old-measures	a bushel is 4 pecks; was no amount
+pom-stone	old-measure	½-stone green gooseberries	7	Pound	-	*	*	ok	-	rule:old-measures	repairability.md B (stone): 14 pounds
+pom-stone-jar	old-measure	a stone jar or pot or iron or granite-ware, meat	-	-	-	*	*	ok	-	rule:old-measures	a stone vessel is no amount
+pom-dram	old-measure	two drams of powdered mace	2	Piece	-	*	*	ok	-	rule:old-measures	branch review POM-3: a dram with no other word may be the avoirdupois dram (1.77 g), the apothecaries' drachm (3.89 g) or the fluid dram (3.70 mL); no honest size, so it stays a count the label does not weigh
+pom-fluid-dram	old-measure	1 fluid dram oil of bitter almonds	3.697	Milliliter	-	*	*	ok	-	rule:old-measures	a fluid dram is 1/8 fluid ounce
+pom-breakfast-cup	old-measure	2 breakfastcups flour	2	Cup	-	*	*	ok	-	rule:old-measures	repairability.md B (breakfastcup): half a pint (Douglas 1903), the parser's pint being 2 Cup
+pom-breakfast-cupful	old-measure	a breakfast-cupful of cream	1	Cup	-	*	*	ok	-	rule:old-measures	hyphenated form
+pom-glass	old-measure	2 glasses of wine	2	Piece	-	*	*	ok	-	rule:old-measures	repairability.md B: a glass has no honest size; it stays a count the label does not weigh
+pom-handful	old-measure	a handful of parsley	1	Piece	-	*	*	ok	-	rule:old-measures	no honest size
+pom-great-spoonful	modified-measure	a great spoonful of butter	1	Tablespoon	-	*	*	ok	-	rule:old-measures	repairability.md B: a size word before a known measure (great, scant, heaping)
+pom-heaping	modified-measure	heaping teaspoonful of flour	1	Teaspoon	-	*	*	ok	-	rule:old-measures	a size word with no number before the measure is one
+pom-scant	modified-measure	scant teaspoonful of pepper	1	Teaspoon	-	*	*	ok	-	rule:old-measures	scant before a known unit
+pom-dessert-spoonful	modified-measure	1 dessert spoonful mustard	2	Teaspoon	-	*	*	ok	-	rule:old-measures	a two-word dessert spoonful is 2 teaspoons
+pom-half-gill	modified-measure	½ a gill of cream	0.25	Cup	-	*	*	ok	-	rule:old-measures	repairability.md B (needs a person): ½ a gill
+pom-each-bracket	stated-size	4 (6-ounce) salmon fillets	24	Ounce	-	*	*	ok	-	rule:stated-size	the lead's ruling of 2026-12-10: a size before the food is the size of each
+pom-each-hyphen	stated-size	2 4-ounce lobster tails	8	Ounce	-	*	*	ok	-	rule:stated-size	a hyphenated size before the food is the size of each
+pom-whole-after	stated-size	3 cherry tomatoes (2 ounces)	2	Ounce	-	*	*	ok	-	rule:stated-size	the lead's ruling: a size after the food is the size of the whole
+pom-stick	stated-size	1 stick (8 tablespoons) butter	8	Tablespoon	-	*	*	ok	-	rule:stated-size	the lead's ruling: 8 tablespoons
+pom-whole-about	stated-size	4 boneless chicken breasts (about 2 pounds)	2	Pound	-	*	*	ok	-	rule:stated-size	nutrition-piece-measure.md Q1: a size after the food is the whole
+pom-turkey	stated-size	a turkey of about seven pounds	7	Pound	-	*	*	ok	-	rule:stated-size	nutrition-piece-measure.md (124646): the size of the whole bird
+pom-each-after	stated-size	six trout of about one quarter pound each	1.5	Pound	-	*	*	ok	-	rule:stated-size	a size after the food with each is the size of each
+pom-cannot-tell	stated-size	12 (336g) ounces cream cheese (at room temperature)	12	Piece	-	*	*	ok	-	rule:stated-size	a size followed by a measure says nothing of the count: nothing changes
+pom-lbs-ozs	compound	2 lbs. 8 ozs. of butter	2.5	Pound	-	*	*	ok	-	rule:compound	repairability.md C: pounds and ounces with no and; was 2 Pound
+pom-lb-oz-words	compound	one pound twelve ounces of sugar	1.75	Pound	-	*	*	ok	-	rule:compound	spelt numbers with no and
+pom-pints-cup	compound	2 pints 1 cup milk	5	Cup	-	*	*	ok	-	rule:compound	branch review POM-6: two measures that both read as cups add up; was 4 Cup
+pom-oz-period-other-food	stated-size	1 egg, 1 oz. butter	1	Piece	-	*	*	ok	-	rule:stated-size	branch review POM-1: an amount after a comma that a food follows is another food's, also after an abbreviation period
+pom-teacup	old-measure	a tea-cup of cream	0.5	Cup	-	*	*	ok	-	rule:old-measures	branch review POM-4: an old-fashioned teacup holds a gill (The New England Cook Book, 1836)

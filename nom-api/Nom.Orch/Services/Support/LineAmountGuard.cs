@@ -19,7 +19,11 @@ namespace Nom.Orch.Services.Support
     /// A grounded new amount replaces the stored one only where the stored one contradicts the source: it is
     /// not grounded; its unit is not sane ("1 teaspn. salt" stored as a piece); it is a count in pieces of a
     /// measure the source names for the food ("a large tablespoon of butter" stored as one piece), the new
-    /// amount being that measure and the source not also stating the count as a count of the food; it is the
+    /// amount being that measure and the source not also stating the count as a count of the food; it is the count of a
+    /// food, or the size of one, whose line states its size, the new amount being what the line's size gives ("4 (6-ounce)
+    /// salmon fillets" stored as 4 pieces is 24 ounces, "3 cherry tomatoes (2 ounces)" 2 ounces), unless the size is a volume
+    /// the food has no density for, or a size before the food, read as each, is more than four times or under a quarter of the
+    /// food's weight per item, when the count stands; it is the
     /// first part of an amount the source states in the same measure ("a pound and a half", "1-1/4 cups");
     /// or it is empty on a line of a kind that takes an amount (an ingredient, a reference such as a sauce
     /// made by another recipe, or equipment such as boiling water). An empty note, instruction or artefact
@@ -27,7 +31,8 @@ namespace Nom.Orch.Services.Support
     /// face, and the method states, once and right before the line's own words, a measure of them ("one and
     /// one-half cups of boiling water"), read the same again here, or, for a note or instruction that is no fold of lines, the
     /// line itself states a measure of the food it names ("White-wine vinegar 3½ quarts" read as an instruction); a count of
-    /// pieces never. Every other difference keeps the stored amount and is held, with its
+    /// pieces never. A count of pieces on a line that states another food's amount after a comma or a semicolon is held before any of this, since
+    /// the measure the line now reads may be another food's. Every other difference keeps the stored amount and is held, with its
     /// reason, for the line judge. No model and no database.
     /// </summary>
     public static class LineAmountGuard
@@ -60,6 +65,15 @@ namespace Nom.Orch.Services.Support
             /// <summary>Replaced: the stored count in pieces is the number of a measure the source names for the food.</summary>
             public const string CountOfMeasure = "count-of-measure";
 
+            /// <summary>Replaced: the stored amount is the count of a food, or the size of one, whose line states its size, and the new amount is what that size gives (<see cref="IngredientLineParser.CountSize"/>).</summary>
+            public const string StatedSize = "stated-size";
+
+            /// <summary>Kept: the stored amount is a count of a food whose line states its size as a volume, and the food has no density to weigh that volume by.</summary>
+            public const string StatedVolumeUnweighed = "stated-volume-unweighed";
+
+            /// <summary>Kept: the size a line states before its food is read as the size of each, and that size is more than four times or under a quarter of the food's weight per item, so it may be the size of the whole ("40 (1/2 pound) marshmallows").</summary>
+            public const string StatedSizeImplausible = "stated-size-implausible";
+
             /// <summary>Replaced: the stored amount is the first part of the amount the source states.</summary>
             public const string AddedPart = "added-part";
 
@@ -87,14 +101,17 @@ namespace Nom.Orch.Services.Support
             /// <summary>Held: both amounts stand in the source and differ ("four or five oranges").</summary>
             public const string BothGrounded = "both-grounded";
 
-            public static readonly string[] Held = { RebuiltEmpty, RebuiltEmptyMethod, RebuiltUngrounded, Kind, BothGrounded };
+            /// <summary>Held: the stored amount is a count and after a comma or a semicolon the line states another amount of another food ("1 bushel of cucumbers, peeled; 2 doz. large onions"), so the measure it now reads may be another food's.</summary>
+            public const string SeveralFoods = "several-foods";
+
+            public static readonly string[] Held = { RebuiltEmpty, RebuiltEmptyMethod, RebuiltUngrounded, Kind, BothGrounded, SeveralFoods };
         }
 
         /// <summary>The guard's verdict on one line with its reason.</summary>
         public sealed record Decision(Verdict Verdict, string Reason);
 
-        /// <summary>One amount as the guard reads it: the unit by measurement name, the line's kind, the food's name, its weight per item, and whether it came from the method.</summary>
-        public sealed record Amount(decimal Quantity, string? Unit, string? Kind, string? Food, decimal? GramsPerItem, bool FromMethod = false);
+        /// <summary>One amount as the guard reads it: the unit by measurement name, the line's kind, the food's name, its weight per item, whether it came from the method, and the food's density.</summary>
+        public sealed record Amount(decimal Quantity, string? Unit, string? Kind, string? Food, decimal? GramsPerItem, bool FromMethod = false, decimal? GramsPerMilliliter = null);
 
         /// <summary>The verdict on replacing <paramref name="stored"/> with <paramref name="proposed"/> on the line <paramref name="rawLine"/>.</summary>
         public static Verdict Decide(string? rawLine, Amount stored, Amount proposed, IEnumerable<string>? method) =>
@@ -117,6 +134,13 @@ namespace Nom.Orch.Services.Support
                 return !Failures(raw, stored, steps, fromMethod: false).Contains(ReprocessRuleAudit.Grounded)
                     ? new Decision(Verdict.Keep, Reasons.StoredGrounded)
                     : new Decision(Verdict.Hold, Reasons.RebuiltEmptyMethod);
+            }
+
+            if (stored.Quantity > 0 && string.Equals(stored.Unit, IngredientLineParser.Piece, StringComparison.OrdinalIgnoreCase)
+                && !string.Equals(proposed.Unit, IngredientLineParser.Piece, StringComparison.OrdinalIgnoreCase)
+                && AnotherFood.IsMatch(FirstPart(raw)))
+            {
+                return new Decision(Verdict.Hold, Reasons.SeveralFoods);
             }
 
             var proposedFromMethod = proposed.FromMethod && !statesOwn;
@@ -145,6 +169,17 @@ namespace Nom.Orch.Services.Support
                 return new Decision(Verdict.Replace, Reasons.CountOfMeasure);
             }
 
+            if (!string.Equals(proposed.Unit, IngredientLineParser.Piece, StringComparison.OrdinalIgnoreCase)
+                && IngredientLineParser.CountSize(FirstPart(raw)) is { } sized && Reads(sized.Amount, proposed.Unit, proposed.Quantity)
+                && ((stored.Unit is { } counted && CountUnits.Contains(counted) && Math.Abs(stored.Quantity - sized.Count) <= 0.01m)
+                    || Reads(sized.Each, stored.Unit, stored.Quantity)))
+            {
+                if (Volumes.Contains(proposed.Unit!) && !(proposed.GramsPerMilliliter > 0)) return new Decision(Verdict.Keep, Reasons.StatedVolumeUnweighed);
+                return IngredientLineParser.EachSizeImplausible(sized, proposed.GramsPerItem)
+                    ? new Decision(Verdict.Keep, Reasons.StatedSizeImplausible)
+                    : new Decision(Verdict.Replace, Reasons.StatedSize);
+            }
+
             if (string.Equals(stored.Unit, proposed.Unit, StringComparison.OrdinalIgnoreCase) && proposed.Quantity > stored.Quantity
                 && (LineReads(raw, proposed.Quantity) || ReprocessRuleAudit.AddsPart(stored.Quantity, proposed.Quantity, own, named)))
             {
@@ -153,6 +188,14 @@ namespace Nom.Orch.Services.Support
 
             return new Decision(Verdict.Hold, Reasons.BothGrounded);
         }
+
+        private static readonly System.Text.RegularExpressions.Regex AnotherFood = new(
+            @"[;,]\s*(?:\d+(?:\s*/\s*\d+)?|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|half)\s+(?:[\p{L}]+\.?\s+){0,2}?(?:of\s+)?(?!(?:each|apiece|in|weight|total|lbs?|pounds?|ounces?|ozs?|grams?|gr|kg|cups?|cupfuls?|tablespoons?|teaspoons?|pints?|quarts?|gills?)\b)\p{L}{3,}",
+            System.Text.RegularExpressions.RegexOptions.Compiled | System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+
+        private static readonly HashSet<string> Volumes = new(StringComparer.OrdinalIgnoreCase) { "Cup", "Tablespoon", "Teaspoon", "Milliliter", "Liter", "Pinch" };
+
+        private static readonly HashSet<string> CountUnits = new(StringComparer.OrdinalIgnoreCase) { IngredientLineParser.Piece, "Stalk", "Slice" };
 
         /// <summary>Whether the verdict lets the new amount stand.</summary>
         public static bool Takes(Verdict verdict) => verdict is Verdict.Same or Verdict.Replace;
@@ -186,6 +229,9 @@ namespace Nom.Orch.Services.Support
         private static bool LineStates(string raw) => IngredientLineParser.Parse(FirstPart(raw)) != null || ReprocessRuleAudit.StatesAmount(raw);
 
         private static bool LineReads(string raw, decimal quantity) => IngredientLineParser.Parse(FirstPart(raw)) is { } read && read.Quantity == quantity;
+
+        private static bool Reads(ParsedQuantity read, string? unit, decimal quantity) =>
+            string.Equals(read.MeasurementName, unit, StringComparison.OrdinalIgnoreCase) && Math.Abs(read.Quantity - quantity) <= 0.01m;
 
         private static bool Reads(string phrase, Amount amount) =>
             IngredientLineParser.Parse(phrase) is { } read

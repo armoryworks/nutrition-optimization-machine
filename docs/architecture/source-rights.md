@@ -814,6 +814,7 @@ Walked by tests with a facts-only recipe beside one of another class (`SourceRig
 | search, popular, recent, random, suggestions | line wording, description; a food named from the line | `LineWording`; withheld prose; `FoodName` |
 | smart shopping list (generate, optimize), grocery export, a list a recipe is added to, the pantry's needed list | line wording; a stored distinctive title in an item note; a food named from the line | `LineWording`; `ShoppingItemNote`; `FoodName` (items named "Ingredient" are never merged) |
 | `GET api/Recipe/dashboard/analytics` (`mostUsedIngredients`) | a food named from the line | `FoodName` |
+| `GET api/Recipe/{id}/learning` (the learning mode) | line wording, step text | terms and texts are the glossary's own, never the recipe's; a withheld or facts-only recipe's step notes carry no offsets (`RecipeLearning`, `RecipeLearningServiceTests`) |
 | bulk export (JSON, CSV) and print (PDF) | line wording, description, steps; a food named from the line | `LineWording`; withheld prose; `FoodName` |
 | meal plans, plan week view, dashboard | a stored distinctive title | `EntryTitle` |
 | plans, cookbooks, curation queue, image finder | description, steps | withheld prose |

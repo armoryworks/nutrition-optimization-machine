@@ -853,6 +853,68 @@
   margin-left: auto;
 }
 
+.nom-recipe__learn-toggle--on {
+  background: var(--mat-sys-secondary-container);
+  color: var(--mat-sys-on-secondary-container);
+}
+
+.nom-recipe__learn-status {
+  margin: 0 vars.$spacing-4 vars.$spacing-2;
+  font-size: vars.$font-size-sm;
+  color: var(--mat-sys-on-surface-variant);
+}
+
+.nom-recipe__learn-btn {
+  min-width: 32px;
+  min-height: 32px;
+  justify-content: center;
+}
+
+.nom-recipe__learn-term,
+.nom-recipe__learn-item-btn {
+  padding: 0;
+  border: none;
+  background: none;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.nom-recipe__learn-term {
+  border-bottom: 1px dotted;
+  color: inherit;
+
+  &[aria-expanded='true'] { color: var(--mat-sys-primary); }
+}
+
+.nom-recipe__learn-item-btn {
+  min-height: 32px;
+  color: var(--mat-sys-primary);
+  text-decoration: underline dotted;
+}
+
+.nom-recipe__learn-term,
+.nom-recipe__learn-btn,
+.nom-recipe__learn-item-btn {
+  &:focus-visible { outline: 2px solid var(--mat-sys-primary); }
+}
+
+.nom-recipe__learn-more {
+  margin-top: vars.$spacing-3;
+}
+
+.nom-recipe__learn-heading {
+  margin: vars.$spacing-2 0 0;
+  font-size: vars.$font-size-sm;
+  color: var(--mat-sys-on-surface-variant);
+}
+
+.nom-recipe__learn-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
 .nom-recipe-print {
   display: none;
 }

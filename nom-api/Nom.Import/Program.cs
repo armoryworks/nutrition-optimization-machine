@@ -148,6 +148,18 @@ namespace Nom.Import
                 return;
             }
 
+            if (Array.IndexOf(args, SoundnessReport.Flag) >= 0)
+            {
+                Environment.ExitCode = await SoundnessReport.RunAsync(host, args);
+                return;
+            }
+
+            if (Array.IndexOf(args, PieceMeasureLabelReport.Flag) >= 0)
+            {
+                Environment.ExitCode = await PieceMeasureLabelReport.RunAsync(host, args);
+                return;
+            }
+
             if (Array.IndexOf(args, "--dish-words") >= 0)
             {
                 await RunDishWordsAsync(host, args);

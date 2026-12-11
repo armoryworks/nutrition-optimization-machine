@@ -145,7 +145,7 @@ namespace Nom.Api.Services
                         ri.RecipeId,
                         Line = new RecipeNutritionService.InputLine(ri.IngredientId, ri.Quantity, ri.MeasurementId, ri.LineKind, ri.AlcoholRetention, ri.AlcoholRetentionBasis,
                             (long?)ri.Measurement.MeasurementCategoryId, ri.Measurement.BaseUnitConversionFactor, (bool?)ri.Measurement.IsContainer ?? false,
-                            ri.Ingredient.GramsPerMilliliter, ri.Ingredient.GramsPerItem, ri.Ingredient.ReferenceServingGrams, ri.RawLine, ri.Ingredient.Description),
+                            ri.Ingredient.GramsPerMilliliter, ri.Ingredient.GramsPerItem, ri.Ingredient.ReferenceServingGrams, ri.RawLine, ri.Ingredient.Description, ri.Measurement.Name),
                     })
                     .ToListAsync(cancellationToken))
                 .ToLookup(l => l.RecipeId, l => l.Line);

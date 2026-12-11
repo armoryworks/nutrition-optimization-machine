@@ -89,6 +89,17 @@
           </mat-button-toggle-group>
         </div>
 
+        @if (isStandalone() && hasLearningMode()) {
+          <div class="nom-profile__learning-toggle">
+            <mat-slide-toggle [checked]="learningMode()"
+                              (change)="learningMode.set($event.checked)"
+                              data-testid="profile-learning-mode-toggle">
+              Learning mode
+            </mat-slide-toggle>
+            <span class="nom-profile__option-hint">Recipe pages explain ingredients, techniques and tools.</span>
+          </div>
+        }
+
         @if (unitSystem() === 'imperial') {
           <div class="nom-form__field-row">
             <mat-form-field appearance="outline">

@@ -532,6 +532,8 @@ namespace Nom.Api.Tests.Services
             db.RecipeReprocessJournals.Add(new RecipeReprocessJournalEntity { RecipeId = w.Stew, OldSteps = $"[{{\"description\":\"{Marker}\"}}]", NewSteps = $"[{{\"description\":\"{Marker}\"}}]" });
             db.LineGuardHolds.Add(new LineGuardHoldEntity { RecipeId = w.Stew, IngredientId = w.CatalogFood, RawLine = $"{Marker} line", StoredFood = Marker, Reason = "r", RuleVersion = "v" });
             db.ReprocessCandidates.Add(new ReprocessCandidateEntity { RecipeId = w.Stew });
+            db.RecipeSoundness.Add(new RecipeSoundnessEntity { RecipeId = w.Stew, Verdict = RecipeSoundnessVerdict.Flagged, Reasons = "cut-off", Evidence = $"[{{\"code\":\"cut-off\",\"evidence\":\"{Marker} of\"}}]", RuleVersion = "v" });
+            db.AuditLogEntries.Add(new AuditLogEntryEntity { EntityType = RecipeSoundnessService.EntityType, EntityId = w.Stew, ChangeType = RecipeSoundnessService.ChangeType, PropertyName = "run", NewValue = $"{Marker} evidence", Timestamp = T0.AddDays(-1), ChangedByPersonId = 1 });
             db.RecipeImageCandidates.Add(new RecipeImageCandidateEntity { RecipeId = w.Stew, ImageUrl = $"https://img.example/{Marker}.jpg" });
             db.LaneDecisions.Add(new LaneDecisionEntity { Lane = "prose", Subject = $"recipe:{w.Stew}", SignalsJson = $"{{\"s\":\"{Marker}\"}}", VerdictsJson = $"{{\"v\":\"{Marker}\"}}", AuditJson = Marker });
             await db.SaveChangesAsync();
@@ -565,6 +567,7 @@ namespace Nom.Api.Tests.Services
             }
 
             (await RowsHoldingAsync(db, w.Open, Marker)).Should().NotBeEmpty("the scan finds the text where it was not purged");
+            (await db.AuditLogEntries.AnyAsync(a => a.EntityType == RecipeSoundnessService.EntityType && (a.NewValue ?? "").Contains(Marker))).Should().BeFalse("the soundness journal's evidence quotes the recipe's method");
             var stew = await db.Recipes.IgnoreQueryFilters().SingleAsync(r => r.Id == w.Stew);
             (stew.Name, stew.SourceUrl).Should().Be(("Beef Stew", "https://forbidden.example/stew/"));
             var row = await db.RecipeRemovals.SingleAsync(r => r.RecipeId == w.Stew);

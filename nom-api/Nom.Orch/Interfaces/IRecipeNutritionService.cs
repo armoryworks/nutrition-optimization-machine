@@ -18,5 +18,8 @@ namespace Nom.Orch.Interfaces
 
         /// <summary>Recompute every recipe that uses the ingredient (after its nutrition changed).</summary>
         Task<int> RecalculateForIngredientAsync(long ingredientId);
+
+        /// <summary>The label a recalculation of each recipe would leave, read in a few queries and written nowhere; <see cref="RecalculateManyAsync"/> writes exactly these.</summary>
+        Task<IReadOnlyList<Services.RecipeNutritionService.LabelPlan>> PlanManyAsync(IReadOnlyCollection<long> recipeIds);
     }
 }

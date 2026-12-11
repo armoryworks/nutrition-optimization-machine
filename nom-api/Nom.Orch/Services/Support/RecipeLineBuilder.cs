@@ -37,7 +37,7 @@ namespace Nom.Orch.Services.Support
     public sealed class RecipeLineBuilder
     {
         /// <summary>Raised whenever a rule this builder applies changes, so a rebuild can tell which recipes an older version built.</summary>
-        public const string Version = "line-builder/16";
+        public const string Version = "line-builder/17";
 
         /// <summary>Fallback unit for unparseable ingredient lines. Seeded "each"-style measurement.</summary>
         public const long DefaultMeasurementId = 1L;
@@ -156,6 +156,7 @@ namespace Nom.Orch.Services.Support
                 var line = new BuiltLine { SortOrder = i, RawLine = rawLine, Wording = wording, Food = found, Link = link, ByWording = byWording, Created = found != null && createdHere.Contains(found) };
                 var amount = await AmountAsync(ingredient, PackageLineService.CountsDrained(line.FoodName, ingredient.RawLine));
                 if (amount != null && AlternativeAmount(rawLine, line.FoodName) is { } own && await FindMeasurementIdAsync(own.MeasurementName) != null) amount = own;
+                amount = IngredientLineParser.ForFood(ingredient.RawLine, amount, found?.GramsPerItem);
                 if (amount != null)
                 {
                     line.Quantity = amount.Quantity;

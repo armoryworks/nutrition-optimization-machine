@@ -52,7 +52,38 @@
       <mat-icon>print</mat-icon>
       Print
     </button>
+    @if (loggedIn()) {
+      <button mat-stroked-button type="button"
+              class="nom-recipe__learn-toggle"
+              [class.nom-recipe__learn-toggle--on]="learningOn()"
+              [attr.aria-pressed]="learningOn()"
+              (click)="toggleLearning()"
+              data-testid="recipe-learning-toggle-btn">
+        <mat-icon>school</mat-icon>
+        Learning mode
+      </button>
+    }
   </div>
+
+  @if (learningShown()) {
+    <p class="nom-recipe__learn-status" role="status" data-testid="recipe-learning-status">
+      @switch (learningState()) {
+        @case ('loading') {
+          <span data-testid="recipe-learning-loading">Loading explanations&hellip;</span>
+        }
+        @case ('error') {
+          <span data-testid="recipe-learning-error">Explanations could not be loaded. Turn learning mode off and on to try again.</span>
+        }
+        @case ('ready') {
+          @if (learningEmpty()) {
+            <span data-testid="recipe-learning-empty">Nothing in this recipe is explained yet.</span>
+          } @else {
+            <span data-testid="recipe-learning-hint">Open a marked ingredient, step word or tool to read what it does.</span>
+          }
+        }
+      }
+    </p>
+  }
 
   @if (toolNotes().length) {
     <div
@@ -372,6 +403,16 @@
                 @if (row.ingredient.notes) {
                   <span class="nom-recipe__ingredient-notes">({{ row.ingredient.notes }})</span>
                 }
+                @if (learningReady() && lineLearning(row.ingredient).length) {
+                  <button type="button" class="nom-recipe__swap-btn nom-recipe__learn-btn"
+                          [attr.aria-expanded]="isNoteOpen('line-' + $index)"
+                          [attr.aria-controls]="'learn-line-' + $index"
+                          [attr.aria-label]="'What ' + row.ingredient.name + ' does'"
+                          (click)="toggleNote('line-' + $index)"
+                          data-testid="ingredient-learn-btn">
+                    <mat-icon aria-hidden="true">school</mat-icon>
+                  </button>
+                }
                 @if (row.ingredient.substitutions?.length || recipeSubsFor(row.ingredient.ingredientId).length) {
                   <span class="nom-recipe__swap-anchor">
                     <button type="button" class="nom-recipe__swap-btn" title="Substitutions"
@@ -420,12 +461,39 @@
                     }
                   </span>
                 }
+                @if (learningReady() && isNoteOpen('line-' + $index)) {
+                  <div [id]="'learn-line-' + $index" data-testid="ingredient-learn-note">
+                    @for (entry of lineLearning(row.ingredient); track $index) {
+                      <nom-learning-note [note]="entry" testId="ingredient-learning-note" />
+                    }
+                  </div>
+                }
               }
             </li>
           }
         </ul>
       } @else {
         <p class="nom-recipe__empty-section" data-testid="recipe-ingredients-empty">No ingredients listed.</p>
+      }
+
+      @if (learningReady() && learningUnmatched().length) {
+        <section class="nom-recipe__learn-more" aria-labelledby="recipe-learning-more-title" data-testid="recipe-learning-more-ingredients">
+          <h3 class="nom-recipe__learn-heading" id="recipe-learning-more-title">More about the ingredients</h3>
+          <ul class="nom-recipe__learn-list">
+            @for (entry of learningUnmatched(); track $index) {
+              <li data-testid="recipe-learning-more-item">
+                <button type="button" class="nom-recipe__learn-item-btn"
+                        [attr.aria-expanded]="isNoteOpen('more-' + $index)"
+                        [attr.aria-controls]="'learn-more-' + $index"
+                        (click)="toggleNote('more-' + $index)"
+                        data-testid="recipe-learning-more-btn">{{ entry.title }}</button>
+                @if (isNoteOpen('more-' + $index)) {
+                  <nom-learning-note [note]="entry" [noteId]="'learn-more-' + $index" testId="recipe-learning-more-note" />
+                }
+              </li>
+            }
+          </ul>
+        </section>
       }
 
       @if (augmentations().length > 0) {
@@ -486,6 +554,30 @@
               }
             </ul>
           }
+          @if (learningReady() && learningWithheldSteps().length) {
+            <section class="nom-recipe__learn-more" aria-labelledby="recipe-learning-method-title" data-testid="recipe-learning-method-notes">
+              <h3 class="nom-recipe__learn-heading" id="recipe-learning-method-title">About the method</h3>
+              @for (group of learningWithheldSteps(); track group.stepNumber) {
+                <div class="nom-recipe__learn-step-group" data-testid="recipe-learning-method-step">
+                  <p class="nom-recipe__learn-heading">Step {{ group.stepNumber }}</p>
+                  <ul class="nom-recipe__learn-list">
+                    @for (note of group.notes; track $index) {
+                      <li>
+                        <button type="button" class="nom-recipe__learn-item-btn"
+                                [attr.aria-expanded]="isNoteOpen('held-' + group.stepNumber + '-' + $index)"
+                                [attr.aria-controls]="'learn-held-' + group.stepNumber + '-' + $index"
+                                (click)="toggleNote('held-' + group.stepNumber + '-' + $index)"
+                                data-testid="step-learn-unplaced-btn">{{ note.title }}</button>
+                        @if (isNoteOpen('held-' + group.stepNumber + '-' + $index)) {
+                          <nom-learning-note [note]="note" [noteId]="'learn-held-' + group.stepNumber + '-' + $index" testId="step-learning-note" />
+                        }
+                      </li>
+                    }
+                  </ul>
+                </div>
+              }
+            </section>
+          }
           @if (recipe()!.sourceUrl) {
             <a [href]="recipe()!.sourceUrl" target="_blank" rel="noopener noreferrer" data-testid="recipe-method-source-link">Full method at {{ sourceHost() || 'the original recipe' }}</a>
           }
@@ -498,7 +590,33 @@
                 [class.nom-recipe__step--altered]="step.altered"
                 [class.nom-recipe__step--augmentation]="step.augmentation"
                 [attr.data-testid]="step.augmentation ? 'step-augmentation' : (step.altered ? 'step-altered' : null)">
-              {{ step.text }}
+              @if (learningMarks().get($index); as marks) {
+                @let stepIndex = $index;
+                <span class="nom-recipe__learn-text">@for (segment of marks.segments; track $index) {@if (segment.note) {<button type="button" class="nom-recipe__learn-term" [attr.aria-expanded]="isNoteOpen('step-' + stepIndex + '-' + segment.noteIndex)" [attr.aria-controls]="'learn-step-' + stepIndex + '-' + segment.noteIndex" (click)="toggleNote('step-' + stepIndex + '-' + segment.noteIndex)" data-testid="step-learn-term">{{ segment.text }}</button>} @else {<span>{{ segment.text }}</span>}}</span>
+                @for (segment of marks.segments; track $index) {
+                  @if (segment.note && isNoteOpen('step-' + stepIndex + '-' + segment.noteIndex)) {
+                    <nom-learning-note [note]="segment.note" [noteId]="'learn-step-' + stepIndex + '-' + segment.noteIndex" testId="step-learning-note" />
+                  }
+                }
+                @if (marks.unplaced.length) {
+                  <ul class="nom-recipe__learn-list" aria-label="More in this step" data-testid="step-learn-unplaced">
+                    @for (item of marks.unplaced; track item.noteIndex) {
+                      <li>
+                        <button type="button" class="nom-recipe__learn-item-btn"
+                                [attr.aria-expanded]="isNoteOpen('step-' + stepIndex + '-' + item.noteIndex)"
+                                [attr.aria-controls]="'learn-step-' + stepIndex + '-' + item.noteIndex"
+                                (click)="toggleNote('step-' + stepIndex + '-' + item.noteIndex)"
+                                data-testid="step-learn-unplaced-btn">{{ item.note.title }}</button>
+                        @if (isNoteOpen('step-' + stepIndex + '-' + item.noteIndex)) {
+                          <nom-learning-note [note]="item.note" [noteId]="'learn-step-' + stepIndex + '-' + item.noteIndex" testId="step-learning-note" />
+                        }
+                      </li>
+                    }
+                  </ul>
+                }
+              } @else {
+                {{ step.text }}
+              }
               @if (step.temperatureFahrenheit != null) {
                 <span class="nom-recipe__step-badge" data-testid="step-effect-badge">
                   {{ step.temperatureFahrenheit }}&deg;F
@@ -514,6 +632,26 @@
         </ol>
       } @else {
         <p class="nom-recipe__empty-section">No instructions listed.</p>
+      }
+
+      @if (learningReady() && learning()!.tools.length) {
+        <section class="nom-recipe__learn-more" aria-labelledby="recipe-learning-tools-title" data-testid="recipe-learning-tools">
+          <h3 class="nom-recipe__learn-heading" id="recipe-learning-tools-title">Tools</h3>
+          <ul class="nom-recipe__learn-list">
+            @for (tool of learning()!.tools; track $index) {
+              <li data-testid="recipe-learning-tool">
+                <button type="button" class="nom-recipe__learn-item-btn"
+                        [attr.aria-expanded]="isNoteOpen('tool-' + $index)"
+                        [attr.aria-controls]="'learn-tool-' + $index"
+                        (click)="toggleNote('tool-' + $index)"
+                        data-testid="recipe-learning-tool-btn">{{ tool.title }}</button>
+                @if (isNoteOpen('tool-' + $index)) {
+                  <nom-learning-note [note]="tool" [noteId]="'learn-tool-' + $index" testId="recipe-learning-tool-note" />
+                }
+              </li>
+            }
+          </ul>
+        </section>
       }
     </div>
   </div>

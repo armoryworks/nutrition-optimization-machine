@@ -528,6 +528,21 @@ stands in for it (one can of tomatoes is not one tomato). A line weighs what it 
   (`measurement."Measurement"."IsContainer"`). `GramsFor` gives a container unit no weight,
   so the line reports `no-conversion` and the recipe page asks the cook for grams or ounces.
 
+**A misread Piece** is the other exception (`cleanup2/nutrition-piece-measure`, 2026-12-10): a
+line stored as a Piece whose own text carries a measure word the parser did not read ("30 lumps
+sugar", "a peck of flour", "butter the size of an egg", "a turkey of about seven pounds") is no
+count of the food, so `GramsFor` gives it no weight and it reports `no-conversion`
+(`RecipeNutritionService.UnreadMeasure`). The measure words are the `measure` row of
+`theory-roles.tsv`, read by `RecipeSoundness.PieceMeasureWord`, the one definition the
+soundness check's `piece-measure` reason reads too (`cooking-theory.md`). It reads only the
+line's own words (another food's amount on the same line is not this line's) and no measure word
+that is part of a food's name ("peanut butter cups", "free-stone peaches"). A count whose measure
+word stands only in a bracketed note ("4 (6-ounce) salmon fillets", "1 stick (8 tablespoons)
+butter") is an honest count and still weighs (soundness/2, `cleanup2/parser-old-measures`); the
+parser reads such a stated size and the rebuild puts it in the count's place. Nothing else in
+`GramsFor` changes. A derived label whose only counted lines were such lines is removed, as for
+a container line. The stored labels are recalculated by an operator step, see `cooking-theory.md`.
+
 ### Container sizes (`cleanup2/container-sources`, `cleanup2/container-weighing`)
 
 An unsized can, jar, bottle, box or package line is weighed at the most common size of that

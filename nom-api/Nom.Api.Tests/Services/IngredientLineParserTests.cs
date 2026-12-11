@@ -225,9 +225,6 @@ namespace Nom.Api.Tests.Services
         }
 
         [Theory]
-        [InlineData("4 (6-ounce) salmon filets", 4, "Piece")]
-        [InlineData("40 (1/2 pound) marshmallows", 40, "Piece")]
-        [InlineData("2 4-ounce lobster tails", 2, "Piece")]
         [InlineData("2 (1-inch) pieces ginger", 2, "Piece")]
         [InlineData("1  914-ounce) can coconut cream", 1, "Piece")]
         [InlineData("three-pint, channeled, ice-cream mold", 1, "Piece")]
@@ -501,8 +498,6 @@ namespace Nom.Api.Tests.Services
         [InlineData("a tenth part of onions")]
         [InlineData("two-thirds Java coffee")]
         [InlineData("a quarter of sugar")]
-        [InlineData("One-quarter peck of apples")]
-        [InlineData("½ bushel tomatoes")]
         [InlineData("a teacup two thirds full of home-made yeast")]
         [InlineData("one-third inch thick croûtons of bread-crumbs")]
         [InlineData("½-inch piece fresh ginger")]

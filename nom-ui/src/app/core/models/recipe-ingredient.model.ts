@@ -16,6 +16,8 @@ export interface IngredientSubstitutionModel {
 }
 
 export interface RecipeIngredientModel {
+  /** The line's own id, when the recipe answer carries one; learning-mode entries name their line by it. */
+  lineId?: number;
   ingredientId: number;
   name: string;
   /** The ingredient's nutritional food group, when classified; the shopping list's aisle fallback. */

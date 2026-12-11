@@ -175,6 +175,7 @@ namespace Nom.Data
         public DbSet<ProseStockPhraseEntity> ProseStockPhrases { get; set; } = default!;
         public DbSet<RecipeReprocessJournalEntity> RecipeReprocessJournals { get; set; } = default!;
         public DbSet<ReprocessCandidateEntity> ReprocessCandidates { get; set; } = default!;
+        public DbSet<RecipeSoundnessEntity> RecipeSoundness { get; set; } = default!;
         public DbSet<LineGuardHoldEntity> LineGuardHolds { get; set; } = default!;
         public DbSet<RecipeSourceEraEntity> RecipeSourceEras { get; set; } = default!;
         public DbSet<RecipeSubstitutionEntity> RecipeSubstitutions { get; set; } = default!;

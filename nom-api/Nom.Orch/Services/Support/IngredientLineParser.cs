@@ -53,15 +53,12 @@ namespace Nom.Orch.Services.Support
             ['⅛'] = 0.125m, ['⅜'] = 0.375m, ['⅝'] = 0.625m, ['⅞'] = 0.875m,
         };
 
-        private static readonly (string[] Forms, string Measurement, decimal Factor)[] Units =
+        private static readonly (string[] Forms, string Measurement, decimal Factor)[] BaseUnits =
         {
             (new[] { "tablespoonfuls", "tablespoonful", "tablespoons", "tablespoon", "tblsps", "tblsp", "tbsps", "tbsp", "tbps", "tbp", "tbls", "tbs", "tbl", "tb", "tablespns", "tablespn", "spoonfuls", "spoonful", "T" }, "Tablespoon", 1m),
             (new[] { "teaspoonfuls", "teaspoonful", "teaspoons", "teaspoon", "tsps", "tsp", "t", "teaspns", "teaspn", "cucchiaini", "cucchiaino" }, "Teaspoon", 1m),
             (new[] { "dessertspoonfuls", "dessertspoonful", "dessertspoons", "dessertspoon", "dessertspns", "dessertspn" }, "Teaspoon", 2m),
             (new[] { "saltspoonfuls", "saltspoonful", "saltspoons", "saltspoon" }, "Teaspoon", 0.25m),
-            (new[] { "teacupfuls", "teacupful", "teacups", "teacup" }, "Cup", 0.5m),
-            (new[] { "wineglassfuls", "wineglassful", "wineglasses", "wineglass" }, "Cup", 0.25m),
-            (new[] { "coffeecupfuls", "coffeecupful", "tumblerfuls", "tumblerful", "tumblers", "tumbler" }, "Cup", 1m),
             (new[] { "cucchiaiate", "cucchiaiata", "cucchiai", "cucchiaio" }, "Tablespoon", 1m),
             (new[] { "decilitri", "decilitro", "dl" }, "Milliliter", 100m),
             (new[] { "bicchieri", "bicchiere" }, "Cup", 1m),
@@ -93,6 +90,9 @@ namespace Nom.Orch.Services.Support
                      "handfuls", "handful", "knobs", "knob", "large", "medium", "small", "whole" }, Piece, 1m),
         };
 
+        private static readonly (string[] Forms, string Measurement, decimal Factor)[] Units =
+            BaseUnits.Concat(OldMeasures.Rows.Select(r => (r.Forms.ToArray(), r.Measurement, r.Factor))).ToArray();
+
         private static readonly Dictionary<string, (string Measurement, decimal Factor)> UnitIndex = BuildUnitIndex();
 
         private static readonly string UnitPattern = Alternation(Units.SelectMany(u => u.Forms));
@@ -109,7 +109,7 @@ namespace Nom.Orch.Services.Support
 
         private const string Fractions = "¼½¾⅓⅔⅕⅖⅗⅘⅙⅚⅛⅜⅝⅞";
 
-        private const string Qualifier = @"(?:(?:good|large|small|medium|middle|fair)-sized|large|small|medium|level|heaping|heaped|scant|rounded|rounding|generous|good|full|liberal|even|big)";
+        private const string Qualifier = @"(?:(?:good|large|small|medium|middle|fair)-sized|(?:slightly|well|very)[\s-]+(?:heaping|heaped|rounded)|heaped[\s-]+up|very\s+(?:small|large)|large|small|medium|level|heaping|heaped|scant|rounded|rounding|generous|good|full|liberal|even|big|great|moderate|flat|ordinary|light|exact)";
 
         private static readonly Regex LineRegex = new(
             @"^\s*(?<qty>\d+\s+\d+\s*/\s*\d+|\d+\s*/\s*\d+|\d+(?:\.\d+)?\s*[" + Fractions + @"]|[" + Fractions + @"]|\d+(?:[.,]\d+)?)" +
@@ -129,7 +129,9 @@ namespace Nom.Orch.Services.Support
         };
 
         /// <summary>Every one-word form of a measure and every one-word number the parser reads, lower case: the diet gate's reading of a line's food words drops them (<see cref="DietFoodWords"/>).</summary>
-        internal static IEnumerable<string> MeasureWords => Units.SelectMany(u => u.Forms).Concat(NumberWords.Keys).Where(f => !f.Contains(' ') && !f.Contains('.')).Select(f => f.ToLowerInvariant());
+        internal static IEnumerable<string> MeasureWords => BaseUnits.SelectMany(u => u.Forms).Concat(OldMeasures.Rows.Where(r => CupMeasureRows.Contains(r.Id)).SelectMany(r => r.Forms)).Concat(NumberWords.Keys).Where(f => !f.Contains(' ') && !f.Contains('.')).Select(f => f.ToLowerInvariant());
+
+        private static readonly HashSet<string> CupMeasureRows = new(StringComparer.Ordinal) { "teacup", "wineglass", "coffeecup", "tumbler" };
 
         private static readonly string NumberWordPattern = string.Join("|",
             NumberWords.Keys.OrderByDescending(k => k.Length).Select(k => Regex.Escape(k).Replace(@"\ ", @"\s+")));
@@ -144,6 +146,10 @@ namespace Nom.Orch.Services.Support
 
         private static readonly Regex BareMeasureFirst = new(
             @"^(?:teacupful|cupful|tablespoonful|teaspoonful|dessertspoonful|saltspoonful|spoonful|wineglassful|tumblerful)\s+(?!of\b|each\b)(?=\p{L})",
+            RegexOptions.Compiled | RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+        private static readonly Regex QualifiedMeasureFirst = new(
+            @"^(?:" + Qualifier + @"\s+)+(?:" + Alternation(Units.Where(u => u.Measurement is not (Piece or "Slice" or "Clove" or "Stalk" or "Dozen") && !IsContainer(u.Measurement)).SelectMany(u => u.Forms).Where(f => f.Length > 1)) + @")(?![a-z])",
             RegexOptions.Compiled | RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
         private static readonly Regex CrossReference = new(
@@ -274,7 +280,7 @@ namespace Nom.Orch.Services.Support
             || SpeltPart.Match(line) is not { Success: true } part || OneItem.IsMatch(part.Groups["rest"].Value);
 
         private static readonly Regex Unmeasured = new(
-            @"\b(?:pecks?|bushels?)\b|\b(?:half|(?:an?|one|two|three)[\s-]+(?:thirds?|quarters?|fourths?))\s+full\b" +
+            @"\b(?:half|(?:an?|one|two|three)[\s-]+(?:thirds?|quarters?|fourths?))\s+full\b" +
             @"|^\s*(?:(?:an?|one)[\s-]+)?(?:half|third|quarter|fourth|sixth|eighth)[\s-]+(?:of\s+an?\s+)?inch|^\s*(?:\d+/\d+|[¼½¾⅓⅔⅛])\s*[\s-]?inch|^\s*(?:an?|one|two|three|four|\d+)(?:\s+and\s+(?:an?|one))?[\s-]+(?:halfs?|halves|thirds?|quarters?|fourths?)\s+of\s+an?\s+inch\b",
             RegexOptions.Compiled | RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
@@ -316,9 +322,9 @@ namespace Nom.Orch.Services.Support
             sized = false;
             containers = null;
             if (string.IsNullOrWhiteSpace(rawLine)) return null;
-            rawLine = NumberedRecipe.Replace(PreparationNumber.Replace(CrossReference.Replace(IngredientNameNormalizer.PlainFractions(rawLine), string.Empty), string.Empty), string.Empty);
+            rawLine = NumberedRecipe.Replace(PreparationNumber.Replace(CrossReference.Replace(PlainSlash(IngredientNameNormalizer.PlainFractions(rawLine)), string.Empty), string.Empty), string.Empty);
             if (string.IsNullOrWhiteSpace(rawLine) || IsElliptical(rawLine)) return null;
-            if (SizedUtensil.IsMatch(rawLine) || TinUtensil.IsMatch(rawLine) || Price.IsMatch(rawLine) || Proportion.IsMatch(rawLine) || Unmeasured.IsMatch(rawLine)) return null;
+            if (SizedUtensil.IsMatch(rawLine) || TinUtensil.IsMatch(rawLine) || StoneUtensil.IsMatch(rawLine) || Price.IsMatch(rawLine) || Proportion.IsMatch(rawLine) || Unmeasured.IsMatch(rawLine)) return null;
             if (SumOfAmounts.Match(rawLine) is { Success: true } sum && IsBareAmount(sum.Groups["a"].Value)
                 && ParseLeading(sum.Groups["a"].Value, out _, out _) is { } first)
             {
@@ -331,6 +337,8 @@ namespace Nom.Orch.Services.Support
                 return added;
             }
 
+            if (MeasureThenSmaller(System.Net.WebUtility.HtmlDecode(rawLine)) is { Quantity: > 0 } compound) return compound;
+
             var leading = ParseLeading(rawLine, out sized, out containers);
             if (leading is { MeasurementName: not Piece }) return leading;
 
@@ -339,7 +347,11 @@ namespace Nom.Orch.Services.Support
             if (respelled is { MeasurementName: not Piece }) return respelled;
             sized = false;
             containers = null;
-            if ((leading ?? respelled) is { } counted) return PartOfOne(counted, rawLine) ? counted : null;
+            if ((leading ?? respelled) is { } counted)
+            {
+                if (counted.MeasurementName == Piece && CountSize(rawLine) is { } stated) return stated.Amount;
+                return PartOfOne(counted, rawLine) ? counted : null;
+            }
 
             var of = PartOf.Match(spelled);
             if (of.Success && ParseQuantity(of.Groups["qty"].Value) is > 0 and var count) return new ParsedQuantity(Round(of.Groups["dozen"].Success ? count * 12 : count), Piece);
@@ -358,6 +370,8 @@ namespace Nom.Orch.Services.Support
             (new Regex(@"\btable[- ]?spoons?[- ]?full?s?\b", RegexOptions.Compiled | RegexOptions.IgnoreCase), "tablespoonfuls"),
             (new Regex(@"\btea[- ]?spoons?[- ]?full?s?\b", RegexOptions.Compiled | RegexOptions.IgnoreCase), "teaspoonfuls"),
             (new Regex(@"\bsalt[- ]?spoons?(?:[- ]?full?s?)?\b", RegexOptions.Compiled | RegexOptions.IgnoreCase), "saltspoonfuls"),
+            (new Regex(@"\bdessert(?:[- ]spoons?[- ]?|spoons?[- ])full?\b", RegexOptions.Compiled | RegexOptions.IgnoreCase), "dessertspoonful"),
+            (new Regex(@"\bdessert(?:[- ]spoons?[- ]?|spoons?[- ])full?s\b", RegexOptions.Compiled | RegexOptions.IgnoreCase), "dessertspoonfuls"),
             (new Regex(@"\btea[- ]?cups?(?:[- ]?full?s?|ful)?\b|\bteacupsful\b", RegexOptions.Compiled | RegexOptions.IgnoreCase), "teacupfuls"),
             (new Regex(@"\bwine[- ]?glass(?:es)?(?:[- ]?full?s?)?\b", RegexOptions.Compiled | RegexOptions.IgnoreCase), "wineglassfuls"),
             (new Regex(@"\bcoffee[- ]?cups?(?:[- ]?full?s?)?\b", RegexOptions.Compiled | RegexOptions.IgnoreCase), "coffeecupfuls"),
@@ -373,6 +387,7 @@ namespace Nom.Orch.Services.Support
             (new Regex(@"\b(?<p>dessert|table|tea)?spoonsful\b", RegexOptions.Compiled | RegexOptions.IgnoreCase), "${p}spoonfuls"),
             (new Regex(@"\bdessert-?spoons?-?fulls?\b", RegexOptions.Compiled | RegexOptions.IgnoreCase), "dessertspoonfuls"),
             (new Regex(@"\bhalf[- ]a[- ]dozen\b", RegexOptions.Compiled | RegexOptions.IgnoreCase), "6"),
+            (new Regex(@"\ba-half\b", RegexOptions.Compiled | RegexOptions.IgnoreCase), "a half"),
             (new Regex(@"\bhalf\s+a\s+quarter\b", RegexOptions.Compiled | RegexOptions.IgnoreCase), "1/8"),
             (new Regex(@"^\s*dozen\b", RegexOptions.Compiled | RegexOptions.IgnoreCase), "1 dozen"),
             (new Regex(@"^\s*(?:a\s+)?third\s+of\s+an?\b", RegexOptions.Compiled | RegexOptions.IgnoreCase), "1/3"),
@@ -386,6 +401,7 @@ namespace Nom.Orch.Services.Support
             (new Regex(@"(?<!\b(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven)[\s-])\b(?:a\s+)?quarter\s+of\s+an?\b", RegexOptions.Compiled | RegexOptions.IgnoreCase), "1/4"),
             (new Regex(@"(?<!\bone[- ])(?:(?<!\band\s)\ba\s+)?\bhalf[- ](?:an?[- ])?(?=(?:pound|pint|quart|cup|ounce|gill|gallon|dozen|teaspoon|tablespoon)s?\b)", RegexOptions.Compiled | RegexOptions.IgnoreCase), "1/2 "),
             (new Regex(@"(?<![\p{L}\d]\s)(?<=^\s*|\ba\s|[,(]\s?)(?:a\s+)?(?<unit>pound|pint|quart|cup|ounce|gill)s?\s+and\s+a\s+half\b(?![\s-]+(?:pound|pint|quart|cup|ounce|gill)s?\b)", RegexOptions.Compiled | RegexOptions.IgnoreCase), "1 1/2 ${unit}"),
+            (new Regex(@"^\s*(?:an?\s+)?(?:good|large|small|scant|full|generous|heaping|heaped|level|rounded|bare|short)\s+(?:half[- ](?:an?\s+)?|1/2\s+)(?=(?:" + UnitPattern + @")(?![a-z]))", RegexOptions.Compiled | RegexOptions.IgnoreCase), "1/2 "),
             (new Regex(@"\b(?:mezz[oa]|half)[- ]an?\b|\bmezz[oa]\b", RegexOptions.Compiled | RegexOptions.IgnoreCase), "1/2"),
             (new Regex(@"(?<=\d)\s+numer[oi]\b\.?", RegexOptions.Compiled | RegexOptions.IgnoreCase), ""),
         };
@@ -442,7 +458,7 @@ namespace Nom.Orch.Services.Support
                 "quarter" => "1/4",
                 var f => f,
             });
-            line = Regex.Replace(line, @"^\s*(?<q>\d+/\d+)\s+an?\s+(?=\p{L})", "${q} ");
+            line = Regex.Replace(line, @"^\s*(?<q>\d+/\d+|[" + Fractions + @"])\s+an?\s+(?=\p{L})", "${q} ");
             return Regex.Replace(line, @"\b(?<q>[\d/ ]*\d)\s+of\s+an?\s+(?=\p{L})", "${q} ");
         }
 
@@ -538,6 +554,10 @@ namespace Nom.Orch.Services.Support
 
         private static readonly Regex TinUtensil = new(
             @"^\s*(?:(?:\d+|an?|one|two|three|four|five|six)\s+)?(?:(?:large|small|deep|shallow|round|square|flat|clean|buttered|greased|well[\s-]buttered|tight|close)\s+)*tins?\s+(?:covers?|lids?|plates?|sheets?|pans?|moulds?|molds?|kettles?|pails?|dish(?:es)?|basins?|saucepans?|boilers?|steamers?|boxe?s?)\b",
+            RegexOptions.Compiled | RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+        private static readonly Regex StoneUtensil = new(
+            @"^\s*(?:(?:\d+|an?|one|two|three)\s+)?(?:(?:large|small|deep|shallow|wide|clean|heavy|glazed|earthen)\s+)*stones?[\s-]+(?:jars?|crocks?|pots?|mortars?|bottles?|ware|dish(?:es)?|pans?|basins?|vessels?|weights?|china)\b",
             RegexOptions.Compiled | RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
         private static readonly Regex SumOfAmounts = new(
@@ -645,6 +665,119 @@ namespace Nom.Orch.Services.Support
             return null;
         }
 
+        private static readonly string MassUnit = Alternation(Units.Where(u => u.Measurement is "Ounce" or "Pound" or "Gram" or "Kilogram").SelectMany(u => u.Forms).Where(f => f.Length > 1));
+
+        private static readonly string AmountUnit = Alternation(Units
+            .Where(u => u.Measurement is not (Piece or "Dozen" or "Clove" or "Slice" or "Stalk" or "Pinch") && !IsContainer(u.Measurement))
+            .SelectMany(u => u.Forms).Where(f => f.Length > 1));
+
+        private const string Restated = @"(?:(?:about|approx\.?|approximately|around|roughly|nearly|scant|generous|at\s+least)\s+)?";
+
+        private static readonly Regex EachSizeBefore = new(
+            @"^\s*(?<count>\d+)\s*(?:\(\s*" + Restated + @"(?<sq>" + Number + @")[\s-]*(?<su>" + MassUnit + @")(?![a-z])\.?\s*(?<each>each\s*)?\)|(?<sq>" + Number + @")\s*-\s*(?<su>" + MassUnit + @")(?![a-z])\.?" +
+            @"|(?<sq>" + Number + @")(?:\s*(?:-|–|to|or)\s*(?:" + Number + @"))?\s+(?<su>" + MassUnit + @")(?![a-z])\.?)" +
+            @"[\s,-]*(?!(?:" + UnitPattern + @")(?![a-z]))(?=\p{L})",
+            RegexOptions.Compiled | RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+        private static readonly Regex WholeSizeAfter = new(
+            @"^\s*(?<count>" + Number + @")(?:\s*(?:-|–|to|or)\s*(?:" + Number + @"))?\s+(?<noun>\p{L}[\p{L}'’\s,.-]*?)\s*" +
+            @"(?:\(\s*" + Restated + @"(?<sq>" + Number + @")(?:\s*(?:-|–|to|or)\s*(?:" + Number + @"))?[\s-]*(?<su>" + AmountUnit + @")(?![a-z])\.?(?<rest>[\p{L}\s,.'’-]*)\)" +
+            @"|(?:,?\s+(?:weighing|of|about)|,)\s+(?:about\s+|from\s+)?(?<sq>" + Number + @")(?:\s*(?:-|–|to|or)\s*(?:" + Number + @"))?[\s-]*(?<su>" + MassUnit + @")(?![a-z])(?>\.?)(?<rest>\s+(?:each|apiece)\b|\s+(?:in\s+)?weight\b)?(?=\s*(?:$|[,;.()])))",
+            RegexOptions.Compiled | RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+        private static readonly Regex EachWord = new(@"\b(?:each|apiece)\b", RegexOptions.Compiled | RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+        private static readonly Regex LeadingArticle = new(@"^\s*an?\s+(?!(?:half|third|quarter|fourth)\b)(?=\p{L})", RegexOptions.Compiled | RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+        /// <summary>
+        /// A count of a food with the size the line states for it, and the amount that size gives the line (<see cref="CountSize"/>);
+        /// <paramref name="Assumed"/> when the size stands before the food with no "each", so it is read as the size of each by rule.
+        /// </summary>
+        public sealed record SizedCount(decimal Count, ParsedQuantity Each, ParsedQuantity Amount, bool Assumed);
+
+        /// <summary>
+        /// The amount a count of a food gives by the size its line states: a size before the food is the size of each ("4
+        /// (6-ounce) salmon fillets" and "4 6-ounce salmon fillets" are 24 Ounce), a size after the food the size of the whole
+        /// ("3 cherry tomatoes (2 ounces)" is 2 Ounce, "1 stick (8 tablespoons) butter" 8 Tablespoon, "4 boneless chicken
+        /// breasts (about 2 pounds)" 2 Pound, "a turkey of about seven pounds" 7 Pound), unless it says "each" ("two cutlets of
+        /// about a pound each" is 2 Pound). Null when the line states no such size, the size follows a measure or a container
+        /// ("12 (336g) ounces cream cheese", "2 cups flour (8 ounces)"), or the amount is not a plausible size.
+        /// </summary>
+        public static SizedCount? CountSize(string? rawLine)
+        {
+            if (string.IsNullOrWhiteSpace(rawLine)) return null;
+            var line = SpellOut(InnerMixed.Replace(LeadingArticle.Replace(Hedge.Replace(System.Net.WebUtility.HtmlDecode(PlainSlash(IngredientNameNormalizer.PlainFractions(rawLine))).Trim(), string.Empty), "1 "), "$1 $2"));
+            if (ParseLeading(line, out _, out _) is not { MeasurementName: Piece }) return null;
+            var before = EachSizeBefore.Match(line);
+            if (before.Success) return Counted(before, each: true, assumed: !before.Groups["each"].Success);
+            var after = WholeSizeAfter.Match(line);
+            return after.Success ? Counted(after, each: EachWord.IsMatch(after.Groups["rest"].Value), assumed: false) : null;
+        }
+
+        /// <summary>
+        /// Whether a size read as the size of each by rule (<see cref="SizedCount.Assumed"/>) is more than four times or under a
+        /// quarter of the food's weight per item, so it may be the size of the whole ("40 (1/2 pound) marshmallows" on a food of 7 g
+        /// an item); false where the line says "each", the size is no mass or the food has no weight per item.
+        /// </summary>
+        public static bool EachSizeImplausible(SizedCount sized, decimal? gramsPerItem) =>
+            sized.Assumed && gramsPerItem is > 0 && sized.Each.MeasurementName is "Ounce" or "Pound" or "Gram" or "Kilogram"
+            && GramsOrMillilitersPer[sized.Each.MeasurementName] * sized.Each.Quantity is var grams
+            && (grams > 4m * gramsPerItem.Value || grams < gramsPerItem.Value / 4m);
+
+        /// <summary>
+        /// The amount a line of a food keeps once its food is known: the count, where <paramref name="read"/> is the size a count
+        /// states before the food and that size cannot be one of the food (<see cref="EachSizeImplausible"/>); otherwise
+        /// <paramref name="read"/>. The import and the rebuild's guard read a stated size the same way.
+        /// </summary>
+        public static ParsedQuantity? ForFood(string? rawLine, ParsedQuantity? read, decimal? gramsPerItem) =>
+            read != null && CountSize(rawLine) is { } sized && sized.Amount.MeasurementName == read.MeasurementName && sized.Amount.Quantity == read.Quantity
+            && EachSizeImplausible(sized, gramsPerItem)
+                ? new ParsedQuantity(Round(sized.Count), Piece)
+                : read;
+
+        private static SizedCount? Counted(Match match, bool each, bool assumed)
+        {
+            var count = ParseQuantity(match.Groups["count"].Value);
+            var size = ParseQuantity(match.Groups["sq"].Value);
+            if (count is not > 0 || size is not > 0) return null;
+            var one = FromUnit(size.Value, match.Groups["su"].Value.Trim().TrimEnd('.'));
+            var amount = FromUnit(each ? count.Value * size.Value : size.Value, match.Groups["su"].Value.Trim().TrimEnd('.'));
+            return GramsOrMillilitersPer.TryGetValue(amount.MeasurementName, out var per) || TryVolume(amount.MeasurementName, out per)
+                ? amount.Quantity * per <= LargestStatedSize ? new SizedCount(count.Value, one, amount, assumed) : null
+                : null;
+        }
+
+        private static bool TryVolume(string measurement, out decimal milliliters)
+        {
+            milliliters = measurement switch { "Tablespoon" => 14.7868m, "Teaspoon" => 4.92892m, _ => 0m };
+            return milliliters > 0;
+        }
+
+        private static readonly Regex FractionSlash = new(@"(?<=\d)\s*⁄\s*(?=\d)", RegexOptions.Compiled);
+
+        private static string PlainSlash(string line) => FractionSlash.Replace(line, "/");
+
+        private static readonly string SummableUnit = Alternation(Units.Where(u => Summable.ContainsKey(u.Measurement)).SelectMany(u => u.Forms).Where(f => f.Length > 1));
+
+        private const string CompoundAmount = @"(?:\d+(?:\s+\d+/\d+)?|\d+/\d+)\s*|(?:an?|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)\s+";
+
+        private static readonly Regex MeasureThenMeasure = new(
+            @"^\s*(?<a>(?:" + CompoundAmount + @")(?<au>" + SummableUnit + @"))(?![a-z])\.?,?\s+(?<b>(?:" + CompoundAmount + @")(?<bu>" + SummableUnit + @"))(?![a-z])\.?(?<rest>.*)$",
+            RegexOptions.Compiled | RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+        private static readonly Regex ContainerFirst = new(@"^[\s,]*(?:" + ContainerQualifier + @")?" + Container, RegexOptions.Compiled | RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+        /// <summary>Two measures of one kind with no "and" between them, the larger first ("2 lbs. 8 ozs." is 2.5 Pound, "1 cup 2 tablespoons" 1.125 Cup, "2 pints 1 cup" 5 Cup); null otherwise, and for the size of a container ("1 lb. 2 oz. can").</summary>
+        private static ParsedQuantity? MeasureThenSmaller(string line)
+        {
+            var pair = MeasureThenMeasure.Match(line);
+            if (!pair.Success || ContainerFirst.IsMatch(pair.Groups["rest"].Value)) return null;
+            if (ParseLeading(pair.Groups["a"].Value + " x", out _, out _) is not { } first || ParseLeading(pair.Groups["b"].Value + " x", out _, out _) is not { } second) return null;
+            var (oneA, oneB) = (FromUnit(1m, pair.Groups["au"].Value), FromUnit(1m, pair.Groups["bu"].Value));
+            if (!Summable.TryGetValue(oneA.MeasurementName, out var a) || !Summable.TryGetValue(oneB.MeasurementName, out var b) || oneA.Quantity * a.Base <= oneB.Quantity * b.Base) return null;
+            return Sum(first, second);
+        }
+
         private static readonly Regex ContainerWord = new(@"(?<!\p{L})" + Container, RegexOptions.Compiled | RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
         private static ParsedQuantity? Sized(Match match, bool each, out ParsedQuantity? containers)
@@ -672,7 +805,7 @@ namespace Nom.Orch.Services.Support
             line = HyphenatedMixed.Replace(CoupleOrPair.Replace(line, "2 "), "$1 $2");
             line = AndAHalf.Replace(line, HalfMore, 1);
             if (IsElliptical(line)) return null;
-            if (UnitFirst.IsMatch(line) || PinchFirst.IsMatch(line) || BareMeasureFirst.IsMatch(line)) line = "1 " + line;
+            if (UnitFirst.IsMatch(line) || PinchFirst.IsMatch(line) || BareMeasureFirst.IsMatch(line) || QualifiedMeasureFirst.IsMatch(line)) line = "1 " + line;
             var words = LeadingWords.Match(line);
             if (words.Success)
             {

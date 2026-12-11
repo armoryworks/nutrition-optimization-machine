@@ -6,6 +6,9 @@ namespace Nom.Orch.Models.Recipe
 {
     public class RecipeIngredientModel
     {
+        /// <summary>The line's place in the recipe's ingredient list (ordered by sort order, then food), from 0; the learning mode names a line by it.</summary>
+        public long LineId { get; set; }
+
         [Required]
         public long IngredientId { get; set; }
 

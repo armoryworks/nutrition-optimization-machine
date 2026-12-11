@@ -12,6 +12,7 @@ import { AuthService } from '../core/services/auth.service';
 import { PersonService } from '../core/services/person.service';
 import { HouseholdStore } from '../core/services/household-store';
 import { UnitPreferenceService } from '../core/services/unit-preference.service';
+import { LearningModeService } from '../core/services/learning-mode.service';
 
 describe('Onboarding', () => {
   const calls: string[] = [];
@@ -52,6 +53,7 @@ describe('Onboarding', () => {
         { provide: PersonService, useValue: personService },
         { provide: HouseholdStore, useValue: householdStore },
         { provide: UnitPreferenceService, useValue: { ...unitPreference, system: signal('metric') } },
+        { provide: LearningModeService, useValue: { set: vi.fn(), enabled: signal(false) } },
       ],
     });
     const router = TestBed.inject(Router);

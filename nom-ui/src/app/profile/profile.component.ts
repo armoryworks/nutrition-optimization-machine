@@ -9,6 +9,7 @@ import { MatInputModule } from '@angular/material/input';
 import { MatSelectModule } from '@angular/material/select';
 import { MatButtonModule } from '@angular/material/button';
 import { MatButtonToggleModule } from '@angular/material/button-toggle';
+import { MatSlideToggleModule } from '@angular/material/slide-toggle';
 import { MatIconModule } from '@angular/material/icon';
 import { MatDatepickerModule } from '@angular/material/datepicker';
 import { DateAdapter, MatNativeDateModule } from '@angular/material/core';
@@ -19,6 +20,7 @@ import { ReferenceService } from '../core/services/reference.service';
 import { PersonService } from '../core/services/person.service';
 import { LoadingService } from '../core/services/loading.service';
 import { UNIT_SYSTEM_ATTRIBUTE, UnitPreferenceService } from '../core/services/unit-preference.service';
+import { LEARNING_MODE_ATTRIBUTE, LearningModeService } from '../core/services/learning-mode.service';
 import { UnitSystem } from '../core/utils/mass-display';
 import { ReferenceItem } from '../core/models/reference-item.model';
 import { ReferenceDiscriminator } from '../core/models/reference-discriminator.model';
@@ -42,6 +44,7 @@ export interface ProfileFormData {
     MatSelectModule,
     MatButtonModule,
     MatButtonToggleModule,
+    MatSlideToggleModule,
     MatIconModule,
     MatDatepickerModule,
     MatNativeDateModule,
@@ -75,12 +78,14 @@ export class Profile implements OnInit {
   private loadingService = inject(LoadingService);
   private destroyRef = inject(DestroyRef);
   private unitPreference = inject(UnitPreferenceService);
+  private learningModeService = inject(LearningModeService);
 
   currentPersonId = computed(() => this.authService.personId());
   activityLevels = signal<ReferenceItem[]>([]);
   healthGoals = signal<ReferenceItem[]>([]);
   attributeTypes = signal<ReferenceItem[]>([]);
   unitSystem = signal<UnitSystem>(this.unitPreference.system());
+  learningMode = signal<boolean>(this.learningModeService.enabled());
   lessCommonExpanded = signal(false);
   loading = signal(false);
   errorMessage = signal('');
@@ -108,6 +113,7 @@ export class Profile implements OnInit {
 
   isStandalone = computed(() => this.mode() !== 'wizard');
   ownsUnitPreference = computed(() => this.isStandalone() || this.forSelf());
+  hasLearningMode = computed(() => this.attributeTypes().some(t => t.referenceName === LEARNING_MODE_ATTRIBUTE));
   resolvedSubmitLabel = computed(() => {
     const custom = this.submitLabel();
     if (custom) return custom;
@@ -233,6 +239,11 @@ export class Profile implements OnInit {
     const savedSystem = data.attributes.find((a) => this.getAttributeTypeName(a.attributeTypeRefId) === UNIT_SYSTEM_ATTRIBUTE)?.value;
     if (this.ownsUnitPreference() && (savedSystem === 'metric' || savedSystem === 'imperial')) {
       this.unitSystem.set(savedSystem);
+    }
+
+    const savedLearning = data.attributes.find((a) => this.getAttributeTypeName(a.attributeTypeRefId) === LEARNING_MODE_ATTRIBUTE)?.value;
+    if (this.isStandalone() && savedLearning !== undefined) {
+      this.learningMode.set(savedLearning === 'on');
     }
 
     for (const attr of data.attributes) {
@@ -361,6 +372,11 @@ export class Profile implements OnInit {
       attributes.push({ attributeTypeRefId: unitSystemId, value: this.unitSystem() });
     }
 
+    const learningModeId = this.getAttributeTypeId(LEARNING_MODE_ATTRIBUTE);
+    if (learningModeId && this.isStandalone()) {
+      attributes.push({ attributeTypeRefId: learningModeId, value: this.learningMode() ? 'on' : 'off' });
+    }
+
     return {
       personDetails: {
         id: 0,
@@ -402,7 +418,10 @@ export class Profile implements OnInit {
       next: () => {
         this.loading.set(false);
         this.successMessage.set('Profile saved successfully.');
-        if (this.isStandalone()) this.unitPreference.set(this.unitSystem());
+        if (this.isStandalone()) {
+          this.unitPreference.set(this.unitSystem());
+          this.learningModeService.set(this.learningMode());
+        }
         this.saved.emit(formData);
       },
       error: () => {

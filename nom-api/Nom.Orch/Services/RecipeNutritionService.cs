@@ -23,11 +23,12 @@ namespace Nom.Orch.Services
     ///   Volume → quantity × factor-to-ml × Ingredient.GramsPerMilliliter (skipped when unknown)
     ///   Count  → quantity × factor × Ingredient.GramsPerItem, else ReferenceServingGrams (skipped when unknown;
     ///            a container unit such as Can, Jar, Bottle or Package is weighed only at an assumed size,
-    ///            see <see cref="ContainerWeighing"/>, and such a line is counted-assumed)
+    ///            see <see cref="ContainerWeighing"/>, and such a line is counted-assumed; a Piece line whose text
+    ///            carries a measure word the parser did not read is not weighed, see <see cref="RecipeNutritionService.UnreadMeasure"/>)
     /// Ingredients without nutrition or without a gram conversion contribute nothing (the recipe
     /// response reports them per line, see <see cref="StatusFor"/>); if nothing contributes,
     /// existing rows are left alone, except a derived label of a recipe with a measured line in a
-    /// container unit (can, jar, bottle, package), which is removed because it weighed that line as
+    /// container unit (can, jar, bottle, package) or a misread Piece, which is removed because it weighed that line as
     /// items or at an assumed size that no longer counts (the lane paused, the size retired). Rows written here carry
     /// DateCalculated so a later hand-authored/seeded set (DateCalculated NULL) is respected.
     /// Values are per serving (Servings ?? RecipeServings ?? 1), matching the seed convention.
@@ -98,10 +99,12 @@ namespace Nom.Orch.Services
         /// One line's inputs to the label (<see cref="InputPrint(IEnumerable{InputLine}, long?, decimal?)"/>): the line's food,
         /// amount, unit, kind and alcohol retention; the unit's category, factor and container mark; the food's weights
         /// (grams per millilitre, per item, per reference serving); and, for a line in a container unit, the line's text and
-        /// the food's description, which the assumed size is read from.
+        /// the food's description, which the assumed size is read from; and the unit's name, with which a Piece line's text is read
+        /// for a measure word the parser did not read (<see cref="UnreadMeasure"/>).
         /// </summary>
         public readonly record struct InputLine(long Food, decimal Quantity, long Measurement, string? Kind, decimal? Retention, string? Basis,
-            long? Category, decimal? Factor, bool Container, decimal? GramsPerMilliliter, decimal? GramsPerItem, decimal? ReferenceServingGrams, string? Text, string? Description);
+            long? Category, decimal? Factor, bool Container, decimal? GramsPerMilliliter, decimal? GramsPerItem, decimal? ReferenceServingGrams, string? Text, string? Description,
+            string? Unit);
 
         /// <summary>
         /// The fingerprint of what a recipe's label is derived from on its own lines (staging checkpoint 6, R9): every live
@@ -119,12 +122,15 @@ namespace Nom.Orch.Services
             return hash.Value;
         }
 
+        private const string PieceMeasurePrint = "piece-measure";
+
         private static long LinePrint(InputLine l)
         {
             var hash = new DietFoodCatalog.Fnv();
             hash.Add(l.Food).Add(l.Quantity).Add(l.Measurement).Add(l.Kind).Add(l.Retention).Add(l.Basis)
                 .Add(l.Category).Add(l.Factor).Add(l.Container ? 1L : 0L).Add(l.GramsPerMilliliter).Add(l.GramsPerItem).Add(l.ReferenceServingGrams);
             if (l.Container) hash.Add(l.Text).Add(l.Description);
+            if (RecipeSoundness.PieceMeasureWord(l.Unit, l.Quantity, l.Text) is { } measure) hash.Add(PieceMeasurePrint).Add(measure);
             return hash.Value;
         }
 
@@ -132,7 +138,7 @@ namespace Nom.Orch.Services
         public static InputLine InputOf(RecipeIngredientEntity ri) =>
             new(ri.IngredientId, ri.Quantity, ri.MeasurementId, ri.LineKind, ri.AlcoholRetention, ri.AlcoholRetentionBasis,
                 ri.Measurement?.MeasurementCategoryId, ri.Measurement?.BaseUnitConversionFactor, ri.Measurement?.IsContainer == true,
-                ri.Ingredient?.GramsPerMilliliter, ri.Ingredient?.GramsPerItem, ri.Ingredient?.ReferenceServingGrams, ri.RawLine, ri.Ingredient?.Description);
+                ri.Ingredient?.GramsPerMilliliter, ri.Ingredient?.GramsPerItem, ri.Ingredient?.ReferenceServingGrams, ri.RawLine, ri.Ingredient?.Description, ri.Measurement?.Name);
 
         private static long InputPrint(RecipeEntity recipe) =>
             InputPrint((recipe.RecipeIngredients ?? Enumerable.Empty<RecipeIngredientEntity>()).Where(ri => !ri.IsDeleted).Select(InputOf), recipe.Servings, recipe.RecipeServings);
@@ -171,11 +177,88 @@ namespace Nom.Orch.Services
         private async Task<(int Written, bool Changed)> DeriveAsync(RecipeEntity recipe, List<RecipeNutritionEntity> existing, RecipeNutritionCheckEntity? check)
         {
             var recipeId = recipe.Id;
-            if (existing.Any(n => n.DateCalculated == null))
+            var plan = await PlanAsync(recipe, existing);
+            if (plan.Outcome == LabelOutcome.HandAuthored)
             {
                 // Seeded / hand-authored label — authoritative, do not derive over it.
                 return (0, false);
             }
+
+            var now = DateTime.UtcNow;
+            Checked(recipe, check, now);
+            switch (plan.Outcome)
+            {
+                case LabelOutcome.Removed:
+                    _db.RecipeNutrition.RemoveRange(existing);
+                    _logger.LogInformation("Recipe {RecipeId}: nothing counts and a measured line is in a container unit or a Piece with a measure word, which the label may have weighed; derived label removed", recipeId);
+                    return (0, true);
+                case LabelOutcome.Kept:
+                    _logger.LogDebug("Recipe {RecipeId}: no ingredient contributed nutrition; leaving label as-is", recipeId);
+                    return (0, true);
+                case LabelOutcome.Same:
+                    _logger.LogDebug("Recipe {RecipeId}: the label derives as it is stored; left as it is", recipeId);
+                    return (0, true);
+            }
+
+            _db.RecipeNutrition.RemoveRange(existing);
+            foreach (var row in plan.Rows)
+            {
+                _db.RecipeNutrition.Add(new RecipeNutritionEntity
+                {
+                    RecipeId = recipeId,
+                    NutrientId = row.NutrientId,
+                    Amount = row.Amount,
+                    Unit = row.Unit,
+                    DateCalculated = now,
+                    CreatedDate = now,
+                    LastModifiedDate = now
+                });
+            }
+            _logger.LogDebug("Recipe {RecipeId}: derived {Count} nutrient rows from {Ingredients} ingredient(s)", recipeId, plan.Rows.Count, plan.Contributed);
+            return (plan.Rows.Count, true);
+        }
+
+        /// <summary>One row of a derived label: the nutrient, its amount per serving (or per recipe when the servings are unknown) rounded as stored, and its unit.</summary>
+        public sealed record LabelRow(long NutrientId, decimal Amount, string Unit);
+
+        /// <summary>What a recalculation does with a recipe's label (<see cref="LabelPlan"/>).</summary>
+        public static class LabelOutcome
+        {
+            /// <summary>The stored label is hand-authored or seeded (DateCalculated NULL) and is never derived over.</summary>
+            public const string HandAuthored = "hand-authored";
+
+            /// <summary>No line counts and none is in a container unit or a misread Piece: the stored label, if any, is left as it is.</summary>
+            public const string Kept = "kept";
+
+            /// <summary>No line counts and a measured line is in a container unit or a misread Piece (<see cref="UnreadMeasure"/>) that the label may have weighed: the derived label is removed.</summary>
+            public const string Removed = "removed";
+
+            /// <summary>The label derives as it is stored.</summary>
+            public const string Same = "same";
+
+            /// <summary>The label is written with the plan's rows.</summary>
+            public const string Written = "written";
+        }
+
+        /// <summary>What a recalculation of one recipe would leave as its label, read without writing: the outcome (<see cref="LabelOutcome"/>), the rows the label derives to (empty unless written or the same), and how many lines counted.</summary>
+        public sealed record LabelPlan(long RecipeId, string Outcome, IReadOnlyList<LabelRow> Rows, int Contributed);
+
+        public async Task<IReadOnlyList<LabelPlan>> PlanManyAsync(IReadOnlyCollection<long> recipeIds)
+        {
+            var plans = new List<LabelPlan>();
+            foreach (var part in recipeIds.Distinct().Order().Chunk(RecalculateChunk))
+            {
+                var recipes = await Labelled().AsNoTracking().AsSplitQuery().Where(r => part.Contains(r.Id)).ToDictionaryAsync(r => r.Id);
+                var labels = (await _db.RecipeNutrition.AsNoTracking().Where(n => part.Contains(n.RecipeId)).ToListAsync()).ToLookup(n => n.RecipeId);
+                foreach (var id in part)
+                    if (recipes.TryGetValue(id, out var recipe)) plans.Add(await PlanAsync(recipe, labels[id].ToList()));
+            }
+            return plans;
+        }
+
+        private async Task<LabelPlan> PlanAsync(RecipeEntity recipe, List<RecipeNutritionEntity> existing)
+        {
+            if (existing.Any(n => n.DateCalculated == null)) return new LabelPlan(recipe.Id, LabelOutcome.HandAuthored, Array.Empty<LabelRow>(), 0);
 
             var weighing = await ContainerWeighing.ForRecipeAsync(_db, recipe);
             var totals = new Dictionary<long, (decimal amount, string unit)>();
@@ -204,44 +287,15 @@ namespace Nom.Orch.Services
                 var measured = (recipe.RecipeIngredients ?? Enumerable.Empty<RecipeIngredientEntity>())
                     .Where(ri => (ri.LineKind == null || ri.LineKind == "ingredient") && ri.Quantity > 0)
                     .ToList();
-                Checked(recipe, check, DateTime.UtcNow);
-                if (existing.Count > 0 && measured.Any(ri => ri.Measurement?.IsContainer == true))
-                {
-                    _db.RecipeNutrition.RemoveRange(existing);
-                    _logger.LogInformation("Recipe {RecipeId}: nothing counts and a measured line is in a container unit, which the label may have weighed at an assumed size; derived label removed", recipeId);
-                    return (0, true);
-                }
-                _logger.LogDebug("Recipe {RecipeId}: no ingredient contributed nutrition; leaving label as-is", recipeId);
-                return (0, true);
+                var removed = existing.Count > 0 && measured.Any(ri => ri.Measurement?.IsContainer == true || UnreadMeasure(ri) != null);
+                return new LabelPlan(recipe.Id, removed ? LabelOutcome.Removed : LabelOutcome.Kept, Array.Empty<LabelRow>(), 0);
             }
 
             var servings = LabelServings(recipe) ?? 1m;
-            var now = DateTime.UtcNow;
-            Checked(recipe, check, now);
-
-            if (existing.Count == totals.Count && existing.Select(e => e.NutrientId).Distinct().Count() == existing.Count && existing.All(e => totals.TryGetValue(e.NutrientId, out var t)
-                    && Math.Round(t.amount / servings, 4) == e.Amount && string.Equals(t.unit ?? string.Empty, e.Unit ?? string.Empty, StringComparison.Ordinal)))
-            {
-                _logger.LogDebug("Recipe {RecipeId}: the label derives as it is stored; left as it is", recipeId);
-                return (0, true);
-            }
-
-            _db.RecipeNutrition.RemoveRange(existing);
-            foreach (var (nutrientId, (amount, unit)) in totals)
-            {
-                _db.RecipeNutrition.Add(new RecipeNutritionEntity
-                {
-                    RecipeId = recipeId,
-                    NutrientId = nutrientId,
-                    Amount = Math.Round(amount / servings, 4),
-                    Unit = unit,
-                    DateCalculated = now,
-                    CreatedDate = now,
-                    LastModifiedDate = now
-                });
-            }
-            _logger.LogDebug("Recipe {RecipeId}: derived {Count} nutrient rows from {Ingredients} ingredient(s)", recipeId, totals.Count, contributed);
-            return (totals.Count, true);
+            var rows = totals.Select(t => new LabelRow(t.Key, Math.Round(t.Value.amount / servings, 4), t.Value.unit)).ToList();
+            var same = existing.Count == totals.Count && existing.Select(e => e.NutrientId).Distinct().Count() == existing.Count && existing.All(e => totals.TryGetValue(e.NutrientId, out var t)
+                && Math.Round(t.amount / servings, 4) == e.Amount && string.Equals(t.unit ?? string.Empty, e.Unit ?? string.Empty, StringComparison.Ordinal));
+            return new LabelPlan(recipe.Id, same ? LabelOutcome.Same : LabelOutcome.Written, rows, contributed);
         }
 
         /// <summary>
@@ -377,7 +431,16 @@ namespace Nom.Orch.Services
 
         public static bool ServingsKnown(RecipeEntity recipe) => LabelServings(recipe) != null;
 
-        public static decimal? GramsFor(RecipeIngredientEntity ri) => GramsFor(ri.Quantity, ri.Measurement, ri.Ingredient);
+        /// <summary>
+        /// The grams a line weighs by its unit (<see cref="GramsFor(decimal, MeasurementEntity?, IngredientEntity?)"/>); null for a line read as a
+        /// Piece whose own text carries a measure word the parser did not read (<see cref="UnreadMeasure"/>), which is no count of
+        /// the food: "30 lumps of sugar" is not 30 reference servings of sugar, so the line is no-conversion and the label says so.
+        /// </summary>
+        public static decimal? GramsFor(RecipeIngredientEntity ri) =>
+            UnreadMeasure(ri) != null ? null : GramsFor(ri.Quantity, ri.Measurement, ri.Ingredient);
+
+        /// <summary>The measure word a line read as a Piece carries in its text (<see cref="RecipeSoundness.PieceMeasureWord(string?, decimal, string?, CookingTheory?, string?)"/>, the soundness check's piece-measure test), or null.</summary>
+        public static string? UnreadMeasure(RecipeIngredientEntity ri) => RecipeSoundness.PieceMeasureWord(ri.Measurement?.Name, ri.Quantity, ri.RawLine);
 
         /// <summary>The grams a line weighs: by its unit (<see cref="GramsFor(RecipeIngredientEntity)"/>), else, for a container unit, at its assumed size.</summary>
         public static decimal? WeighedGramsFor(RecipeIngredientEntity ri, ContainerWeighing? weighing) =>

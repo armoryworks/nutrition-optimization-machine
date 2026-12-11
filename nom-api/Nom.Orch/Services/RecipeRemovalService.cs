@@ -68,11 +68,11 @@ namespace Nom.Orch.Services
 
         private static readonly SemaphoreSlim Gate = new(1, 1);
         private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
-        private static readonly string[] RecipeAuditTypes = { ProseRecheckService.RecipeEntityType, "RecipeStep", "RecipeIngredient" };
+        private static readonly string[] RecipeAuditTypes = { ProseRecheckService.RecipeEntityType, "RecipeStep", "RecipeIngredient", RecipeSoundnessService.EntityType };
         private static readonly HashSet<string> RecipeTargets = new(StringComparer.Ordinal)
         {
             "recipe.Recipe", "recipe.RecipeStep", "recipe.RecipeIngredient", "recipe.ScrapedDocument", "recipe.RecipeReprocessJournal", "recipe.LineGuardHold",
-            "recipe.ReprocessCandidate", "recipe.RecipeImageCandidate", "recipe.RecipeAsset", "recipe.RecipeAugmentation", "recipe.RecipeSubstitution",
+            "recipe.ReprocessCandidate", "recipe.RecipeSoundness", "recipe.RecipeImageCandidate", "recipe.RecipeAsset", "recipe.RecipeAugmentation", "recipe.RecipeSubstitution",
             "plan.DietRecipeFlag, plan.DietRecipeState", "audit.AuditLogEntry", "curation.LaneDecision", "shopping.ShoppingListItem", "recipe.DishGroup", "recipe.RecipePurgeWording",
         };
         private static readonly string[] OwnChangeTypes = { RetireChangeType, RetireUndoChangeType, PurgeChangeType, FoodRetireChangeType, PurgeFoodChangeType, PurgeFoodNameChangeType, PurgeAliasChangeType, PurgeProposalChangeType };
@@ -979,6 +979,7 @@ namespace Nom.Orch.Services
             await Count("recipe.RecipeReprocessJournal", "OldSteps, NewSteps, line texts (whole rows)", "deleted", c => _db.RecipeReprocessJournals.IgnoreQueryFilters().CountAsync(r => c.Contains(r.RecipeId), cancellationToken));
             await Count("recipe.LineGuardHold", "RawLine, StoredFood, RebuiltFood (whole rows)", "deleted", c => _db.LineGuardHolds.IgnoreQueryFilters().CountAsync(r => c.Contains(r.RecipeId), cancellationToken));
             await Count("recipe.ReprocessCandidate", "whole rows", "deleted", c => _db.ReprocessCandidates.IgnoreQueryFilters().CountAsync(r => c.Contains(r.RecipeId), cancellationToken));
+            await Count("recipe.RecipeSoundness", "Evidence, ClassMatch (whole rows)", "deleted", c => _db.RecipeSoundness.IgnoreQueryFilters().CountAsync(r => c.Contains(r.RecipeId), cancellationToken));
             await Count("recipe.RecipeImageCandidate", "image addresses and credits (whole rows)", "deleted", c => _db.RecipeImageCandidates.IgnoreQueryFilters().CountAsync(r => c.Contains(r.RecipeId), cancellationToken));
             await Count("recipe.RecipeAsset", "FileData, FilePath, Name, Description: any fetched image or file (whole rows)", "deleted", c => _db.RecipeAssets.IgnoreQueryFilters().CountAsync(r => c.Contains(r.RecipeId), cancellationToken));
             await Count("recipe.RecipeAugmentation", "Instructions, FlavorEffect (whole rows)", "deleted", c => _db.RecipeAugmentations.IgnoreQueryFilters().CountAsync(r => c.Contains(r.RecipeId), cancellationToken));
@@ -1156,6 +1157,7 @@ namespace Nom.Orch.Services
             Delete("recipe.RecipeReprocessJournal", await _db.RecipeReprocessJournals.IgnoreQueryFilters().Where(r => r.RecipeId == id).ToListAsync(cancellationToken));
             Delete("recipe.LineGuardHold", await _db.LineGuardHolds.IgnoreQueryFilters().Where(r => r.RecipeId == id).ToListAsync(cancellationToken));
             Delete("recipe.ReprocessCandidate", await _db.ReprocessCandidates.IgnoreQueryFilters().Where(r => r.RecipeId == id).ToListAsync(cancellationToken));
+            Delete("recipe.RecipeSoundness", await _db.RecipeSoundness.IgnoreQueryFilters().Where(r => r.RecipeId == id).ToListAsync(cancellationToken));
             Delete("recipe.RecipeImageCandidate", await _db.RecipeImageCandidates.IgnoreQueryFilters().Where(r => r.RecipeId == id).ToListAsync(cancellationToken));
             Delete("recipe.RecipeAsset", await _db.RecipeAssets.IgnoreQueryFilters().Where(r => r.RecipeId == id).ToListAsync(cancellationToken));
             Delete("recipe.RecipeAugmentation", await _db.RecipeAugmentations.IgnoreQueryFilters().Where(r => r.RecipeId == id).ToListAsync(cancellationToken));

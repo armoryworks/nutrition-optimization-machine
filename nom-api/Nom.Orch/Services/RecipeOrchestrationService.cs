@@ -520,8 +520,9 @@ namespace Nom.Orch.Services
                     Name = recipe.DishGroup.Name,
                     Slug = recipe.DishGroup.Slug,
                 },
-                Ingredients = recipe.RecipeIngredients?.OrderBy(ri => ri.SortOrder).ThenBy(ri => ri.IngredientId).Select(ri => new RecipeIngredientModel
+                Ingredients = recipe.RecipeIngredients?.OrderBy(ri => ri.SortOrder).ThenBy(ri => ri.IngredientId).Select((ri, lineId) => new RecipeIngredientModel
                 {
+                    LineId = lineId,
                     IngredientId = ri.IngredientId,
                     Quantity = ri.Quantity,
                     MeasurementId = ri.MeasurementId,
@@ -547,7 +548,7 @@ namespace Nom.Orch.Services
                             Measurement = ri.Measurement?.Name ?? string.Empty,
                             MeasurementId = ri.MeasurementId,
                             Notes = s.Notes,
-                            Grams = RoundGrams(RecipeNutritionService.GramsFor(ri.Quantity * s.Ratio, ri.Measurement, s.SubstituteIngredient)),
+                            Grams = RecipeNutritionService.UnreadMeasure(ri) != null ? null : RoundGrams(RecipeNutritionService.GramsFor(ri.Quantity * s.Ratio, ri.Measurement, s.SubstituteIngredient)),
                         }).ToList() ?? new List<IngredientSubstitutionModel>()
                 }).ToList() ?? new List<RecipeIngredientModel>(),
                 Variation = variation,

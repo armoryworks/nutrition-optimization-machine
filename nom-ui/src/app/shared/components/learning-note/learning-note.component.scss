@@ -1,0 +1,32 @@
+@use 'variables' as vars;
+
+.nom-learning-note {
+  margin: vars.$spacing-1 0 vars.$spacing-2;
+  padding: vars.$spacing-2 vars.$spacing-3;
+  border-left: 3px solid var(--mat-sys-outline-variant);
+  border-radius: 0 vars.$nom-border-radius vars.$nom-border-radius 0;
+  background: var(--mat-sys-surface-container-low);
+  font-size: vars.$font-size-sm;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.nom-learning-note__title {
+  margin: 0 0 vars.$spacing-1;
+  font-weight: vars.$font-weight-semibold;
+}
+
+.nom-learning-note__text {
+  margin: 0 0 vars.$spacing-1;
+}
+
+.nom-learning-note__context {
+  font-weight: vars.$font-weight-medium;
+  color: var(--mat-sys-primary);
+}
+
+.nom-learning-note__source {
+  margin: 0;
+  font-size: vars.$font-size-xs;
+  color: var(--mat-sys-on-surface-variant);
+}

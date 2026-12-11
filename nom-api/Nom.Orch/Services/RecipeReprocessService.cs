@@ -624,9 +624,9 @@ namespace Nom.Orch.Services
             {
                 if (!pairs.TryGetValue(line.SortOrder, out var row) || !seen.Add(row)) continue;
                 var oldFood = oldFoods.GetValueOrDefault(row.IngredientId);
-                var stored = new LineAmountGuard.Amount(row.Quantity, units.GetValueOrDefault(row.MeasurementId), row.LineKind, oldFood?.Name, oldFood?.GramsPerItem);
+                var stored = new LineAmountGuard.Amount(row.Quantity, units.GetValueOrDefault(row.MeasurementId), row.LineKind, oldFood?.Name, oldFood?.GramsPerItem, false, oldFood?.GramsPerMilliliter);
                 var proposed = new LineAmountGuard.Amount(
-                    line.Quantity, units.GetValueOrDefault(line.MeasurementId) ?? line.MeasurementName, line.LineKind, line.FoodName, line.Food?.GramsPerItem, line.FilledFromMethod);
+                    line.Quantity, units.GetValueOrDefault(line.MeasurementId) ?? line.MeasurementName, line.LineKind, line.FoodName, line.Food?.GramsPerItem, line.FilledFromMethod, line.Food?.GramsPerMilliliter);
                 var decision = LineAmountGuard.Judge(line.RawLine, stored, proposed, method);
                 var verdict = decision.Verdict;
                 if (verdict == LineAmountGuard.Verdict.Same) continue;

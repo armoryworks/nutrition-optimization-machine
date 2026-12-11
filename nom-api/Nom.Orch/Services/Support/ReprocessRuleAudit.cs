@@ -24,7 +24,7 @@ namespace Nom.Orch.Services.Support
     /// </summary>
     public static class ReprocessRuleAudit
     {
-        public const string Version = "reprocess-audit/10";
+        public const string Version = "reprocess-audit/11";
 
         public const string Grounded = "A1";
         public const string Named = "A2";
@@ -42,14 +42,22 @@ namespace Nom.Orch.Services.Support
             string Raw, string? Food, decimal Quantity, string? Unit, string? Kind,
             bool FilledFromMethod = false, bool FoodChanged = false, decimal? GramsPerItem = null);
 
-        private static readonly (Regex Word, decimal Factor)[] Factors =
+        private static string OldMeasureForms(IEnumerable<OldMeasures.Row> rows) =>
+            string.Join("|", rows.SelectMany(r => r.Forms).OrderByDescending(f => f.Length).Select(f => Regex.Escape(f).Replace(@"\ ", @"[\s-]*").Replace("-", @"[\s-]*")));
+
+        private static readonly string OldMeasureText = OldMeasureForms(OldMeasures.Rows);
+
+        private static readonly (Regex Word, decimal Factor)[] Factors = BaseFactors().Concat(OldMeasures.Rows.Select(r =>
+            (new Regex(@"\b(?:" + OldMeasureForms(new[] { r }) + @")\b", RegexOptions.Compiled | RegexOptions.IgnoreCase | RegexOptions.CultureInvariant), r.Factor))).ToArray();
+
+        private static IEnumerable<(Regex Word, decimal Factor)> BaseFactors() => new (Regex Word, decimal Factor)[]
         {
             (new Regex(@"\bgallons?\b", RegexOptions.Compiled | RegexOptions.IgnoreCase), 16m),
             (new Regex(@"\bquarts?\b|\bqts?\b", RegexOptions.Compiled | RegexOptions.IgnoreCase), 4m),
             (new Regex(@"\bpints?\b|\bpts?\b", RegexOptions.Compiled | RegexOptions.IgnoreCase), 2m),
             (new Regex(@"\b(?:gills?|jills?|tea[\s-]?cups?\w*)\b", RegexOptions.Compiled | RegexOptions.IgnoreCase), 0.5m),
             (new Regex(@"\bwine-?glass\w*\b", RegexOptions.Compiled | RegexOptions.IgnoreCase), 0.25m),
-            (new Regex(@"\bdessert-?sp\w*\b", RegexOptions.Compiled | RegexOptions.IgnoreCase), 2m),
+            (new Regex(@"\bdessert[\s-]?sp\w*\b", RegexOptions.Compiled | RegexOptions.IgnoreCase), 2m),
             (new Regex(@"\bsalt-?spoon\w*\b", RegexOptions.Compiled | RegexOptions.IgnoreCase), 0.25m),
             (new Regex(@"\bdozen\b", RegexOptions.Compiled | RegexOptions.IgnoreCase), 12m),
             (new Regex(@"\bpounds?\b|\blbs?\b", RegexOptions.Compiled | RegexOptions.IgnoreCase), 16m),
@@ -61,6 +69,7 @@ namespace Nom.Orch.Services.Support
         {
             ["a"] = 1, ["an"] = 1, ["one"] = 1, ["two"] = 2, ["three"] = 3, ["four"] = 4, ["five"] = 5, ["six"] = 6,
             ["seven"] = 7, ["eight"] = 8, ["nine"] = 9, ["ten"] = 10, ["eleven"] = 11, ["twelve"] = 12, ["fifteen"] = 15,
+            ["thirteen"] = 13, ["fourteen"] = 14, ["sixteen"] = 16, ["seventeen"] = 17, ["eighteen"] = 18, ["nineteen"] = 19,
             ["twenty"] = 20, ["thirty"] = 30, ["forty"] = 40, ["fifty"] = 50, ["hundred"] = 100,
             ["half"] = 0.5m, ["quarter"] = 0.25m, ["third"] = 1m / 3m, ["fourth"] = 0.25m, ["sixth"] = 1m / 6m, ["eighth"] = 0.125m,
             ["couple"] = 2, ["pair"] = 2, ["dozen"] = 12,
@@ -94,7 +103,7 @@ namespace Nom.Orch.Services.Support
         private static readonly HashSet<string> Articles = new(StringComparer.OrdinalIgnoreCase) { "a", "an", "un", "uno", "una" };
 
         private static readonly Regex Measure = new(
-            @"\b(?:cups?|cupfuls?|tea[\s-]?cup\w*|coffee[\s-]?cup\w*|salt-?spoon\w*|bunch(?:es)?|stalks?|sprigs?|heads?|hearts?|tumblers?|glass(?:es|fuls?)?|spoons?|spoonfuls?|spoonsful|tablesp\w*|teasp\w*|table[- ]spoon\w*|tea[- ]spoon\w*|tbsp?s?|tsps?|tbp|dessertsp\w*|dessert[- ]spoon\w*|pints?|quarts?|qts?|gallons?|gills?|jills?|pounds?|lbs?|ounces?|oz|grams?|grammi|gr|kilo\w*|kg|litres?|liters?|litro|ml|pinch(?:es)?|dash(?:es)?)\b\.?",
+            @"\b(?:cups?|cupfuls?|tea[\s-]?cup\w*|coffee[\s-]?cup\w*|salt-?spoon\w*|bunch(?:es)?|stalks?|sprigs?|heads?|hearts?|tumblers?|wine-?glass\w*|glass(?:es|fuls?)?|spoons?|spoonfuls?|spoonsful|tablesp\w*|teasp\w*|table[- ]spoon\w*|tea[- ]spoon\w*|tbsp?s?|tsps?|tbp|dessertsp\w*|dessert[- ]spoon\w*|pints?|pts?|quarts?|qts?|gallons?|gills?|jills?|pounds?|lbs?|ounces?|oz|grams?|grammi|gr|kilo\w*|kg|litres?|liters?|litro|ml|pinch(?:es)?|dash(?:es)?|" + OldMeasureText + @")\b\.?",
             RegexOptions.Compiled | RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
         private static readonly string[] Volume = { "Cup", "Tablespoon", "Teaspoon", "Milliliter", "Liter", "Pint", "Quart", "Gallon", "Fluid Ounce" };
@@ -113,6 +122,10 @@ namespace Nom.Orch.Services.Support
 
         public const decimal MaxSeasoningCups = 4m;
         public const decimal MaxDryStapleCups = 16m;
+
+        private static readonly Regex LargeMeasure = new(
+            @"\b(?:" + OldMeasureForms(OldMeasures.Rows.Where(r => r.Measurement == "Liter" && r.Factor * 1000m / 236.588m > MaxDryStapleCups)) + @")\b",
+            RegexOptions.Compiled | RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
         private static readonly Regex Seasoning = new(
             @"^(?:(?:ground|fine|finely|table|kosher|sea|coarse|black|white|dry|dried|active\s+dry|instant|powdered)\s+)*" +
@@ -205,14 +218,15 @@ namespace Nom.Orch.Services.Support
                 {
                     if (!Measure.IsMatch(m.Groups["u1"].Value) || !Measure.IsMatch(m.Groups["u2"].Value)) continue;
                     if (Amount(m.Groups["a"].Value) is not { } a || Amount(m.Groups["b"].Value) is not { } b) continue;
-                    var (fa, fb) = (FactorOf(m.Groups["u1"].Value), FactorOf(m.Groups["u2"].Value));
+                    var (fa, fb) = (FactorOf(m.Groups["u1"].Value), SpoonInCups(m.Groups["u1"].Value) == null ? SpoonInCups(m.Groups["u2"].Value) ?? FactorOf(m.Groups["u2"].Value) : FactorOf(m.Groups["u2"].Value));
                     var total = a * fa + b * fb;
                     if (Near(total, quantity) || Near(total / fa, quantity)) return true;
                 }
                 foreach (Match m in PoundsAndOunces.Matches(text))
                 {
-                    var ounces = decimal.Parse(m.Groups["lb"].Value, CultureInfo.InvariantCulture) * 16m + decimal.Parse(m.Groups["oz"].Value, CultureInfo.InvariantCulture);
-                    if (Near(ounces, quantity) || Stated(text[..m.Index], food).Any(n => Near(n.Value * ounces, quantity))) return true;
+                    if (Amount(m.Groups["lb"].Value) is not { } pounds || Amount(m.Groups["oz"].Value) is not { } part) continue;
+                    var ounces = pounds * 16m + part;
+                    if (Near(ounces, quantity) || Near(ounces / 16m, quantity) || Stated(text[..m.Index], food).Any(n => Near(n.Value * ounces, quantity))) return true;
                 }
             }
             return false;
@@ -257,7 +271,7 @@ namespace Nom.Orch.Services.Support
         private const string AmountText = @"\d+(?:[.,]\d+)?|an?|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve";
 
         private static readonly Regex AndMeasure = new(
-            @"\b(?<a>" + AmountText + @")\s+(?<u1>[\p{L}-]+)\.?\s+and\s+(?<b>" + AmountText + @")\s+(?<u2>[\p{L}-]+)",
+            @"\b(?<a>" + AmountText + @")\s+(?<u1>[\p{L}-]+)\.?,?\s+(?:and\s+)?(?<b>" + AmountText + @")\s+(?<u2>[\p{L}-]+)",
             RegexOptions.Compiled | RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
         private static decimal? Amount(string text)
@@ -271,10 +285,18 @@ namespace Nom.Orch.Services.Support
             return Read(words) ?? (Words.TryGetValue(words, out var word) ? word : null);
         }
 
+        private static readonly Regex Tablespoon = new(@"^(?:table[\s-]?sp\w*|tbsps?|tbs|tbl|tbp)$", RegexOptions.Compiled | RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+        private static readonly Regex Teaspoon = new(@"^(?:tea[\s-]?sp\w*|tsps?)$", RegexOptions.Compiled | RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+        private static decimal? SpoonInCups(string unit) => Tablespoon.IsMatch(unit) ? 1m / 16m : Teaspoon.IsMatch(unit) ? 1m / 48m : null;
+
         private static decimal FactorOf(string unit) => Factors.FirstOrDefault(f => f.Word.IsMatch(unit)) is { Word: not null } found ? found.Factor : 1m;
 
+        private const string SpeltNumber = @"\b(?:an?|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen)\b";
+
         private static readonly Regex PoundsAndOunces = new(
-            @"(?<lb>\d+)\s*(?:pounds?|lbs?)\.?[\s,]*(?:and\s+)?(?<oz>\d+(?:\.\d+)?)\s*(?:ounces?|ozs?)\b",
+            @"(?<lb>\d+|" + SpeltNumber + @")\s*(?:pounds?|lbs?)\.?[\s,]*(?:and\s+)?(?<oz>\d+(?:\.\d+)?|" + SpeltNumber + @")\s*(?:ounces?|ozs?)\b",
             RegexOptions.Compiled | RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
         private static List<(decimal Value, bool Range)> Stated(string text, IReadOnlyList<string> food)
@@ -321,7 +343,7 @@ namespace Nom.Orch.Services.Support
 
         private static bool Near(decimal a, decimal b) => Math.Abs(a - b) <= 0.01m;
 
-        private const string SizeText = @"(?:(?:scant|heaping|heaped|large|small|level|good|full|rounded|generous|big|even)\s+)*";
+        private const string SizeText = @"(?:(?:scant|heaping|heaped[\s-]+up|heaped|large|small|level|good|full|rounded|generous|big|even|great|moderate|flat|ordinary|slightly|rounding|light|exact|very)\s+)*";
 
         private static readonly Regex Size = new("^" + SizeText, RegexOptions.Compiled | RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
@@ -329,12 +351,12 @@ namespace Nom.Orch.Services.Support
 
         private static string Unsized(string text) => Size.Replace(text, string.Empty, 1);
 
-        private const string MeasureText =
+        private static readonly string MeasureText = OldMeasureText + "|" +
             @"cups?|cupfuls?|tea-?cups?\w*|tumblers?|glass(?:es|fuls?)?|wine-?glass\w*|spoons?|spoonfuls?|spoonsful|tablesp\w*|teasp\w*|table[- ]spoon\w*|tea[- ]spoon\w*|tbsp?s?|tsps?|tbp|dessertsp\w*|dessert[- ]spoon\w*|salt-?spoon\w*|" +
             @"pints?|quarts?|qts?|gallons?|gills?|jills?|pounds?|lbs?|ounces?|oz|grams?|kilo\w*|kg|litres?|liters?|ml|pinch(?:es)?|dash(?:es)?|ponies|pony|cans?";
 
         private static readonly Regex CountOfMeasure = new(
-            @"(?<![\p{L}\d/.,])(?<n>\d+\s*/\s*\d+|[¼½¾⅓⅔⅛]|half\s+an?|an?\s+couple\s+of|" + AmountText + @")\s+" + SizeText + @"(?:" + MeasureText + @")\b\.?(?<rest>(?:\s+[\p{L}'’-]+){1,6})",
+            @"(?<![\p{L}\d/.,])(?<n>\d+\s*/\s*\d+|[¼½¾⅓⅔⅛]|half\s+an?|half|an?\s+couple\s+of|" + AmountText + @")\s+" + SizeText + @"(?:" + MeasureText + @")\b\.?(?<rest>(?:\s+[\p{L}'’-]+){1,6})",
             RegexOptions.Compiled | RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
         private static readonly Regex MeasureAndPart = new(
@@ -363,7 +385,7 @@ namespace Nom.Orch.Services.Support
         {
             var food = Naming(named);
             if (food.Count == 0) return Enumerable.Empty<string>();
-            return texts.Where(t => !string.IsNullOrWhiteSpace(t)).SelectMany(text => CountOfMeasure.Matches(text!))
+            return texts.Where(t => !string.IsNullOrWhiteSpace(t)).SelectMany(text => CountOfMeasure.Matches(Fractions(text!)))
                 .Where(m => Amount(m.Groups["n"].Value) is { } n && Near(n, count) && NamesAny(m.Groups["rest"].Value, food))
                 .Select(m => m.Value)
                 .ToList();
@@ -533,8 +555,9 @@ namespace Nom.Orch.Services.Support
                 var parts = (line.Food ?? string.Empty).Split(',', StringSplitOptions.TrimEntries);
                 var food = parts.Length > 1 && ClassWords.Contains(parts[0]) ? parts[1] : parts[0];
                 var cups = line.Quantity * perCup;
-                if (Seasoning.IsMatch(food) && cups > MaxSeasoningCups) return false;
-                if (DryStaple.IsMatch(food) && cups > MaxDryStapleCups) return false;
+                var large = LargeMeasure.IsMatch(line.Raw);
+                if (Seasoning.IsMatch(food) && cups > MaxSeasoningCups && !large) return false;
+                if (DryStaple.IsMatch(food) && cups > MaxDryStapleCups && !large) return false;
             }
             return true;
         }

@@ -31,6 +31,10 @@ import { UnitPipe } from '../core/utils/unit-display';
 import { DishTitlePipe } from '../core/utils/dish-title';
 import { MassAsidePipe } from '../core/utils/mass-display';
 import { UnitPreferenceService } from '../core/services/unit-preference.service';
+import { LearningModeService } from '../core/services/learning-mode.service';
+import { LearningIngredientModel, LearningStepNoteModel, RecipeLearningModel } from '../core/models/recipe-learning.model';
+import { LearningMarks, markStep } from '../core/utils/learning-marks';
+import { LearningNote } from '../shared/components/learning-note/learning-note.component';
 import { RecipeComments } from './recipe-comments.component';
 import { RecipeRating } from './recipe-rating.component';
 import { ImageCredit } from '../shared/components/image-credit/image-credit.component';
@@ -60,7 +64,7 @@ export interface DisplayIngredientRowModel {
 
 @Component({
   selector: 'nom-recipe-detail',
-  imports: [DecimalPipe, UnitPipe, DishTitlePipe, MassAsidePipe, MatIconModule, MatButtonModule, MatMenuModule, RouterLink, NutritionLabel, RecipeComments, RecipeRating, EntityLink, ImageCredit],
+  imports: [DecimalPipe, UnitPipe, DishTitlePipe, MassAsidePipe, MatIconModule, MatButtonModule, MatMenuModule, RouterLink, NutritionLabel, RecipeComments, RecipeRating, EntityLink, ImageCredit, LearningNote],
   templateUrl: './recipe-detail.component.html',
   styleUrl: './recipe-detail.component.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -78,6 +82,8 @@ export class RecipeDetail {
   private destroyRef = inject(DestroyRef);
   private snackBar = inject(MatSnackBar);
   readonly unitSystem = inject(UnitPreferenceService).system;
+  private learningMode = inject(LearningModeService);
+  readonly learningOn = this.learningMode.enabled;
   authService = inject(AuthService);
 
   /** True while a make-public request is in flight. */
@@ -121,6 +127,69 @@ export class RecipeDetail {
   enabledAugmentations = signal<Set<number>>(new Set());
 
   loggedIn = computed(() => this.authService.personId() != null);
+
+  /** The learning-mode answer for the recipe shown; fetched only while learning mode is on. */
+  learning = signal<RecipeLearningModel | null>(null);
+  learningState = signal<'idle' | 'loading' | 'ready' | 'error'>('idle');
+  private learningLoadedFor: number | null = null;
+  /** Keys of the learning notes the reader has opened. */
+  openNotes = signal<Set<string>>(new Set());
+
+  learningShown = computed(() => this.learningOn() && this.loggedIn());
+  learningReady = computed(() => this.learningShown() && this.learningState() === 'ready' && this.learning() != null);
+
+  learningEmpty = computed(() => {
+    const l = this.learning();
+    return !!l && (l.ingredients ?? []).length === 0 && (l.tools ?? []).length === 0
+      && (l.steps ?? []).every((s) => (s.notes ?? []).length === 0);
+  });
+
+  /** Ingredient explanations by the lineId of the line they belong to. */
+  private learningByLine = computed(() => {
+    const map = new Map<number, LearningIngredientModel[]>();
+    for (const entry of this.learning()?.ingredients ?? []) {
+      const list = map.get(entry.lineId) ?? [];
+      list.push(entry);
+      map.set(entry.lineId, list);
+    }
+    return map;
+  });
+
+  /** Ingredient explanations that match no line shown on the page, listed under the ingredients instead. */
+  learningUnmatched = computed<LearningIngredientModel[]>(() => {
+    const shown = new Set((this.recipe()?.ingredients ?? []).map((i) => i.lineId));
+    return (this.learning()?.ingredients ?? []).filter((e) => !shown.has(e.lineId));
+  });
+
+  /** Step notes by step number, in the order the answer gives them. */
+  private learningSteps = computed(() => {
+    const map = new Map<number, LearningStepNoteModel[]>();
+    for (const step of this.learning()?.steps ?? []) {
+      if ((step.notes ?? []).length) map.set(step.stepNumber, step.notes);
+    }
+    return map;
+  });
+
+  /** For a recipe whose method is withheld: each step's notes, listed without any of the step's text. */
+  learningWithheldSteps = computed(() =>
+    [...this.learningSteps().entries()]
+      .sort(([a], [b]) => a - b)
+      .map(([stepNumber, notes]) => ({ stepNumber, notes })));
+
+  /** Marked text and unplaced notes per shown step, by its position in displaySteps(). */
+  learningMarks = computed(() => {
+    const out = new Map<number, LearningMarks>();
+    if (!this.learningReady()) return out;
+    const byNumber = this.learningSteps();
+    const served = new Map((this.recipe()?.steps ?? []).map((s) => [s.order, s.description]));
+    this.displaySteps().forEach((step, index) => {
+      if (step.augmentation) return;
+      const notes = byNumber.get(step.order);
+      if (!notes) return;
+      out.set(index, markStep(step.text, notes, served.get(step.order) === step.text));
+    });
+    return out;
+  });
   hasSwaps = computed(() => this.swaps().size > 0);
 
   // Ingredient names for the nutrition label's Ingredients view — reflects
@@ -299,6 +368,13 @@ export class RecipeDetail {
 
   constructor() {
     effect(() => {
+      const recipe = this.recipe();
+      if (!this.learningShown() || !recipe) return;
+      if (this.learningLoadedFor === recipe.id) return;
+      this.loadLearning(recipe.id);
+    });
+
+    effect(() => {
       const params = this.routeParams();
       if (!params) return;
       const id = Number(params['id']);
@@ -338,6 +414,10 @@ export class RecipeDetail {
     this.augmentations.set([]);
     this.enabledAugmentations.set(new Set());
     this.inCookbooks.set([]);
+    this.learning.set(null);
+    this.learningState.set('idle');
+    this.learningLoadedFor = null;
+    this.openNotes.set(new Set());
 
     this.recipeService.getRecipe(id).pipe(
       takeUntilDestroyed(this.destroyRef),
@@ -366,6 +446,57 @@ export class RecipeDetail {
         }
         this.loading.set(false);
       }
+    });
+  }
+
+  private loadLearning(id: number): void {
+    this.learningLoadedFor = id;
+    this.learningState.set('loading');
+    this.recipeService.getLearning(id).pipe(
+      takeUntilDestroyed(this.destroyRef),
+    ).subscribe({
+      next: (answer) => {
+        if (this.learningLoadedFor !== id) return;
+        this.learning.set(answer);
+        this.learningState.set('ready');
+      },
+      error: () => {
+        if (this.learningLoadedFor !== id) return;
+        this.learning.set(null);
+        this.learningState.set('error');
+      },
+    });
+  }
+
+  /** Turns learning mode on or off for every recipe and stores it with the reader's profile. */
+  toggleLearning(): void {
+    const next = !this.learningOn();
+    if (!next) this.openNotes.set(new Set());
+    if (next && this.learningState() === 'error') this.learningLoadedFor = null;
+    this.learningMode.save(next).pipe(
+      takeUntilDestroyed(this.destroyRef),
+    ).subscribe({
+      error: () => this.snackBar.open('Could not save learning mode. Please try again.', undefined, { duration: 4000 }),
+    });
+  }
+
+  lineLearning(ingredient: RecipeIngredientModel): LearningIngredientModel[] {
+    return ingredient.lineId == null ? [] : this.learningByLine().get(ingredient.lineId) ?? [];
+  }
+
+  isNoteOpen(key: string): boolean {
+    return this.openNotes().has(key);
+  }
+
+  toggleNote(key: string): void {
+    this.openNotes.update((set) => {
+      const next = new Set(set);
+      if (next.has(key)) {
+        next.delete(key);
+      } else {
+        next.add(key);
+      }
+      return next;
     });
   }
 

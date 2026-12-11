@@ -6388,5 +6388,63 @@
     "status": "ok",
     "source": "deterministic:can-table:h33-veg-medium",
     "note": "a 1931 book: of the 1933 medium vegetable cans No. 303 (453.6 g) is nearer the modern 432 g; drained solids, so 453.6 x 298/432 = 312.9 g"
+  },
+  {
+    "id": 990004,
+    "origin": "constructed",
+    "licence": "PublicDomain",
+    "name": null,
+    "servings": 1,
+    "recipeServings": null,
+    "lines": [
+      {
+        "qty": 1.0,
+        "unit": "Pound",
+        "kind": null,
+        "raw": "1 pound rhubarb",
+        "food": {
+          "id": 990104,
+          "name": "Rhubarb",
+          "hasNutrition": true,
+          "gramsPerItem": null,
+          "gramsPerMl": null,
+          "referenceServingGrams": null,
+          "per100": {
+            "calories": 21.0,
+            "protein": 0.9,
+            "fat": 0.2
+          }
+        }
+      },
+      {
+        "qty": 30.0,
+        "unit": "Piece",
+        "kind": null,
+        "raw": "30 lumps sugar",
+        "food": {
+          "id": 990105,
+          "name": "Sugar",
+          "hasNutrition": true,
+          "gramsPerItem": null,
+          "gramsPerMl": null,
+          "referenceServingGrams": 188.0,
+          "per100": {
+            "calories": 387.0,
+            "protein": 0.0,
+            "fat": 0.0
+          }
+        }
+      }
+    ],
+    "expected": {
+      "countedLines": 1,
+      "calories": 95.2543,
+      "protein": 4.0823,
+      "fat": 0.9072,
+      "handLabel": false
+    },
+    "status": "ok",
+    "source": "rule:piece-measure",
+    "note": "a Piece line whose text carries a measure word the parser did not read (lumps) is no conversion, not 30 reference servings (5,640 g) of sugar: only the pound of rhubarb counts, 453.592 g x 21, 0.9 and 0.2 per 100 g; the sugar line is the wording of staging recipe 71395 (a public-domain book)"
   }
 ]

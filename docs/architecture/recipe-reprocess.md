@@ -413,6 +413,79 @@ quarter" and "a third": "a pound and three quarters of lump sugar" is 1.75 Pound
 the added-part guard (`IngredientLineParser.WithoutAddedPart`). The version moves, so the detector reads again every
 recipe `line-builder/15` built. Golden rows `ck24s-84709` and `ck24s-two-thirds` (`lines.tsv`).
 
+## Old measures, stated sizes and compound amounts (`line-builder/17`, wave theory-3, `cleanup2/parser-old-measures`)
+
+The answer to the owner's question whether the lines read as one piece can be repaired
+(`theory/run1/repairability.md`) and the lead's ruling of 2026-12-10 (third). The parser reads:
+
+- **Old measures with one fixed size**, each a row of `Nom.Orch/Contents/old-measures.tsv` with the
+  table that fixes it (`OldMeasures`, `old-measures/1`): a peck (8.809768 L) and a bushel (35.23907 L),
+  a stone (14 pounds) and a fluid dram (3.696691 mL), from NIST Handbook 44 (2026), Appendix C; a
+  breakfast cup (half a pint, 1 Cup as the parser reads a pint) from Douglas, *The Cake and Biscuit
+  Book* (1903); a teacup (a gill, 1/2 Cup) from *The New England Cook Book* (1836); a wineglass (half a
+  gill), a coffee cup and a tumbler (half a pint) from *The White House Cook Book* (1887). The last four
+  were constants in the parser and are now rows with their sources, at the same sizes. A peck and a
+  bushel are no longer refused. A stone vessel ("a stone jar", "1 stone crock") is no amount. A glass,
+  a handful, a lump, "the size of" and a dram or drachm with no other word (the avoirdupois dram, the
+  apothecaries' drachm and the fluid dram differ by more than twice, and "a dram of whisky" is no
+  measure) have no honest size and no row: such a line stays a count the label does not weigh.
+- **Measures a size word or a spelling hid**: great, moderate, flat, ordinary, light, exact, rounding,
+  heaped up, slightly heaping and very small before a measure ("two great spoonfuls of butter" is 2
+  Tablespoon), a size word with no number before the measure ("heaping teaspoonful of flour" is one),
+  a size word before "half" ("a good half oz."), "dessert spoonful" in two words, "½ a gill", "a-half",
+  and a fraction slash ("1⁄10 tsp."). A size word before a count unit ("small slices of truffle") gives
+  no amount.
+- **A size stated on a count** (`IngredientLineParser.CountSize`): a size before the food is the size
+  of each ("4 (6-ounce) salmon fillets", "4 6-ounce salmon fillets" and "2 8 ounce blocks" are 24, 24
+  and 16 Ounce), a size after the food the size of the whole ("3 cherry tomatoes (2 ounces)" is 2
+  Ounce, "1 stick (8 tablespoons) butter" 8 Tablespoon, "a turkey of about seven pounds" 7 Pound, "1
+  head of cauliflower, 2 lbs." 2 Pound) unless it says "each" ("2 lobster tails (about 3 ounces each)"
+  is 6 Ounce). Where the line does not say whose size it is, nothing changes: a size followed by a
+  measure ("12 (336g) ounces cream cheese"), a measure line ("2 cups flour (8 ounces)"), an
+  alternative in the brackets ("(or 2 tablespoons egg substitute)"), another food's amount after a
+  comma ("1 egg, 2 ounces sugar", "1 egg, 1 oz. butter"). Once the line's food is known, a size before
+  the food that is more than four times or under a quarter of the food's weight per item leaves the
+  count ("40 (1/2 pound) marshmallows" on a food of 7 g an item stays 40 pieces:
+  `IngredientLineParser.ForFood`, read by the line builder on an import and on a rebuild alike). A size before one container is
+  the container's size as before (`StatedSize`); a size on a count is not, so the container readers
+  do not read it.
+- **Two measures of one kind with no "and"**, the larger first ("2 lbs. 8 ozs." is 2.5 Pound, "one
+  pound twelve ounces" 1.75 Pound, "1 cup 2 tablespoons" 1.125 Cup, "2 pints 1 cup" 5 Cup, the larger
+  judged by the size of one of each measure); not the size of a container ("1 lb. 2 oz. can").
+
+The guard (`LineAmountGuard`) and the rule audit (`ReprocessRuleAudit`, `reprocess-audit/11`) take
+these readings: the audit grounds an amount by the factors of the content file, names its forms as
+measures, reads a size word before a measure, spelt fractions before it ("a quarter of a peck") and
+pounds and ounces in spelt numbers, grounds two measures with or without "and" between them (a
+spoon after a cup as its part of a cup), and does not hold a peck or a bushel of a staple to the gallon
+bound. The guard replaces a count of a food whose line states its size with what that size gives
+(`stated-size`; also a count stored in stalks or slices, or the stored size of one), except where the
+size is a volume and the food has no density, when the count stands (`stated-volume-unweighed`, the
+food's density now passed to the guard), or where a size before the food, read as each, is more than
+four times or under a quarter of the food's weight per item ("40 (1/2 pound) marshmallows":
+`stated-size-implausible`; the line builder already keeps that count by the same test, so a rebuild
+sees no change there). Pounds stored alone give way to pounds and ounces (`added-part`).
+
+**Operator step** (staging first, then production; nothing is run by the build):
+
+1. After the deploy, list the recipes: `psql -X -q -f ops/parser-old-measures-ids.sql -o ids.txt`
+   through a read-only role. It lists every live, not rejected recipe with a line stored as a count
+   (or with no amount) whose text names a measure, a line stored in pounds whose text adds ounces,
+   a line whose text adds a part to its measure ("a pound and a half"), or a line not stored as a
+   count whose text opens with two measures of one kind ("1 cup 2 tablespoons", "2 pints 1 cup"). On
+   the staging copy of 2026-12-11: 10,537 recipes (1,450 Approved).
+2. In batches of at most 500 ids: `POST /api/RecipeReprocess/rebuild?apply=false` with
+   `{ "recipeIds": [...] }`, read the answer (lines before and after, held recipes), then the same
+   call with `apply=true`. Each apply is journaled per recipe under its `BatchId`.
+3. Undo: `POST /api/RecipeReprocess/undo?batchId=<BatchId>&apply=true` per batch (or by `sinceUtc`,
+   kind `rebuild`), dry run first, as in "Journal and undo" below.
+4. Then the nutrition sweep derives the changed recipes' labels again (their inputs' fingerprint
+   changes with their lines), or run the piece-measure labels step (`cooking-theory.md`) for the
+   recipes whose misread line is gone.
+
+The rebuild re-reads every line of a listed recipe with the current parser, so the repairs the parser
+already made before this branch (a "tbp", a "tablespn.", "a pound and a half") come with it.
+
 ## The rebuild undo and the hold register (staging checkpoint 10, V10)
 
 The rebuild undo gave back lines, foods, aliases, proposals, statuses and flags exactly but left the hold register

@@ -9,6 +9,7 @@ import { RecipeUpdateRequest } from '../models/recipe-update-request.model';
 import { RecipeAssetResponse } from '../models/recipe-asset-response.model';
 import { RecipeCommentResponseModel } from '../models/recipe-comment-response.model';
 import { RecipeRatingResponseModel } from '../models/recipe-rating-response.model';
+import { RecipeLearningModel } from '../models/recipe-learning.model';
 import {
   RecipeSubstitutionModel,
   RecipeAugmentationModel,
@@ -46,6 +47,10 @@ export class RecipeService {
 
   getDietMatches(recipeId: number): Observable<RecipeDietMatchModel[]> {
     return this.http.get<RecipeDietMatchModel[]>(`${this.apiUrl}/${recipeId}/diet`);
+  }
+
+  getLearning(recipeId: number): Observable<RecipeLearningModel> {
+    return this.http.get<RecipeLearningModel>(`${this.apiUrl}/${recipeId}/learning`);
   }
 
   getSubstitutions(recipeId: number): Observable<RecipeSubstitutionModel[]> {
